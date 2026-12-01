@@ -37,8 +37,8 @@ test("managed bootstrap stays small and routes complete instructions to the acti
     "host controls reconnection and skill activation",
     "`ast-mcp skills update <destination>`",
     "preserve customization conflicts",
-    "reload the skill, its references, or tool schemas after context compaction while this block is still visible",
-    "If this block is no longer visible, load the skill again",
+    "Do not reload the skill, its references, or tool schemas after context compaction while this block is still visible.",
+    "If this block is no longer visible, load the skill again.",
     "Pass `workspaceId` with relative paths if the host advertises several roots",
     "Read a reference only when its trigger occurs",
     "Do not search for their schemas first",
@@ -46,6 +46,12 @@ test("managed bootstrap stays small and routes complete instructions to the acti
     "Read a whole file only when the task needs all of it",
   ])
     expect(template).toContain(instruction);
+  expect(skill).toContain(
+    "While it stays visible, do not reload this skill, its references, or tool schemas after compaction.",
+  );
+  expect(skill).toContain(
+    "If the block is no longer visible, load this skill again.",
+  );
   expect(template).not.toContain("evals:");
   expect(template).not.toContain("ast-mcp-eval:");
   expect(template).not.toContain("## Test layout");

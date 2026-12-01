@@ -19,6 +19,7 @@ Do not invent a `$ast-mcp/references/...` filesystem path.
 Reading a resource does not activate a skill.
 Load this skill once per session and each reference only when its trigger occurs.
 The managed bootstrap block keeps the core call shapes in context. While it stays visible, do not reload this skill, its references, or tool schemas after compaction.
+If the block is no longer visible, load this skill again.
 
 - Load [tool-catalog.md](references/tool-catalog.md) for tool inputs, workspace selection, indexing, retrieval, and graph operations.
 - Load [cli.md](references/cli.md) for supported CLI commands, subcommands, options, and output.
