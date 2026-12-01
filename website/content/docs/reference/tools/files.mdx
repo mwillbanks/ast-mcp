@@ -154,7 +154,7 @@ Patches multiple files in one declared files batch. Each value contains a patchS
 
 **Approval:** Read, write, and delete policies apply independently. A request decision requires host approval; scoped grants do not activate unrestricted access.
 
-**Output:** Returns per-file `changedLines` counts with receipts for previews, or committed hashes and match methods. A unified diff is included only when the entry sets `diff: true`. Tool failures use the existing structured error envelope; inspect its code, retryability, and suggested next call.
+**Output:** Every result, including previews and commits, reports `changedLines` with `added`, `removed`, and `startLine`. `approximate: true` marks a count that a very large or slow diff cut short. Previews also return receipts; commits return hashes and match methods. A unified diff is included only when the entry sets `diff: true`. Tool failures use the existing structured error envelope; inspect its code, retryability, and suggested next call.
 
 **Important failures:** Stale hashes or receipts, ambiguous matches, disabled strategies, and formatter failures stop the commit. Refresh inspection and preview before retrying.
 
