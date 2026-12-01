@@ -238,7 +238,7 @@ test("single-file patch previews preserve shared context and report unchanged ca
       patchStrategy: "aider_block" as const,
       aiderBlock: { search: "before", replace: "after" },
     };
-    const preview = await patchFile({ ...request, preview: true });
+    const preview = await patchFile({ ...request, diff: true, preview: true });
     expect(preview.changed).toBe(true);
     expect(preview.diff).toContain("@@ -2,1 +2,1 @@");
     expect(preview.diff).not.toContain("header");
@@ -247,6 +247,7 @@ test("single-file patch previews preserve shared context and report unchanged ca
     const unchanged = await patchFile({
       ...request,
       aiderBlock: { search: "before", replace: "before" },
+      diff: true,
       preview: true,
     });
     expect(unchanged.changed).toBe(false);
@@ -273,6 +274,7 @@ test("large single-file patch previews cap diff evidence without truncating the 
       expectedSha256: sha256(original),
       patchStrategy: "aider_block",
       aiderBlock: { search: original, replace: candidate },
+      diff: true,
       preview: true,
     });
     expect(String(preview.diff).split("\n")).toHaveLength(200);

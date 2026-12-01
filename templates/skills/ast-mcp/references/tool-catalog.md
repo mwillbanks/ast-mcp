@@ -71,13 +71,13 @@ Text defaults to 100 lines, with limits of 1,000 lines and 1 MiB.
 Use up to 100 source `symbols` or structured-document RFC 6901 `selectors`, never both.
 Structured documents include JSON, JSONC, TOML, and YAML.
 
-| Tool          | Each keyed file entry                                                                                        |
-| ------------- | ------------------------------------------------------------------------------------------------------------ |
-| `file_write`  | Required `content`; optional `expectedSha256`, `chattr`.                                                     |
-| `file_patch`  | `expectedSha256`, `patchStrategy`, `astRules`, `aiderBlocks`, `sql?`, `chattr`, `preview`, `previewReceipt`. |
-| `file_rename` | Required `destination`; optional `expectedSha256`.                                                           |
-| `file_chattr` | Required `chattr`; optional `expectedSha256`.                                                                |
-| `file_delete` | Optional `expectedSha256`, `forceReferences`.                                                                |
+| Tool          | Each keyed file entry                                                                                                 |
+| ------------- | --------------------------------------------------------------------------------------------------------------------- |
+| `file_write`  | Required `content`; optional `expectedSha256`, `chattr`.                                                              |
+| `file_patch`  | `expectedSha256`, `patchStrategy`, `astRules`, `aiderBlocks`, `sql?`, `chattr`, `preview`, `previewReceipt`, `diff?`. |
+| `file_rename` | Required `destination`; optional `expectedSha256`.                                                                    |
+| `file_chattr` | Required `chattr`; optional `expectedSha256`.                                                                         |
+| `file_delete` | Optional `expectedSha256`, `forceReferences`.                                                                         |
 
 Existing files require fresh SHA-256 values by default.
 A supplied hash always remains enforced, even when configuration makes hashes optional.

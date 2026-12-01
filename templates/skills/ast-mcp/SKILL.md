@@ -17,6 +17,8 @@ For disk delivery, resolve relative links from the active skill directory, wheth
 For MCP delivery, request each reference through its exact manifest URI.
 Do not invent a `$ast-mcp/references/...` filesystem path.
 Reading a resource does not activate a skill.
+Load this skill once per session and each reference only when its trigger occurs.
+The managed bootstrap block keeps the core call shapes in context, so do not reload this skill, its references, or tool schemas after context compaction.
 
 - Load [tool-catalog.md](references/tool-catalog.md) for tool inputs, workspace selection, indexing, retrieval, and graph operations.
 - Load [cli.md](references/cli.md) for supported CLI commands, subcommands, options, and output.
@@ -51,7 +53,8 @@ Keep Codex-specific recovery separate from Claude, Claude Desktop, Grok, Copilot
 4. Batch independent reads when schemas permit. Use `read_symbols` for several exact definitions and callers in one bounded request. Keep overlapping writes and dependent operations sequential.
 5. Keep native intelligence requests within one project root. Use absolute paths for linked worktrees.
 6. Use `file_read` with explicit `mode` when intent matters.
-7. Use source `symbols`, structured-document `selectors`, or bounded text ranges.
+7. Use source `symbols`, structured-document `selectors`, or bounded `lines` ranges. Text mode defaults to the first 100 lines.
+   Read a whole file only when the task needs all of it. Prefer `map` over AST mode without `symbols`, which returns the full source map.
 8. Use `document_query` for bounded JSON, JSONC, TOML, and YAML values.
 
 Use AST-MCP as the primary repository search route.
@@ -76,7 +79,8 @@ Keep the returned `workspaceId` and pass it explicitly.
 1. Inspect each target. Call `file_capabilities` when method support is uncertain.
 2. Select `ast` for structural patches or `aider_block` for small, uniquely anchored text changes.
 3. Preview AST matches with bounded `run` calls. Reject capped output.
-4. Use `file_patch` with `preview: true` for a guarded dry run.
+4. Use `file_patch` with `preview: true` for a guarded dry run when a match is uncertain.
+   Results report `changedLines`. Add `diff: true` only when you need the unified diff.
 5. Call `file_hash` immediately before the guarded mutation.
 6. Send one path-keyed `files` batch with each target's fresh `expectedSha256`.
 7. Use ordered `astRules` or `aiderBlocks` with the selected `patchStrategy`.

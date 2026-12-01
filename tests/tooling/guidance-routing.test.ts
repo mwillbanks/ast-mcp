@@ -19,7 +19,7 @@ test("managed bootstrap stays small and routes complete instructions to the acti
     /<!-- ast-mcp:begin -->\n\n([\s\S]*?)\n\n<!-- ast-mcp:end -->/,
   )?.[1];
   expect(managed).toBe(template.trim());
-  expect(template.split("\n").length).toBeLessThanOrEqual(50);
+  expect(template.split("\n").length).toBeLessThanOrEqual(70);
   for (const instruction of [
     "`$ast-mcp` before local repository",
     "host-provided active skill directory",
@@ -37,6 +37,11 @@ test("managed bootstrap stays small and routes complete instructions to the acti
     "host controls reconnection and skill activation",
     "`ast-mcp skills update <destination>`",
     "preserve customization conflicts",
+    "do not reload the skill, its references, or tool schemas after context compaction",
+    "Read a reference only when its trigger occurs",
+    "Do not search for their schemas first",
+    "`diff: true` only when you need the unified diff",
+    "Read a whole file only when the task needs all of it",
   ])
     expect(template).toContain(instruction);
   expect(template).not.toContain("evals:");

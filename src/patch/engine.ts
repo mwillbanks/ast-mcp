@@ -94,6 +94,7 @@ async function readText(filePath: string): Promise<string> {
 export interface PatchRequest {
   aiderBlock?: AiderBlock;
   astRule?: AstRule;
+  diff?: boolean;
   expectedSha256?: string;
   filePath: string;
   patchStrategy: "ast" | "aider_block";
@@ -105,6 +106,7 @@ export interface PatchBatchRequest {
   aiderBlocks?: AiderBlock[];
   astRules?: AstRule[];
   chattr?: FileChattr;
+  diff?: boolean;
   expectedSha256?: string;
   patchStrategy?: "ast" | "aider_block";
   preview?: boolean;
@@ -236,8 +238,7 @@ async function commit(
       );
   }
 }
-function previewDiff(filePath: string, before: string, after: string): string {
-  if (before === after) return "";
+function changedRange(before: string, after: string) {
   const beforeLines = before.split("\n");
   const afterLines = after.split("\n");
   let start = 0;
@@ -257,6 +258,25 @@ function previewDiff(filePath: string, before: string, after: string): string {
     beforeEnd -= 1;
     afterEnd -= 1;
   }
+  return { afterEnd, afterLines, beforeEnd, beforeLines, start };
+}
+
+function changeSummary(before: string, after: string) {
+  if (before === after) return { added: 0, removed: 0, startLine: null };
+  const { afterEnd, beforeEnd, start } = changedRange(before, after);
+  return {
+    added: afterEnd - start,
+    removed: beforeEnd - start,
+    startLine: start + 1,
+  };
+}
+
+function previewDiff(filePath: string, before: string, after: string): string {
+  if (before === after) return "";
+  const { afterEnd, afterLines, beforeEnd, beforeLines, start } = changedRange(
+    before,
+    after,
+  );
   const lines = [
     `--- ${filePath}`,
     `+++ ${filePath}`,
@@ -683,7 +703,10 @@ async function patchPreview(
   });
   return {
     changed: candidate !== context.original,
-    diff: previewDiff(context.filePath, context.original, candidate),
+    changedLines: changeSummary(context.original, candidate),
+    ...(context.request.diff
+      ? { diff: previewDiff(context.filePath, context.original, candidate) }
+      : {}),
     filePath: context.filePath,
     matches: metadata.matches,
     matchMethods: metadata.matchMethods,
@@ -763,6 +786,10 @@ async function applyLockedPatch(
   );
   return {
     ...prepared.metadata,
+    changedLines: changeSummary(context.original, candidate),
+    ...(request.diff
+      ? { diff: previewDiff(filePath, context.original, candidate) }
+      : {}),
     filePath,
     preview: false,
     sha256: sha256(candidate),
@@ -786,6 +813,7 @@ export async function patchFile(
   const batchRequest: PatchBatchRequest = {
     aiderBlocks: request.aiderBlock ? [request.aiderBlock] : undefined,
     astRules: request.astRule ? [request.astRule] : undefined,
+    diff: request.diff,
     expectedSha256: request.expectedSha256,
     patchStrategy: request.patchStrategy,
     preview: request.preview,
@@ -798,8 +826,10 @@ export async function patchFile(
 interface PreparedPatch {
   candidate?: string;
   chattr?: FileChattr;
+  diffRequested?: boolean;
   formatted?: Awaited<ReturnType<typeof formatCandidate>>;
   mode?: number;
+  original?: string;
   previewResult?: Record<string, unknown>;
   receiptToken?: string;
   result?: Record<string, unknown>;
@@ -850,7 +880,9 @@ async function preflightPatchBatch(
   return {
     candidate: prepared.candidate,
     chattr: request.chattr,
+    diffRequested: request.diff === true,
     mode: context.mode,
+    original: context.original,
     sqlBinding: context.sqlBinding,
     sqlDecision: prepared.sql,
     result: {
@@ -916,8 +948,15 @@ async function applyPreparedPatch(
     true,
     beforeReplace,
   );
+  const original = prepared.original;
   return {
     ...prepared.result,
+    ...(original === undefined
+      ? {}
+      : { changedLines: changeSummary(original, candidate) }),
+    ...(original !== undefined && prepared.diffRequested
+      ? { diff: previewDiff(filePath, original, candidate) }
+      : {}),
     sha256: sha256(candidate),
     ...(formatted.sql ? { sql: structuredClone(formatted.sql) } : {}),
   };

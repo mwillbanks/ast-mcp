@@ -208,6 +208,29 @@ export function structuredUpstreamToolResult<T extends UpstreamToolResult>(
   };
 }
 
+// structuredContent first appears in the 2025-06-18 revision; older clients read only text content.
+const STRUCTURED_CONTENT_PROTOCOL_VERSION = "2025-06-18";
+
+type ProjectedToolResult = {
+  content?: Array<{ type: string }>;
+  structuredContent?: unknown;
+};
+
+export function negotiatedToolResult<T extends ProjectedToolResult>(
+  result: T,
+  protocolVersion: string | undefined,
+): T {
+  if (protocolVersion === undefined || result.structuredContent === undefined)
+    return result;
+  if (protocolVersion >= STRUCTURED_CONTENT_PROTOCOL_VERSION)
+    return {
+      ...result,
+      content: (result.content ?? []).filter((item) => item.type !== "text"),
+    };
+  const { structuredContent: _structured, ...legacy } = result;
+  return legacy as T;
+}
+
 export const toolOutputSchema = z
   .object({
     data: z.unknown().optional(),

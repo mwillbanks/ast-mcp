@@ -30,6 +30,7 @@ test("file_patch preview uses the normal AST and Aider contract without committi
     const astResult = await patchFiles({
       [source]: {
         astRules: [{ fix: "const $A = 2", pattern: "const $A = $B" }],
+        diff: true,
         expectedSha256: sha256(sourceContent),
         patchStrategy: "ast",
         preview: true,
@@ -52,6 +53,7 @@ test("file_patch preview uses the normal AST and Aider contract without committi
           { replace: "one", search: "alpha" },
           { replace: "two", search: "beta" },
         ],
+        diff: true,
         expectedSha256: sha256(notesContent),
         patchStrategy: "aider_block",
         preview: true,
@@ -140,6 +142,7 @@ test("file_patch preview skips formatters until commit", async () => {
       const preview = await patchFiles({
         [notes]: {
           aiderBlocks: [{ replace: "hi world", search: "hello world" }],
+          diff: true,
           expectedSha256: sha256(notesContent),
           patchStrategy: "aider_block",
           preview: true,
@@ -183,6 +186,7 @@ test("file_patch preview skips formatters until commit", async () => {
       const mdPreview = await patchFiles({
         [markdown]: {
           aiderBlocks: [{ replace: "beta", search: "alpha" }],
+          diff: true,
           expectedSha256: sha256(markdownContent),
           patchStrategy: "aider_block",
           preview: true,
@@ -212,6 +216,7 @@ test("file_patch preview skips formatters until commit", async () => {
       const astPreview = await patchFiles({
         [source]: {
           astRules: [{ fix: "const value = 2", pattern: "const value = $B" }],
+          diff: true,
           expectedSha256: sha256(sourceContent),
           patchStrategy: "ast",
           preview: true,
@@ -235,6 +240,51 @@ test("file_patch preview skips formatters until commit", async () => {
       expect(await readFile(source, "utf8")).toContain("// formatted");
       expect(await formatStages(folder)).toEqual([]);
     });
+  } finally {
+    delete process.env.AST_MCP_ROOTS;
+    delete process.env.AST_MCP_ALLOW_EXTERNAL_ROOTS;
+    await rm(folder, { force: true, recursive: true });
+  }
+});
+
+test("file_patch returns changed line counts and a diff only on request", async () => {
+  const folder = await mkdtemp(path.join(os.tmpdir(), "ast-mcp-diff-opt-in-"));
+  await writeFile(path.join(folder, "ast-mcp.toml"), "version = 1\n");
+  process.env.AST_MCP_ROOTS = folder;
+  process.env.AST_MCP_ALLOW_EXTERNAL_ROOTS = "1";
+  try {
+    const notes = path.join(folder, "notes.md");
+    const original = "alpha\nbeta\ngamma\n";
+    await writeFile(notes, original);
+    const request = {
+      aiderBlocks: [{ replace: "BETA\nextra", search: "beta" }],
+      expectedSha256: sha256(original),
+      patchStrategy: "aider_block" as const,
+    };
+    const fileResult = (result: Record<string, unknown>) =>
+      (result.files as Record<string, Record<string, unknown>>)[notes]!;
+
+    const preview = fileResult(
+      await patchFiles({ [notes]: { ...request, preview: true } }),
+    );
+    expect(preview.diff).toBeUndefined();
+    expect(preview.changedLines).toEqual({
+      added: 2,
+      removed: 1,
+      startLine: 2,
+    });
+
+    const committed = fileResult(
+      await patchFiles({ [notes]: { ...request, diff: true } }),
+    );
+    expect(committed.preview).toBeFalse();
+    expect(committed.changedLines).toEqual({
+      added: 2,
+      removed: 1,
+      startLine: 2,
+    });
+    expect(String(committed.diff)).toContain("-beta\n+BETA\n+extra");
+    expect(await readFile(notes, "utf8")).toBe("alpha\nBETA\nextra\ngamma\n");
   } finally {
     delete process.env.AST_MCP_ROOTS;
     delete process.env.AST_MCP_ALLOW_EXTERNAL_ROOTS;

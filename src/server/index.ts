@@ -4,6 +4,7 @@ import {
 } from "@modelcontextprotocol/server";
 
 import packageJson from "../../package.json" with { type: "json" };
+import { negotiatedToolResult } from "../helpers/mcp-schema";
 import type { IntelligenceRuntimeOptions } from "../intelligence/lifecycle/service.ts";
 import { clearPreviewReceipts } from "../patch/engine.ts";
 import {
@@ -46,6 +47,15 @@ export function createServer(
       inputRequired: { maxRounds: 128, roundTimeoutMs: approvalTimeoutMs },
     },
   );
+
+  const projectCallToolResult = server.server.projectCallToolResult.bind(
+    server.server,
+  );
+  server.server.projectCallToolResult = ((result, outputSchema) =>
+    negotiatedToolResult(
+      projectCallToolResult(result, outputSchema),
+      server.server.getNegotiatedProtocolVersion(),
+    )) as typeof server.server.projectCallToolResult;
 
   // The legacy input-required shim bypasses elicitInput and sends requests directly.
   const request = server.server.request.bind(server.server);

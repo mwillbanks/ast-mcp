@@ -238,7 +238,7 @@ export default function registerFileTools(
         readOnlyHint: false,
       },
       description:
-        "Patches multiple files in one declared files batch. Each value contains a patchStrategy, ordered aiderBlocks or astRules, and optional preview mode. A fresh expectedSha256 is required by default; safety.require_hash=false makes it optional, but supplied hashes remain enforced. Preview applies the strategy without formatting or committing; formatting runs only at commit, including previewReceipt commit. Receipts are reserved across the batch and consumed after mutation completion; confirmed no-change or verified rollback permits retry until expiry, while changed source or uncertain recovery requires a new preview.",
+        "Patches multiple files in one declared files batch. Each value contains a patchStrategy, ordered aiderBlocks or astRules, and optional preview mode. Results report changedLines counts; set diff=true on a preview or direct commit to also return a unified diff. A fresh expectedSha256 is required by default; safety.require_hash=false makes it optional, but supplied hashes remain enforced. Preview applies the strategy without formatting or committing; formatting runs only at commit, including previewReceipt commit. Receipts are reserved across the batch and consumed after mutation completion; confirmed no-change or verified rollback permits retry until expiry, while changed source or uncertain recovery requires a new preview.",
       inputSchema: boundedFileBatch(
         z
           .object({
@@ -248,6 +248,7 @@ export default function registerFileTools(
               .optional(),
             astRules: z.array(astRule).max(FILE_READ_MAX_BATCH).optional(),
             chattr: chattr.optional(),
+            diff: z.boolean().optional(),
             expectedSha256: z.string().length(64).optional(),
             patchStrategy: z.enum(["ast", "aider_block"]).optional(),
             preview: z.boolean().optional(),
