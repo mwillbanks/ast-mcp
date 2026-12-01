@@ -114,3 +114,15 @@ test("unknown protocol revisions keep both payloads and non-text content survive
   const textOnly = { content: [{ text: "plain", type: "text" }] };
   expect(negotiatedToolResult(textOnly, "2025-11-25")).toBe(textOnly);
 });
+
+test("error results keep text and structured payloads on structured-content revisions", () => {
+  const failure = {
+    content: [{ text: '{"error":"stale"}', type: "text" }],
+    isError: true,
+    structuredContent: { error: "stale", ok: false },
+  };
+  expect(negotiatedToolResult(failure, "2025-11-25")).toBe(failure);
+  expect(
+    negotiatedToolResult(failure, "2025-03-26").structuredContent,
+  ).toBeUndefined();
+});

@@ -12,6 +12,7 @@ import {
 import path from "node:path";
 
 import type { McpServer } from "@modelcontextprotocol/server";
+import { DiffMatchPatch, DiffOp } from "diff-match-patch-ts";
 
 import { currentConfig } from "../config";
 import {
@@ -261,32 +262,122 @@ function changedRange(before: string, after: string) {
   return { afterEnd, afterLines, beforeEnd, beforeLines, start };
 }
 
-function changeSummary(before: string, after: string) {
-  if (before === after) return { added: 0, removed: 0, startLine: null };
-  const { afterEnd, beforeEnd, start } = changedRange(before, after);
-  return {
-    added: afterEnd - start,
-    removed: beforeEnd - start,
-    startLine: start + 1,
-  };
+interface LineHunk {
+  added: string[];
+  afterStart: number;
+  beforeStart: number;
+  removed: string[];
 }
 
-function previewDiff(filePath: string, before: string, after: string): string {
-  if (before === after) return "";
+// Each distinct line becomes one UTF-16 code unit, so a span with more distinct lines falls back to one hunk.
+const MAX_ENCODED_LINES = 0x10000;
+
+function lineHunks(before: string, after: string): LineHunk[] {
+  if (before === after) return [];
   const { afterEnd, afterLines, beforeEnd, beforeLines, start } = changedRange(
     before,
     after,
   );
-  const lines = [
-    `--- ${filePath}`,
-    `+++ ${filePath}`,
-    `@@ -${start + 1},${beforeEnd - start} +${start + 1},${afterEnd - start} @@`,
-    ...beforeLines.slice(start, beforeEnd).map((line) => `-${line}`),
-    ...afterLines.slice(start, afterEnd).map((line) => `+${line}`),
-  ];
+  const removedSpan = beforeLines.slice(start, beforeEnd);
+  const addedSpan = afterLines.slice(start, afterEnd);
+  const codes = new Map<string, string>();
+  const encode = (lines: string[]) =>
+    lines
+      .map((line) => {
+        let code = codes.get(line);
+        if (code === undefined) {
+          code = String.fromCharCode(codes.size);
+          codes.set(line, code);
+        }
+        return code;
+      })
+      .join("");
+  const encodedBefore = encode(removedSpan);
+  const encodedAfter = encode(addedSpan);
+  if (codes.size > MAX_ENCODED_LINES)
+    return [
+      {
+        added: addedSpan,
+        afterStart: start,
+        beforeStart: start,
+        removed: removedSpan,
+      },
+    ];
+  const hunks: LineHunk[] = [];
+  let beforeLine = start;
+  let afterLine = start;
+  let hunk: LineHunk | undefined;
+  for (const [operation, text] of new DiffMatchPatch().diff_main(
+    encodedBefore,
+    encodedAfter,
+    false,
+  )) {
+    if (operation === DiffOp.Equal) {
+      hunk = undefined;
+      beforeLine += text.length;
+      afterLine += text.length;
+      continue;
+    }
+    if (!hunk) {
+      hunk = {
+        added: [],
+        afterStart: afterLine,
+        beforeStart: beforeLine,
+        removed: [],
+      };
+      hunks.push(hunk);
+    }
+    if (operation === DiffOp.Delete) {
+      hunk.removed.push(
+        ...beforeLines.slice(beforeLine, beforeLine + text.length),
+      );
+      beforeLine += text.length;
+    } else {
+      hunk.added.push(...afterLines.slice(afterLine, afterLine + text.length));
+      afterLine += text.length;
+    }
+  }
+  return hunks;
+}
+
+function unifiedDiff(filePath: string, hunks: LineHunk[]): string {
+  if (hunks.length === 0) return "";
+  // An empty side names the line it follows, as unified diff headers do.
+  const range = (start: number, count: number) =>
+    `${count === 0 ? start : start + 1},${count}`;
+  const lines = [`--- ${filePath}`, `+++ ${filePath}`];
+  for (const hunk of hunks)
+    lines.push(
+      `@@ -${range(hunk.beforeStart, hunk.removed.length)} +${range(hunk.afterStart, hunk.added.length)} @@`,
+      ...hunk.removed.map((line) => `-${line}`),
+      ...hunk.added.map((line) => `+${line}`),
+    );
   return lines.length > 200
     ? [...lines.slice(0, 199), "... diff truncated"].join("\n")
     : lines.join("\n");
+}
+
+function patchChanges(
+  filePath: string,
+  before: string,
+  after: string,
+  diff: boolean | undefined,
+) {
+  const hunks = lineHunks(before, after);
+  let added = 0;
+  let removed = 0;
+  for (const hunk of hunks) {
+    added += hunk.added.length;
+    removed += hunk.removed.length;
+  }
+  return {
+    changedLines: {
+      added,
+      removed,
+      startLine: hunks[0] ? hunks[0].beforeStart + 1 : null,
+    },
+    ...(diff ? { diff: unifiedDiff(filePath, hunks) } : {}),
+  };
 }
 
 interface PatchSqlBinding {
@@ -703,10 +794,12 @@ async function patchPreview(
   });
   return {
     changed: candidate !== context.original,
-    changedLines: changeSummary(context.original, candidate),
-    ...(context.request.diff
-      ? { diff: previewDiff(context.filePath, context.original, candidate) }
-      : {}),
+    ...patchChanges(
+      context.filePath,
+      context.original,
+      candidate,
+      context.request.diff,
+    ),
     filePath: context.filePath,
     matches: metadata.matches,
     matchMethods: metadata.matchMethods,
@@ -786,10 +879,7 @@ async function applyLockedPatch(
   );
   return {
     ...prepared.metadata,
-    changedLines: changeSummary(context.original, candidate),
-    ...(request.diff
-      ? { diff: previewDiff(filePath, context.original, candidate) }
-      : {}),
+    ...patchChanges(filePath, context.original, candidate, request.diff),
     filePath,
     preview: false,
     sha256: sha256(candidate),
@@ -855,7 +945,9 @@ async function preflightPatchBatch(
     return {
       candidate: receipt.candidate,
       chattr: receipt.chattr,
+      diffRequested: request.diff === true,
       mode: (await lstat(filePath)).mode,
+      original: await readText(filePath),
       receiptToken: request.previewReceipt,
       sqlBinding: receipt.sqlBinding,
       sqlDecision: receipt.sqlDecision
@@ -953,10 +1045,7 @@ async function applyPreparedPatch(
     ...prepared.result,
     ...(original === undefined
       ? {}
-      : { changedLines: changeSummary(original, candidate) }),
-    ...(original !== undefined && prepared.diffRequested
-      ? { diff: previewDiff(filePath, original, candidate) }
-      : {}),
+      : patchChanges(filePath, original, candidate, prepared.diffRequested)),
     sha256: sha256(candidate),
     ...(formatted.sql ? { sql: structuredClone(formatted.sql) } : {}),
   };

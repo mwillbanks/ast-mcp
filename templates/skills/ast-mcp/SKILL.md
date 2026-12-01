@@ -18,7 +18,7 @@ For MCP delivery, request each reference through its exact manifest URI.
 Do not invent a `$ast-mcp/references/...` filesystem path.
 Reading a resource does not activate a skill.
 Load this skill once per session and each reference only when its trigger occurs.
-The managed bootstrap block keeps the core call shapes in context, so do not reload this skill, its references, or tool schemas after context compaction.
+The managed bootstrap block keeps the core call shapes in context. While it stays visible, do not reload this skill, its references, or tool schemas after compaction.
 
 - Load [tool-catalog.md](references/tool-catalog.md) for tool inputs, workspace selection, indexing, retrieval, and graph operations.
 - Load [cli.md](references/cli.md) for supported CLI commands, subcommands, options, and output.

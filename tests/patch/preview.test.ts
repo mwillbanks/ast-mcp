@@ -274,6 +274,11 @@ test("file_patch returns changed line counts and a diff only on request", async 
       startLine: 2,
     });
 
+    const plainCommit = fileResult(await patchFiles({ [notes]: request }));
+    expect(plainCommit.diff).toBeUndefined();
+    expect(plainCommit.changedLines).toEqual(preview.changedLines);
+    await writeFile(notes, original);
+
     const committed = fileResult(
       await patchFiles({ [notes]: { ...request, diff: true } }),
     );
@@ -285,6 +290,42 @@ test("file_patch returns changed line counts and a diff only on request", async 
     });
     expect(String(committed.diff)).toContain("-beta\n+BETA\n+extra");
     expect(await readFile(notes, "utf8")).toBe("alpha\nBETA\nextra\ngamma\n");
+
+    const separated = "alpha\nkeep\nomega\n";
+    await writeFile(notes, separated);
+    const separatedPreview = fileResult(
+      await patchFiles({
+        [notes]: {
+          aiderBlocks: [
+            { replace: "ALPHA", search: "alpha" },
+            { replace: "OMEGA", search: "omega" },
+          ],
+          diff: true,
+          expectedSha256: sha256(separated),
+          patchStrategy: "aider_block",
+          preview: true,
+        },
+      }),
+    );
+    expect(separatedPreview.changedLines).toEqual({
+      added: 2,
+      removed: 2,
+      startLine: 1,
+    });
+    expect(String(separatedPreview.diff)).not.toContain("keep");
+
+    const receiptCommit = fileResult(
+      await patchFiles({
+        [notes]: {
+          diff: true,
+          expectedSha256: sha256(separated),
+          previewReceipt: separatedPreview.previewReceipt as string,
+        },
+      }),
+    );
+    expect(receiptCommit.receiptCommitted).toBeTrue();
+    expect(receiptCommit.changedLines).toEqual(separatedPreview.changedLines);
+    expect(receiptCommit.diff).toBe(separatedPreview.diff);
   } finally {
     delete process.env.AST_MCP_ROOTS;
     delete process.env.AST_MCP_ALLOW_EXTERNAL_ROOTS;

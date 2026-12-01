@@ -213,6 +213,7 @@ const STRUCTURED_CONTENT_PROTOCOL_VERSION = "2025-06-18";
 
 type ProjectedToolResult = {
   content?: Array<{ type: string }>;
+  isError?: boolean;
   structuredContent?: unknown;
 };
 
@@ -222,11 +223,14 @@ export function negotiatedToolResult<T extends ProjectedToolResult>(
 ): T {
   if (protocolVersion === undefined || result.structuredContent === undefined)
     return result;
-  if (protocolVersion >= STRUCTURED_CONTENT_PROTOCOL_VERSION)
+  if (protocolVersion >= STRUCTURED_CONTENT_PROTOCOL_VERSION) {
+    // Hosts display failures from text content while agents read the structured error code.
+    if (result.isError === true) return result;
     return {
       ...result,
       content: (result.content ?? []).filter((item) => item.type !== "text"),
     };
+  }
   const { structuredContent: _structured, ...legacy } = result;
   return legacy as T;
 }

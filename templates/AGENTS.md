@@ -8,7 +8,8 @@ Apply local file policy when you save remote content locally.
 
 ## Load skill references
 
-Load the skill once per session. This block stays in context, so do not reload the skill, its references, or tool schemas after context compaction.
+Load the skill once per session. Do not reload the skill, its references, or tool schemas after context compaction while this block is still visible.
+If this block is no longer visible, load the skill again.
 The host selects and activates the skill.
 Resolve these paths from the host-provided active skill directory, whether global, agent-local, or project-local.
 On disk, a reference sits in the `references/` folder beside the active `SKILL.md`.
@@ -26,7 +27,8 @@ Read a reference only when its trigger occurs:
 
 Call these tools directly with these arguments. Do not search for their schemas first.
 
-- `workspace_open({ directory })` selects a checkout. File tools on the working tree do not need `workspaceId`; edits change it.
+- `workspace_open({ directory })` selects a checkout and returns a `workspaceId`. File tools need no `workspaceId` when you pass absolute paths.
+  Pass `workspaceId` with relative paths if the host advertises several roots. Each edit changes the id, so call `workspace_open` again before reusing it.
 - `file_read({ files: [{ filePath, mode: "text", lines: [start, end] }] })` reads a zero-based, end-exclusive slice. The default is the first 100 lines.
   Use `mode: "ast"` with `symbols` for named definitions. Read a whole file only when the task needs all of it.
 - `map({ paths, detail: "signatures" })`, `show({ paths, symbols })`, `search({ query, paths })`, and `callers({ target })` explore without whole-file reads.
