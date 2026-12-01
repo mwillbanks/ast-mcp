@@ -18,7 +18,8 @@ For MCP delivery, request each reference through its exact manifest URI.
 Do not invent a `$ast-mcp/references/...` filesystem path.
 Reading a resource does not activate a skill.
 Load this skill once per session and each reference only when its trigger occurs.
-The managed bootstrap block keeps the core call shapes in context. While it stays visible, do not reload this skill, its references, or tool schemas after compaction.
+The managed bootstrap block keeps the core call shapes in context. While it stays visible, do not reload this skill, its references, or tool schemas only because compaction occurred.
+Read a reference again when its trigger occurs and its content is no longer in context.
 If the block is no longer visible, load this skill again.
 
 - Load [tool-catalog.md](references/tool-catalog.md) for tool inputs, workspace selection, indexing, retrieval, and graph operations.
@@ -26,7 +27,7 @@ If the block is no longer visible, load this skill again.
 - Load [diagnostics.md](references/diagnostics.md) for failures, approval probes, host policy conflicts, and release checks.
 - Load [host-context.md](references/host-context.md) for host permission limits and exact checkout selection.
 - Load [issue-reporting.md](references/issue-reporting.md) before drafting or submitting an unexpected-behavior report.
-- Load [patch-state-machine.md](references/patch-state-machine.md) before file mutations or recovery from rejected patches.
+- Load [patch-state-machine.md](references/patch-state-machine.md) after a rejected patch, a stale receipt, or an ambiguous match.
 - Load [installation.md](references/installation.md) for missing tools, disconnections, upgrades, stale instructions, or configuration migration.
 - Load [configuration.md](references/configuration.md) for path rules, approvals, formatting, telemetry, and CLI output.
 
@@ -73,7 +74,8 @@ Git metadata, validation, external transcripts, and runtime reproduction remain 
 6. Preserve evidence and citation ranges when using retrieval or optional generation.
 
 Modern HTTP has no implicit workspace selection across requests.
-Keep the returned `workspaceId` and pass it explicitly.
+Pass the returned `workspaceId` explicitly.
+Each edit changes the id, so call `workspace_open` again after an edit.
 
 ## Write through guarded tools
 
@@ -107,6 +109,6 @@ Change `ast-mcp.toml` through `config_core` and `config_paths`, never whole-file
 SQL validation is optional. No SQL request means no validator call. A configured dialect alone does not trigger validation.
 Advisory results never block a safe patch. Required validation is opt-in and can be overridden per operation with `sql: { policy: "skip" }`.
 Generic `run` SQL matching is not dialect validation. Select the patch strategy explicitly; AST failure never triggers Aider automatically.
-Read [tool-catalog.md](references/tool-catalog.md), [configuration.md](references/configuration.md), and [patch-state-machine.md](references/patch-state-machine.md) for schemas, limits, and outcomes.
+Read [tool-catalog.md](references/tool-catalog.md) and [configuration.md](references/configuration.md) for schemas and limits.
 
 Host approval is required by default. Model arguments cannot grant approval.

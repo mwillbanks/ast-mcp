@@ -7,13 +7,18 @@ import { exportSkills } from "../../src/cli/skills";
 import { bundledSkills, SKILL_URI } from "../../src/skills";
 
 test("managed bootstrap stays small and routes complete instructions to the active skill", async () => {
-  const [agents, template, reference, skill, evals] = await Promise.all([
-    readFile("AGENTS.md", "utf8"),
-    readFile("templates/AGENTS.md", "utf8"),
-    readFile("templates/skills/ast-mcp/references/agents-guidance.md", "utf8"),
-    readFile("templates/skills/ast-mcp/SKILL.md", "utf8"),
-    readFile("templates/skills/ast-mcp/evals/batch.evals.json", "utf8"),
-  ]);
+  const [agents, template, reference, skill, evals, catalog] =
+    await Promise.all([
+      readFile("AGENTS.md", "utf8"),
+      readFile("templates/AGENTS.md", "utf8"),
+      readFile(
+        "templates/skills/ast-mcp/references/agents-guidance.md",
+        "utf8",
+      ),
+      readFile("templates/skills/ast-mcp/SKILL.md", "utf8"),
+      readFile("templates/skills/ast-mcp/evals/batch.evals.json", "utf8"),
+      readFile("templates/skills/ast-mcp/references/tool-catalog.md", "utf8"),
+    ]);
   expect(reference).toBe(template);
   const managed = agents.match(
     /<!-- ast-mcp:begin -->\n\n([\s\S]*?)\n\n<!-- ast-mcp:end -->/,
@@ -37,9 +42,11 @@ test("managed bootstrap stays small and routes complete instructions to the acti
     "host controls reconnection and skill activation",
     "`ast-mcp skills update <destination>`",
     "preserve customization conflicts",
-    "Do not reload the skill, its references, or tool schemas after context compaction while this block is still visible.",
+    "While this block is visible, do not reload the skill, its references, or tool schemas only because context compaction occurred.",
+    "Read a reference again when its trigger occurs and its content is no longer in context.",
     "If this block is no longer visible, load the skill again.",
-    "Pass `workspaceId` with relative paths if the host advertises several roots",
+    "File tools need no `workspaceId` when every absolute path in a batch shares one innermost advertised root.",
+    "If the host advertises several roots, send one batch per root and pass `workspaceId` with relative paths.",
     "Read a reference only when its trigger occurs",
     "Do not search for their schemas first",
     "`diff: true` only when you need the unified diff",
@@ -47,8 +54,26 @@ test("managed bootstrap stays small and routes complete instructions to the acti
   ])
     expect(template).toContain(instruction);
   expect(skill).toContain(
-    "While it stays visible, do not reload this skill, its references, or tool schemas after compaction.",
+    "While it stays visible, do not reload this skill, its references, or tool schemas only because compaction occurred.",
   );
+  expect(skill).toContain(
+    "[patch-state-machine.md](references/patch-state-machine.md) after a rejected patch, a stale receipt, or an ambiguous match.",
+  );
+  expect(skill).toContain(
+    "Read a reference again when its trigger occurs and its content is no longer in context.",
+  );
+  expect(skill).not.toContain("before file mutations");
+  expect(skill).not.toContain(
+    "[patch-state-machine.md](references/patch-state-machine.md) for schemas",
+  );
+  expect(catalog).toContain(
+    "Load [patch-state-machine.md](patch-state-machine.md) after a rejected patch, a stale receipt, or an ambiguous match.",
+  );
+  expect(catalog).not.toContain("before mutation");
+  for (const guide of [skill, catalog])
+    expect(guide).toContain(
+      "Each edit changes the id, so call `workspace_open` again after an edit.",
+    );
   expect(skill).toContain(
     "If the block is no longer visible, load this skill again.",
   );

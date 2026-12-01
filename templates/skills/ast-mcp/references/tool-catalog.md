@@ -89,7 +89,7 @@ Each operation array accepts at most 50 entries.
 Receipt commits cannot include operations, a strategy, or preview mode.
 The shared `chattr` object accepts optional numeric `chmod` (0–511) and `chown: { uid, gid }`.
 Ownership IDs must be nonnegative integers.
-Load [patch-state-machine.md](patch-state-machine.md) before mutation.
+Load [patch-state-machine.md](patch-state-machine.md) after a rejected patch, a stale receipt, or an ambiguous match.
 
 ## Native intelligence inputs
 
@@ -122,7 +122,8 @@ Oversized exact-file requests retain typed errors. Mutation verification remains
 ## Workspaces and revisions
 
 `workspace_open.directory` identifies the exact checkout or linked worktree.
-Keep its returned `workspaceId`.
+Pass its returned `workspaceId`.
+Each edit changes the id, so call `workspace_open` again after an edit.
 `workspace_status({})` lists known workspaces; supply `workspaceId` for one workspace.
 
 Revision selectors are:

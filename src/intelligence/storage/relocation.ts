@@ -208,7 +208,7 @@ async function walkFiles(
     if (isTransactionLockArtifact(entry.name)) continue;
     const absolute = join(directory, entry.name);
     if (entry.isDirectory()) {
-      files.push(...(await walkFiles(root, absolute)));
+      for (const file of await walkFiles(root, absolute)) files.push(file);
       continue;
     }
     if (!entry.isFile()) continue;

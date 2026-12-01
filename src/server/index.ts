@@ -4,7 +4,10 @@ import {
 } from "@modelcontextprotocol/server";
 
 import packageJson from "../../package.json" with { type: "json" };
-import { negotiatedToolResult } from "../helpers/mcp-schema";
+import {
+  negotiatedToolList,
+  negotiatedToolResult,
+} from "../helpers/mcp-schema";
 import type { IntelligenceRuntimeOptions } from "../intelligence/lifecycle/service.ts";
 import { clearPreviewReceipts } from "../patch/engine.ts";
 import {
@@ -56,6 +59,17 @@ export function createServer(
       projectCallToolResult(result, outputSchema),
       server.server.getNegotiatedProtocolVersion(),
     )) as typeof server.server.projectCallToolResult;
+  const setRequestHandler = server.server.setRequestHandler.bind(server.server);
+  server.server.setRequestHandler = ((method: string, ...rest: unknown[]) => {
+    const handler = rest[0];
+    if (method === "tools/list" && typeof handler === "function")
+      rest[0] = async (...args: unknown[]) =>
+        negotiatedToolList(
+          await handler(...args),
+          server.server.getNegotiatedProtocolVersion(),
+        );
+    return (setRequestHandler as (...args: unknown[]) => void)(method, ...rest);
+  }) as typeof server.server.setRequestHandler;
 
   // The legacy input-required shim bypasses elicitInput and sends requests directly.
   const request = server.server.request.bind(server.server);

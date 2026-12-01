@@ -15,7 +15,7 @@ afterEach(async () => {
   while (cleanups.length > 0) await cleanups.pop()?.();
 });
 
-async function callFileHash(protocolVersion: string) {
+async function callFileHash(protocolVersion: string, listTools = false) {
   const root = await mkdtemp(path.join(os.tmpdir(), "ast-mcp-result-era-"));
   await mkdir(path.join(root, ".git"));
   await writeFile(
@@ -74,6 +74,7 @@ async function callFileHash(protocolVersion: string) {
     jsonrpc: "2.0",
     method: "notifications/initialized",
   } as never);
+  if (listTools) return request(2, "tools/list", {});
   return request(2, "tools/call", {
     arguments: { filePaths: [path.join(root, "value.txt")] },
     name: "file_hash",
@@ -96,6 +97,17 @@ test("pre-structured-content clients receive one text payload", async () => {
   expect(JSON.parse(result.content[0].text)).toMatchObject({
     files: [{ size: 6 }],
   });
+});
+
+test("tools/list advertises outputSchema only to structured-content clients", async () => {
+  const legacy = await callFileHash("2025-03-26", true);
+  expect(legacy.tools.length).toBeGreaterThan(0);
+  for (const tool of legacy.tools) expect(tool.outputSchema).toBeUndefined();
+  const modern = await callFileHash("2025-11-25", true);
+  expect(
+    modern.tools.find((tool: { name: string }) => tool.name === "file_hash")
+      .outputSchema,
+  ).toBeDefined();
 });
 
 test("unknown protocol revisions keep both payloads and non-text content survives", () => {

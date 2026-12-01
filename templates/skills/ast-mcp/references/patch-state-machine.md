@@ -20,6 +20,7 @@
 `run.write: true` fails with `use_file_patch`. Never use it as a mutation escape hatch.
 Preview returns an unformatted candidate. Commit runs enabled formatters.
 Every result, including a receipt commit, reports `changedLines` with `added`, `removed`, and `startLine`. The counts include only changed lines.
+`changedLines.approximate` is `true` when a very large or slow diff stopped early. The counts can then include unchanged lines.
 A unified diff is returned only when the entry sets `diff: true`.
 A receipt commit supplies `previewReceipt` without `patchStrategy`, patch operations, or `preview`.
 Receipts bind the inspected candidate, workspace, configuration, and expiry. The complete batch reserves receipts against concurrent replay.

@@ -332,3 +332,86 @@ test("file_patch returns changed line counts and a diff only on request", async 
     await rm(folder, { force: true, recursive: true });
   }
 });
+
+test("file_patch counts end-of-file and line-ending changes as real lines", async () => {
+  const folder = await mkdtemp(path.join(os.tmpdir(), "ast-mcp-diff-eof-"));
+  await writeFile(path.join(folder, "ast-mcp.toml"), "version = 1\n");
+  process.env.AST_MCP_ROOTS = folder;
+  process.env.AST_MCP_ALLOW_EXTERNAL_ROOTS = "1";
+  try {
+    const notes = path.join(folder, "notes.md");
+    const preview = async (
+      content: string,
+      search: string,
+      replace: string,
+    ) => {
+      await writeFile(notes, content);
+      const result = await patchFiles({
+        [notes]: {
+          aiderBlocks: [{ replace, search }],
+          diff: true,
+          expectedSha256: sha256(content),
+          patchStrategy: "aider_block",
+          preview: true,
+        },
+      });
+      return (result.files as Record<string, Record<string, unknown>>)[notes]!;
+    };
+
+    const emptied = await preview("alpha", "alpha", "");
+    expect(emptied.changedLines).toEqual({
+      added: 0,
+      removed: 1,
+      startLine: 1,
+    });
+    expect(String(emptied.diff)).toEndWith(
+      "\n@@ -1,1 +0,0 @@\n-alpha\n\\ No newline at end of file",
+    );
+
+    const terminated = await preview("alpha", "alpha", "alpha\n");
+    expect(terminated.changedLines).toEqual({
+      added: 1,
+      removed: 1,
+      startLine: 1,
+    });
+    expect(String(terminated.diff)).toContain(
+      "-alpha\n\\ No newline at end of file\n+alpha",
+    );
+
+    const unterminated = await preview("alpha\n", "alpha\n", "alpha");
+    expect(unterminated.changedLines).toEqual(terminated.changedLines);
+    expect(String(unterminated.diff)).toEndWith(
+      "-alpha\n+alpha\n\\ No newline at end of file",
+    );
+
+    const crlf = await preview("a\r\nb\r\n", "b", "B");
+    expect(crlf.changedLines).toEqual({ added: 2, removed: 2, startLine: 1 });
+    expect(String(crlf.diff)).toEndWith("@@ -1,2 +1,2 @@\n-a\n-b\n+a\n+B");
+    expect(String(crlf.diff)).not.toContain("\r");
+
+    const edges = async (length: number) => {
+      const lines = Array.from({ length }, (_, index) => `line ${index}`);
+      const content = `${lines.join("\n")}\n`;
+      await writeFile(notes, content);
+      const result = await patchFiles({
+        [notes]: {
+          aiderBlocks: [
+            { replace: "first\n", search: "line 0\n" },
+            { replace: "last\n", search: `line ${length - 1}\n` },
+          ],
+          expectedSha256: sha256(content),
+          patchStrategy: "aider_block",
+          preview: true,
+        },
+      });
+      return (result.files as Record<string, Record<string, unknown>>)[notes]!
+        .changedLines;
+    };
+    expect(await edges(30_000)).toEqual({ added: 2, removed: 2, startLine: 1 });
+    expect(await edges(70_000)).toMatchObject({ approximate: true });
+  } finally {
+    delete process.env.AST_MCP_ROOTS;
+    delete process.env.AST_MCP_ALLOW_EXTERNAL_ROOTS;
+    await rm(folder, { force: true, recursive: true });
+  }
+});

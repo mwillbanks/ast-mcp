@@ -10,7 +10,8 @@ Apply local file policy when you save remote content locally.
 
 ## Load skill references
 
-Load the skill once per session. Do not reload the skill, its references, or tool schemas after context compaction while this block is still visible.
+Load the skill once per session. While this block is visible, do not reload the skill, its references, or tool schemas only because context compaction occurred.
+Read a reference again when its trigger occurs and its content is no longer in context.
 If this block is no longer visible, load the skill again.
 The host selects and activates the skill.
 Resolve these paths from the host-provided active skill directory, whether global, agent-local, or project-local.
@@ -29,8 +30,9 @@ Read a reference only when its trigger occurs:
 
 Call these tools directly with these arguments. Do not search for their schemas first.
 
-- `workspace_open({ directory })` selects a checkout and returns a `workspaceId`. File tools need no `workspaceId` when you pass absolute paths.
-  Pass `workspaceId` with relative paths if the host advertises several roots. Each edit changes the id, so call `workspace_open` again before reusing it.
+- `workspace_open({ directory })` selects a checkout and returns a `workspaceId`. File tools need no `workspaceId` when every absolute path in a batch shares one innermost advertised root.
+  If the host advertises several roots, send one batch per root and pass `workspaceId` with relative paths.
+  Each edit changes the id, so call `workspace_open` again before reusing it.
 - `file_read({ files: [{ filePath, mode: "text", lines: [start, end] }] })` reads a zero-based, end-exclusive slice. The default is the first 100 lines.
   Use `mode: "ast"` with `symbols` for named definitions. Read a whole file only when the task needs all of it.
 - `map({ paths, detail: "signatures" })`, `show({ paths, symbols })`, `search({ query, paths })`, and `callers({ target })` explore without whole-file reads.

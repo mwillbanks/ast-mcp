@@ -235,6 +235,21 @@ export function negotiatedToolResult<T extends ProjectedToolResult>(
   return legacy as T;
 }
 
+// Older clients that still validate outputSchema would reject every result once structuredContent is dropped.
+export function negotiatedToolList<
+  T extends { tools: Array<{ outputSchema?: unknown }> },
+>(result: T, protocolVersion: string | undefined): T {
+  if (
+    protocolVersion === undefined ||
+    protocolVersion >= STRUCTURED_CONTENT_PROTOCOL_VERSION
+  )
+    return result;
+  return {
+    ...result,
+    tools: result.tools.map(({ outputSchema: _schema, ...tool }) => tool),
+  };
+}
+
 export const toolOutputSchema = z
   .object({
     data: z.unknown().optional(),
