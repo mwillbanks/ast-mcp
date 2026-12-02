@@ -4,6 +4,10 @@
 
 - Require hosted performance benchmarks before publication. Include benchmark results in the GitHub release and documentation. Available since NEXT_RELEASE.
 - Highlight the selected tool or subsection when opening a documentation link to a heading. Available since NEXT_RELEASE.
+- Cut the context agents spend on each tool call. Clients on MCP 2025-06-18 or later receive structured content only, without a duplicate text copy. Older clients receive text only, and `tools/list` omits `outputSchema` for them. Error results keep both payloads. Available since NEXT_RELEASE.
+- Return compact `file_patch` results. Every result, including a receipt commit, reports `changedLines` with exact `added`, `removed`, and `startLine` counts. The unified diff is returned only when an entry sets `diff: true`. Available since NEXT_RELEASE.
+- Shrink the managed agent bootstrap. Agents load the skill once and do not reload it after context compaction while the block stays visible. Each reference loads only when its trigger occurs, and call shapes remove schema lookups. Available since NEXT_RELEASE.
+- Verify receipt commits against the source hash recorded at preview. Available since NEXT_RELEASE.
 
 ## 0.9.1
 
