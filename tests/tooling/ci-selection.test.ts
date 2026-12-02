@@ -44,7 +44,7 @@ function fullJobs(): HistoricalJob[] {
     ),
     ...selection.consumers.map(
       ({ platform, installer }) =>
-        `Packed package consumers / Consumer (${platform.os}, ${installer}, Bun ${platform.bun})`,
+        `Packed package consumers / Consumer (${platform.os}, ${installer})`,
     ),
     ...selection.native.map(({ os }) => `Native package qualification (${os})`),
   ].map((name) => ({ name, conclusion: "success" }));
@@ -107,7 +107,7 @@ function jobCount(selection: ReturnType<typeof selectCi>) {
   );
 }
 describe("conservative CI scope selection", () => {
-  test("test-only iterations schedule six jobs instead of twenty-five full jobs", () => {
+  test("test-only iterations schedule six jobs instead of twenty-one full jobs", () => {
     const selected = selectCi(input());
     expect(selected.full).toBeFalse();
     expect(selected.tests).toEqual([a]);
@@ -116,7 +116,7 @@ describe("conservative CI scope selection", () => {
     expect(selected.native).toEqual([]);
     expect(selected.acceptancePending).toBeTrue();
     expect(jobCount(selected)).toBe(6);
-    expect(jobCount(fullSelection("full"))).toBe(25);
+    expect(jobCount(fullSelection("full"))).toBe(21);
     expect(JSON.parse(selectionOutputs(selected).selected_tests!)).toEqual([a]);
     expect(selectionOutputs(selected).package).toBe("true");
   });
@@ -125,7 +125,7 @@ describe("conservative CI scope selection", () => {
     expect(selected.package).toBeTrue();
     expect(selected.full).toBeTrue();
     expect(selected.website).toBeFalse();
-    expect(selected.consumers).toHaveLength(12);
+    expect(selected.consumers).toHaveLength(8);
     expect(selected.native).toHaveLength(3);
     expect(
       selectCi(input({ history: [], historyComplete: false })).website,
@@ -317,7 +317,7 @@ describe("conservative CI scope selection", () => {
     const combo = consumers.find(
       (item) => item.platform.platform === "win32" && item.installer === "npm",
     )!;
-    const name = `Packed package consumers / Consumer (${combo.platform.os}, npm, Bun ${combo.platform.bun})`;
+    const name = `Packed package consumers / Consumer (${combo.platform.os}, npm)`;
     const failed = run(2, "b", [{ name, conclusion: "timed_out" }], "failure");
     expect(
       selectCi(input({ history: [run(1, "a"), failed] })).consumers,

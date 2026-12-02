@@ -409,12 +409,10 @@ jobs:
               const expectedPlatforms = ["macos-latest", "windows-latest"].flatMap(os =>
                 [0, 1, 2].map(shard => ({ os, shard, shards: 3, selected: false })));
               const consumerPlatforms = [
-                { os: "macos-15", platform: "darwin", arch: "arm64", bun: "1.4.4" },
-                { os: "ubuntu-24.04-arm", platform: "linux", arch: "arm64", bun: "1.4.4" },
-                { os: "ubuntu-24.04", platform: "linux", arch: "x64", bun: "1.4.4" },
-                { os: "windows-2025", platform: "win32", arch: "x64", bun: "1.4.4" },
-                { os: "macos-15", platform: "darwin", arch: "arm64", bun: "1.4.3" },
-                { os: "ubuntu-24.04-arm", platform: "linux", arch: "arm64", bun: "1.4.3" },
+                { os: "macos-15", platform: "darwin", arch: "arm64" },
+                { os: "ubuntu-24.04-arm", platform: "linux", arch: "arm64" },
+                { os: "ubuntu-24.04", platform: "linux", arch: "x64" },
+                { os: "windows-2025", platform: "win32", arch: "x64" },
               ];
               const expectedConsumers = consumerPlatforms.flatMap(platform =>
                 ["bun", "npm"].map(installer => ({ platform, installer })));

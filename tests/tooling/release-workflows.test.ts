@@ -36,7 +36,6 @@ type Job = {
             os: string;
             platform: string;
             arch: string;
-            bun: string;
           }[];
         };
   };
@@ -1140,7 +1139,7 @@ describe("release workflow contracts", () => {
       false,
     );
   });
-  test("packed qualification covers actual platforms, installers, and minimum Bun", () => {
+  test("packed qualification uses checkout Bun on each platform and installer", () => {
     const qualification = job(consumers, "consumers");
     expect(qualification.strategy?.["fail-fast"]).toBe(false);
     expect(qualification.strategy?.matrix).toBe(
@@ -1154,40 +1153,18 @@ describe("release workflow contracts", () => {
         >;
       }
     ).inputs;
-    const combinations = JSON.parse(inputs.matrix!.default!).include as Array<{
-      installer: string;
-      platform: { os: string; platform: string; arch: string; bun: string };
-    }>;
-    expect(combinations).toHaveLength(12);
-    expect([...new Set(combinations.map((item) => item.installer))]).toEqual([
-      "bun",
-      "npm",
-    ]);
-    expect([
-      ...new Map(
-        combinations.map((item) => [
-          JSON.stringify(item.platform),
-          item.platform,
-        ]),
-      ).values(),
-    ]).toEqual([
-      { os: "macos-15", platform: "darwin", arch: "arm64", bun: "1.4.4" },
-      {
-        os: "ubuntu-24.04-arm",
-        platform: "linux",
-        arch: "arm64",
-        bun: "1.4.4",
-      },
-      { os: "ubuntu-24.04", platform: "linux", arch: "x64", bun: "1.4.4" },
-      { os: "windows-2025", platform: "win32", arch: "x64", bun: "1.4.4" },
-      { os: "macos-15", platform: "darwin", arch: "arm64", bun: "1.4.3" },
-      {
-        os: "ubuntu-24.04-arm",
-        platform: "linux",
-        arch: "arm64",
-        bun: "1.4.3",
-      },
-    ]);
+    const combinations = JSON.parse(inputs.matrix!.default!).include;
+    const platforms = [
+      { os: "macos-15", platform: "darwin", arch: "arm64" },
+      { os: "ubuntu-24.04-arm", platform: "linux", arch: "arm64" },
+      { os: "ubuntu-24.04", platform: "linux", arch: "x64" },
+      { os: "windows-2025", platform: "win32", arch: "x64" },
+    ];
+    expect(combinations).toEqual(
+      platforms.flatMap((platform) =>
+        ["bun", "npm"].map((installer) => ({ platform, installer })),
+      ),
+    );
     const steps = qualification.steps ?? [];
     const checkout = steps.find((s) => s.uses?.startsWith("actions/checkout@"));
     expect(checkout?.with?.ref).toBe(
@@ -1219,10 +1196,15 @@ describe("release workflow contracts", () => {
       "process.platform !== process.env.EXPECTED_PLATFORM",
     );
     expect(architecture?.run).toContain("glibcVersionRuntime");
-    const configure = steps.find((s) => s.env?.CONSUMER_VERSION);
-    expect(configure?.run).toContain("AST_MCP_CONSUMER_BUN=");
+    expect(
+      steps
+        .filter((step) => step.uses?.startsWith("oven-sh/setup-bun@"))
+        .map((step) => step.with),
+    ).toEqual([{ "bun-version-file": "package.json" }]);
+    const configure = steps.find(
+      (step) => step.name === "Configure isolated artifact test",
+    );
     expect(configure?.run).toContain("AST_MCP_PACKAGE_ARCHIVE=");
-    expect(configure?.run).toContain("Consumer Bun version mismatch");
     const smoke = steps.find(
       (s) => s.name === "Qualify packed production installation",
     );
@@ -1276,9 +1258,9 @@ describe("release workflow contracts", () => {
       "id-token": "write",
     });
     const steps = job(release, "publish").steps ?? [];
-    expect(steps.some((s) => s.run === "npm install --global npm@12.2.0")).toBe(
-      true,
-    );
+    expect(
+      steps.some((s) => s.run === "npm install --global 'npm@~12.2.3'"),
+    ).toBe(true);
     expect(
       steps.find((s) => s.uses?.startsWith("actions/download-artifact@"))?.with
         ?.name,
@@ -1300,19 +1282,44 @@ describe("release workflow contracts", () => {
       ),
     ).toBe(false);
     const node = steps.find((s) => s.uses?.startsWith("actions/setup-node@"));
-    expect(node?.with?.["node-version"]).toBe(24);
+    expect(node?.with?.["node-version"]).toBe(26);
     expect(node?.with?.["registry-url"]).toBeUndefined();
     expect(steps.some((s) => s.env?.NODE_AUTH_TOKEN !== undefined)).toBe(false);
   });
-  test("external actions use major references", () => {
-    for (const source of [ci, release, consumers, standalone])
-      for (const candidate of Object.values(source.jobs))
-        for (const step of candidate.steps ?? []) {
-          if (!step.uses) continue;
-          if (step.uses.startsWith("./"))
-            expect(step.uses).toMatch(/^\.\/\.github\/actions\/[\w-]+$/);
-          else expect(step.uses).toMatch(/^[\w.-]+\/[\w./-]+@v\d+$/);
+  test("external workflow and composite action references use major tags", async () => {
+    const root = join(import.meta.dir, "../../.github");
+    const files = [
+      ...new Bun.Glob("workflows/*.{yml,yaml}").scanSync({ cwd: root }),
+      ...new Bun.Glob("actions/**/action.{yml,yaml}").scanSync({ cwd: root }),
+    ];
+    expect(
+      files.some((file) => file.replaceAll("\\", "/") === "workflows/ci.yml"),
+    ).toBe(true);
+    expect(files.some((file) => file.startsWith("actions"))).toBe(true);
+    for (const file of files) {
+      const source = Bun.YAML.parse(await Bun.file(join(root, file)).text()) as
+        | Workflow
+        | { runs: { steps?: Step[] } };
+      const entries =
+        "jobs" in source
+          ? Object.values(source.jobs).flatMap((job) => [
+              job,
+              ...(job.steps ?? []),
+            ])
+          : (source.runs.steps ?? []);
+      for (const { uses } of entries) {
+        if (uses === undefined || uses.startsWith("docker://")) continue;
+        if (uses.startsWith("./")) {
+          expect(uses, file).toMatch(
+            /^\.\/\.github\/(?:actions\/[\w/-]+|workflows\/[\w.-]+\.ya?ml)$/u,
+          );
+          continue;
         }
+        expect(uses, file).toMatch(
+          /^[\w.-]+\/[\w.-]+(?:\/[\w.-]+)*@v[1-9]\d*$/u,
+        );
+      }
+    }
   });
 });
 test("Release Please preserves identity with professional copy", async () => {

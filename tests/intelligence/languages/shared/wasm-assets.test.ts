@@ -23,8 +23,8 @@ afterAll(closeInfraLanguageWorker);
 test("build metadata records the installed grammar and runtime providers", () => {
   expect(wasmProviderVersions()).toEqual({
     "tree-sitter-wasm": "2.0.4",
-    "tree-sitter-systemverilog": "0.4.1",
-    "web-tree-sitter": "0.27.1",
+    "tree-sitter-systemverilog": "0.5.0",
+    "web-tree-sitter": "0.27.2",
   });
 });
 test("all shipped WASM grammars remain loadable", async () => {

@@ -111,7 +111,7 @@ test("terminal close blocks delayed loader, startup policy, and transport contin
   await invoke(telemetry);
   await telemetry.close();
   const response = await fake.options.fetch!(
-    "https://us.i.posthog.com/batch/",
+    "https://us.i.posthog.com/i/v1/analytics/events",
     { method: "POST", headers: {}, body: "{}" },
   );
   expect(response.status).toBe(200);
@@ -700,59 +700,74 @@ describe("transmission allowlist", () => {
       )!.properties!.$mcp_duration_ms,
     ).toBe(0);
   });
-  test("final transport rejects SDK flags, malformed bodies, and global disable before flush", async () => {
+  test("final transport rejects unsupported endpoints, invalid requests, and global opt-out", async () => {
     const sdk = fakeSdk();
     let enabled = true;
-    let networks = 0;
+    const transmitted: Headers[] = [];
     const telemetry = telemetryController({
       loadSdk: sdk.loadSdk,
       globalEnabled: async () => enabled,
-      fetch: async () => {
-        networks++;
+      fetch: async (_url, options) => {
+        transmitted.push(new Headers(options.headers));
         return new Response("{}");
       },
     });
     await invoke(telemetry);
     await tick();
     const send = wireOptions(sdk);
+    const capture = "https://us.i.posthog.com/i/v1/analytics/events";
+    const uuid = "018f63b5-0c30-7000-8000-000000000001";
     for (const [url, body] of [
       ["https://us.i.posthog.com/flags/", "{}"],
-      ["https://evil.invalid/batch/", "{}"],
-      ["https://us.i.posthog.com/batch/", "bad"],
-      ["https://us.i.posthog.com/batch/", "{}"],
+      ["https://evil.invalid/i/v1/analytics/events", "{}"],
+      ["https://us.i.posthog.com/i/v1/analytics/events", "bad"],
+      ["https://us.i.posthog.com/i/v1/analytics/events", "{}"],
       [
-        "https://us.i.posthog.com/batch/",
+        "https://us.i.posthog.com/i/v1/analytics/events",
         JSON.stringify({ batch: Array.from({ length: 129 }, () => ({})) }),
       ],
       [
-        "https://us.i.posthog.com/batch/",
-        JSON.stringify({ batch: [{ event: "$identify" }] }),
+        "https://us.i.posthog.com/i/v1/analytics/events",
+        JSON.stringify({ batch: [{ event: "$identify", uuid }] }),
+      ],
+      [
+        capture,
+        JSON.stringify({
+          batch: [{ event: "$mcp_tool_call", uuid: "private" }],
+        }),
       ],
     ])
       await send(url!, { method: "POST", headers: {}, body: body! });
-    await send("https://us.i.posthog.com/batch/", {
+    await send(capture, {
       method: "POST",
       headers: {},
       body: undefined,
     });
-    expect(networks).toBe(0);
+    expect(transmitted).toHaveLength(0);
     const body = JSON.stringify({
-      batch: [{ event: "$mcp_tool_call", properties: { outcome: "success" } }],
+      batch: [
+        { event: "$mcp_tool_call", uuid, properties: { outcome: "success" } },
+      ],
     });
+    const headers = {
+      Authorization: "Bearer private",
+      "PostHog-Attempt": "1",
+      "PostHog-Request-Id": uuid,
+      "PostHog-Request-Timestamp": "2026-12-02T00:00:00.000Z",
+      "PostHog-Sdk-Info": "posthog-node-mcp/1.10.0",
+      "User-Agent": "posthog-node-mcp/1.10.0",
+      "X-Private": "private",
+    };
     enabled = false;
-    await send("https://us.i.posthog.com/batch/", {
-      method: "POST",
-      headers: {},
-      body,
-    });
-    expect(networks).toBe(0);
+    await send(capture, { method: "POST", headers, body });
+    expect(transmitted).toHaveLength(0);
     enabled = true;
-    await send("https://us.i.posthog.com/batch/", {
-      method: "POST",
-      headers: {},
-      body,
-    });
-    expect(networks).toBe(1);
+    await send(capture, { method: "POST", headers: {}, body });
+    expect(transmitted).toHaveLength(0);
+    await send(capture, { method: "POST", headers, body });
+    expect(transmitted).toHaveLength(1);
+    expect(transmitted[0]!.get("authorization")).toMatch(/^Bearer phc_/u);
+    expect(transmitted[0]!.get("x-private")).toBeNull();
     await telemetry.close();
   });
   test("actual SDK serialized requests contain only permitted anonymous operational fields", async () => {
@@ -760,10 +775,17 @@ describe("transmission allowlist", () => {
     const { PostHogMCP } = await import("@posthog/mcp");
     const packets: Array<{
       url: string;
+      headers: Headers;
+      redirect: RequestInit["redirect"];
       body: {
+        created_at: string;
         batch: Array<{
           event: string;
           distinct_id: string;
+          session_id: string;
+          uuid: string;
+          timestamp: string;
+          options: { process_person_profile: boolean };
           properties: Record<string, unknown>;
         }>;
       };
@@ -773,11 +795,21 @@ describe("transmission allowlist", () => {
       loadSdk: async () => (token, options) => new PostHogMCP(token, options),
       yieldToEventLoop: flushMicrotasks,
       fetch: async (url, options) => {
+        const body = JSON.parse(options.body as string);
         packets.push({
           url: String(url),
-          body: JSON.parse(options!.body as string),
+          headers: new Headers(options.headers),
+          redirect: options.redirect,
+          body,
         });
-        return new Response('{"status":1}');
+        return Response.json({
+          results: Object.fromEntries(
+            body.batch.map(({ uuid }: { uuid: string }) => [
+              uuid,
+              { result: "ok" },
+            ]),
+          ),
+        });
       },
     });
     telemetry.register("file_read");
@@ -807,10 +839,44 @@ describe("transmission allowlist", () => {
     );
     expect(
       packets.every(
-        (packet) => packet.url === "https://us.i.posthog.com/batch/",
+        (packet) =>
+          packet.url === "https://us.i.posthog.com/i/v1/analytics/events",
       ),
     ).toBe(true);
+    for (const packet of packets) {
+      expect(Object.fromEntries(packet.headers)).toEqual({
+        authorization: expect.stringMatching(/^Bearer phc_/u),
+        "content-type": "application/json",
+        "posthog-attempt": "1",
+        "posthog-request-id": expect.stringMatching(/^[0-9a-f-]{36}$/u),
+        "posthog-request-timestamp": expect.stringMatching(
+          /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/u,
+        ),
+        "posthog-sdk-info": expect.stringMatching(/^posthog-node-mcp\/\d/u),
+        "user-agent": expect.stringMatching(/^posthog-node-mcp\/\d/u),
+      });
+      expect(packet.redirect).toBe("error");
+      expect(Object.keys(packet.body).sort()).toEqual(["batch", "created_at"]);
+      expect(packet.body.created_at).toBe(
+        new Date(Date.parse(packet.body.created_at)).toISOString(),
+      );
+    }
     for (const event of events) {
+      expect(Object.keys(event).sort()).toEqual([
+        "distinct_id",
+        "event",
+        "options",
+        "properties",
+        "session_id",
+        "timestamp",
+        "uuid",
+      ]);
+      expect(event.options).toEqual({ process_person_profile: false });
+      expect(event.timestamp).toBe(
+        new Date(Date.parse(event.timestamp)).toISOString(),
+      );
+      expect(event.uuid).toMatch(/^[0-9a-f-]{36}$/);
+      expect(event.session_id).toBe(event.distinct_id);
       expect(event.distinct_id).toMatch(/^[0-9a-f-]{36}$/);
       expect(event.properties.$session_id).toBe(event.distinct_id);
       expect(event.properties.$session_id).toMatch(
@@ -881,9 +947,17 @@ describe("transmission allowlist", () => {
           return new PostHogMCP(token, options);
         };
       },
-      fetch: async () => {
+      fetch: async (_url, options) => {
         packets++;
-        return new Response('{"status":1}');
+        const body = JSON.parse(options.body as string);
+        return Response.json({
+          results: Object.fromEntries(
+            body.batch.map(({ uuid }: { uuid: string }) => [
+              uuid,
+              { result: "ok" },
+            ]),
+          ),
+        });
       },
     });
     telemetry.register("file_read");

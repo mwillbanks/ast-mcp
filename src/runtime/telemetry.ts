@@ -17,6 +17,16 @@ declare const AST_MCP_BUILD_ID: string;
 const BUILD =
   typeof AST_MCP_BUILD_ID === "string" ? AST_MCP_BUILD_ID : "source";
 const HOST = "https://us.i.posthog.com";
+const CAPTURE_URL = HOST + "/i/v1/analytics/events";
+const CAPTURE_SDK_HEADERS = [
+  "User-Agent",
+  "PostHog-Sdk-Info",
+  "PostHog-Request-Id",
+  "PostHog-Attempt",
+  "PostHog-Request-Timestamp",
+];
+const EVENT_UUID =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u;
 const TOKEN = "phc_usiY5ZV4ZV4G2NALf4dif826qU4qjLNi8Hc53m6Jb67t";
 const PACKAGE_ROOT = path.resolve(
   import.meta.dir,
@@ -557,7 +567,7 @@ export class Telemetry {
         captureModel: false,
         enableConversationId: false,
         enableExceptionAutocapture: false,
-        disableCompression: true,
+        captureCompression: "none",
         disableGeoip: true,
         enableLocalEvaluation: false,
         featureFlagsPollingInterval: null,
@@ -568,9 +578,9 @@ export class Telemetry {
         maxBatchSize: 40,
         maxQueueSize: 128,
         flushInterval: 10_000,
-        fetchRetryCount: 0,
+        captureMaxRetries: 0,
         requestTimeout: this.options.requestTimeoutMs ?? 1000,
-        before_send: (event) =>
+        beforeSend: (event) =>
           filterTelemetryEvent(event, this.#sessionId, this.#knownTools),
         fetch: (url, options) => this.#transmit(url, options),
       });
@@ -582,10 +592,10 @@ export class Telemetry {
     url: string,
     options: Parameters<NonNullable<PostHogMCPOptions["fetch"]>>[1],
   ) {
-    const ignored = () => new Response('{"status":1}', { status: 200 });
+    const ignored = () => Response.json({ results: {} });
     if (
       this.#terminated ||
-      url !== HOST + "/batch/" ||
+      url !== CAPTURE_URL ||
       !(await this.#globalEnabled()) ||
       this.#terminated
     )
@@ -597,8 +607,14 @@ export class Telemetry {
       if (!Array.isArray(body.batch) || body.batch.length > 128)
         return ignored();
       this.#rotateSession();
+      const timestamp = new Date(
+        (this.options.now ?? Date.now)(),
+      ).toISOString();
       const batch = body.batch.flatMap((item: unknown) => {
         const value = record(item);
+        // Keep the SDK event ID so the capture response can acknowledge it.
+        if (typeof value.uuid !== "string" || !EVENT_UUID.test(value.uuid))
+          return [];
         const filtered = filterTelemetryEvent(
           { event: String(value.event), properties: record(value.properties) },
           this.#sessionId,
@@ -608,7 +624,11 @@ export class Telemetry {
           ? [
               {
                 event: filtered.event,
+                uuid: value.uuid,
                 distinct_id: this.#sessionId,
+                session_id: this.#sessionId,
+                timestamp,
+                options: { process_person_profile: false },
                 properties: filtered.properties,
               },
             ]
@@ -621,11 +641,22 @@ export class Telemetry {
         this.#terminated
       )
         return ignored();
+      const sdkHeaders = new Headers(options.headers);
+      const headers = new Headers({
+        Authorization: "Bearer " + TOKEN,
+        "Content-Type": "application/json",
+      });
+      for (const name of CAPTURE_SDK_HEADERS) {
+        const value = sdkHeaders.get(name);
+        if (!value) return ignored();
+        headers.set(name, value);
+      }
       using deadline = createDeadline(this.options.requestTimeoutMs ?? 1000);
-      return await (this.options.fetch ?? globalThis.fetch)(HOST + "/batch/", {
+      return await (this.options.fetch ?? globalThis.fetch)(CAPTURE_URL, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ api_key: TOKEN, batch }),
+        headers,
+        body: JSON.stringify({ created_at: timestamp, batch }),
+        redirect: "error",
         signal: deadline.signal,
       });
     } catch {

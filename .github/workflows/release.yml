@@ -333,10 +333,10 @@ jobs:
           bun-version-file: package.json
       - uses: actions/setup-node@v7
         with:
-          node-version: 24
+          node-version: 26
           package-manager-cache: false
       - name: Use npm with trusted publishing support
-        run: npm install --global npm@12.2.0
+        run: npm install --global 'npm@~12.2.3'
       - uses: actions/download-artifact@v8
         with:
           name: release-candidate

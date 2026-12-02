@@ -800,7 +800,7 @@
                 }
               ],
               "extractorFingerprint": "31ea3f499763e01e9e2e3448d26fb74a6442fa4b819dbbbf27782ef00ce515f6",
-              "grammarFingerprint": "4a2f1c3decb7c4453897fd1a0c9c0cccea999c2926c69e4e25188c782f2e5bd2",
+              "grammarFingerprint": "63dd9d863b2aa2e1b622d7f56a66457f54eaf6754902e504ac3e036e822654e0",
               "implementations": [
                 {
                   "id": "03c082ab777e824b50a17045a3e3f12fcef989e789c48fea9abd4b35ff9fa885",
@@ -2045,7 +2045,7 @@
                   }
                 }
               ],
-              "parserFingerprint": "c6f0d27b41c267ceb44eb4d4b1b3e08f506bc9211d7ffc634e28c2aaccbae754",
+              "parserFingerprint": "dabd3097e4b18fe853c2e6b8ec231ba5e53aa4d083cafe5439a58a18bdda2fa2",
               "partial": false,
               "references": [
                 {
@@ -2642,7 +2642,7 @@
                   }
                 }
               ],
-              "syntaxFactsArtifactId": "syntax-facts:v1:23fdf947994fe97185b92d414a5466a53b89c0527062bb882a84d81b58a05a94"
+              "syntaxFactsArtifactId": "syntax-facts:v1:c15555c106aa2fdef49cfcbf699f6da302d6124d71dbab7c7fdbb8c9dc31ee82"
             },
             "hostRange": {
               "end": {
@@ -3148,7 +3148,7 @@
         "schemaVersion": "ast-mcp.document-facts.v1",
         "sourceByteLength": 404,
         "sourceDigest": "e1eb8aea0f9de391da578adaa70c67166b2886db38cbbdb20c05ba53f3411a80",
-        "syntaxFactsArtifactId": "d0524e6dfeda030ceed935ab6b79bdf14fd7f690341f01f18c88a7ff2ad28923"
+        "syntaxFactsArtifactId": "9334370ece1aab9ef64f385164bb50b706cb4d49a4f535a31875707c5db3c051"
       },
       "fixture": "document.md",
       "fixtureSha256": "e1eb8aea0f9de391da578adaa70c67166b2886db38cbbdb20c05ba53f3411a80",
@@ -3200,7 +3200,7 @@
                 }
               ],
               "extractorFingerprint": "6a5a59f4f4b40ba5977b3e50e919de5cc93e0657ca3133bfd1e062ae1308ed53",
-              "grammarFingerprint": "f461cdfbd96e76d71307f805fa94efe2e286d918e1367c0687f0d8c2ec749936",
+              "grammarFingerprint": "d9ebf88b4abe94a369250fd7d23c94dacb29f02ee0febd9642f6a03c59399c30",
               "implementations": [],
               "imports": [],
               "inheritance": [],
@@ -3536,7 +3536,7 @@
                   }
                 }
               ],
-              "parserFingerprint": "4524f78911342c4b860f138a793b47045f2454701776f53c0a68666d27e1e943",
+              "parserFingerprint": "f9c6c4aac1aa889e260f7414ff844827b5e752b9cbb6b3097415cbe3223405be",
               "partial": false,
               "references": [
                 {
@@ -3677,7 +3677,7 @@
                   }
                 }
               ],
-              "syntaxFactsArtifactId": "syntax-facts:v1:76bf805875b0229f723ef2e2b452e88a2acfeb8f137d5ccef2f54fe0783d6aaf"
+              "syntaxFactsArtifactId": "syntax-facts:v1:795ab27962b314e787973b1af51e6a47cd3bb1a4b2443d7f73acc6ec59fdabb5"
             },
             "hostRange": {
               "end": {
@@ -3795,7 +3795,7 @@
         "schemaVersion": "ast-mcp.document-facts.v1",
         "sourceByteLength": 102,
         "sourceDigest": "9765c2e3158ca7b6aa294763fa2f1d445ffe603e28c5de9eea53a07aeb38b972",
-        "syntaxFactsArtifactId": "599e697eb11e4286f69c4cb032b7f059fc48304219d5c924f5ebfcc73553b6d0"
+        "syntaxFactsArtifactId": "e68d6c1dac73fc0aff8a7da2bef789d607b82dc7b8905c9549cf2afa9515f9f6"
       },
       "fixture": "document.mdx",
       "fixtureSha256": "9765c2e3158ca7b6aa294763fa2f1d445ffe603e28c5de9eea53a07aeb38b972",

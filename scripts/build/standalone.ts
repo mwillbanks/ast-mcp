@@ -6,6 +6,9 @@ import type { BunPlugin } from "bun";
 
 const requirePackage = createRequire(import.meta.url);
 
+// PostHog's optional email renderer is only loaded by its email API.
+export const optionalExternals = ["@react-email/render"];
+
 const targets = {
   "bun-darwin-arm64": ["darwin-arm64", "macOS-ARM64"],
   "bun-linux-x64": ["linux-x64-gnu", "Linux-X64"],
@@ -39,9 +42,16 @@ export function standaloneNativeAssets(
   const napi = requirePackage("@ast-grep/napi/package.json") as {
     optionalDependencies: Record<string, string>;
   };
+  const lance = requirePackage("@lancedb/lancedb/package.json") as {
+    optionalDependencies: Record<string, string>;
+  };
   const candidates = {
     ...napi.optionalDependencies,
-    ...manifest.optionalDependencies,
+    ...Object.fromEntries(
+      Object.keys(manifest.optionalDependencies)
+        .filter((name) => name.startsWith("@lancedb/lancedb-"))
+        .map((name) => [name, lance.optionalDependencies[name]]),
+    ),
   };
   const suffix = target && targets[target][0];
   const native = ["@ast-grep/napi-", "@lancedb/lancedb-"].map((family) => {
@@ -65,9 +75,14 @@ export function standaloneNativeAssets(
       main: string;
       version: string;
     };
-    if (addon.name !== name || addon.version !== candidates[name])
+    const range = manifest.optionalDependencies[name];
+    if (
+      addon.name !== name ||
+      addon.version !== candidates[name] ||
+      (range !== undefined && !Bun.semver.satisfies(addon.version, range))
+    )
       throw new Error(
-        "Native addon does not match the locked version: " + name,
+        "Native addon does not match its JavaScript package version: " + name,
       );
     return { name, source: path.dirname(resolved), main: addon.main };
   });
@@ -216,20 +231,16 @@ export async function buildStandalones(
       });
     }
 
+    const windows = assets.target
+      ? assets.target.startsWith("bun-windows-")
+      : process.platform === "win32";
     for (const bytecode of [false, true]) {
       const name = bytecode ? "ast-mcp-bytecode" : "ast-mcp-plain";
-      const outfile = path.join(
-        output,
-        (
-          assets.target
-            ? assets.target.startsWith("bun-windows-")
-            : process.platform === "win32"
-        )
-          ? `${name}.exe`
-          : name,
-      );
+      const outfile = path.join(output, windows ? `${name}.exe` : name);
       const result = await Bun.build({
         bytecode,
+        // Limit nested bytecode on Windows to fit the native npm archive budget.
+        ...(windows && bytecode ? { bytecodeDepth: 0 } : {}),
         compile: {
           autoloadBunfig: false,
           autoloadDotenv: false,
@@ -240,6 +251,7 @@ export async function buildStandalones(
           path.join(stage, "ast-mcp.js"),
           ...workers.map((worker) => path.join(stage, "workers", worker)),
         ],
+        external: optionalExternals,
         format: "esm",
         target: "bun",
       });
