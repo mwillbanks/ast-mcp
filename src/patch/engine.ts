@@ -277,9 +277,10 @@ const MAX_ENCODED_LINES = 0x10000;
 // diff_main blocks the event loop, so a slow span stops early and is reported as approximate.
 const DIFF_BUDGET_MS = 200;
 
-function lineHunks(
+export function lineHunks(
   before: string,
   after: string,
+  budgetMs = DIFF_BUDGET_MS,
 ): { approximate: boolean; hunks: LineHunk[] } {
   if (before === after) return { approximate: false, hunks: [] };
   const { afterEnd, afterLines, beforeEnd, beforeLines, start } = changedRange(
@@ -309,9 +310,10 @@ function lineHunks(
   };
   const encodedBefore = encode(removedSpan, afterSet, "\u0000");
   const encodedAfter = encode(addedSpan, beforeSet, "\u0001");
-  if (codes.size + 2 > MAX_ENCODED_LINES)
+  const encodingLimit = codes.size + 2 > MAX_ENCODED_LINES;
+  if (encodingLimit || codes.size === 0)
     return {
-      approximate: true,
+      approximate: encodingLimit,
       hunks: [
         {
           added: addedSpan,
@@ -325,7 +327,7 @@ function lineHunks(
   let beforeLine = start;
   let afterLine = start;
   let hunk: LineHunk | undefined;
-  const deadline = Date.now() + DIFF_BUDGET_MS;
+  const deadline = Date.now() + budgetMs;
   // A positive Diff_Timeout enables the half-match shortcut, which can return a non-minimal diff.
   const operations = Object.assign(new DiffMatchPatch(), {
     Diff_Timeout: 0,

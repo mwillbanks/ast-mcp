@@ -12,7 +12,7 @@ import os from "node:os";
 import path from "node:path";
 
 import { withConfig } from "../../src/config";
-import { patchFiles } from "../../src/patch/engine";
+import { lineHunks, patchFiles } from "../../src/patch/engine";
 
 function sha256(value: string) {
   return createHash("sha256").update(value).digest("hex");
@@ -407,11 +407,39 @@ test("file_patch counts end-of-file and line-ending changes as real lines", asyn
       return (result.files as Record<string, Record<string, unknown>>)[notes]!
         .changedLines;
     };
-    expect(await edges(30_000)).toEqual({ added: 2, removed: 2, startLine: 1 });
     expect(await edges(70_000)).toMatchObject({ approximate: true });
   } finally {
     delete process.env.AST_MCP_ROOTS;
     delete process.env.AST_MCP_ALLOW_EXTERNAL_ROOTS;
     await rm(folder, { force: true, recursive: true });
   }
+});
+
+test("lineHunks is exact within its budget and approximate past it", () => {
+  const lines = Array.from({ length: 30_000 }, (_, index) => `line ${index}\n`);
+  const after = ["first\n", ...lines.slice(1, -1), "last\n"].join("");
+  const exact = lineHunks(lines.join(""), after, Number.POSITIVE_INFINITY);
+  expect(exact.approximate).toBe(false);
+  expect(
+    exact.hunks.map((hunk) => [hunk.removed.length, hunk.added.length]),
+  ).toEqual([
+    [1, 1],
+    [1, 1],
+  ]);
+
+  const expired = lineHunks("a\nb\nc\n", "x\nb\ny\n", -1);
+  expect(expired.approximate).toBe(true);
+  expect(expired.hunks).toHaveLength(1);
+
+  expect(lineHunks("a\nb\n", "c\nd\n", -1)).toEqual({
+    approximate: false,
+    hunks: [
+      {
+        added: ["c\n", "d\n"],
+        afterStart: 0,
+        beforeStart: 0,
+        removed: ["a\n", "b\n"],
+      },
+    ],
+  });
 });

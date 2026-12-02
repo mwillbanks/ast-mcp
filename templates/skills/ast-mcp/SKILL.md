@@ -75,7 +75,8 @@ Git metadata, validation, external transcripts, and runtime reproduction remain 
 
 Modern HTTP has no implicit workspace selection across requests.
 Pass the returned `workspaceId` explicitly.
-In a Git checkout, each edit changes the id, so call `workspace_open` again after an edit.
+In a Git checkout, an edit to a file that Git does not ignore changes the id.
+Call `workspace_open` again after such an edit.
 
 ## Write through guarded tools
 
