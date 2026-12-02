@@ -60,6 +60,8 @@ bun pm pack --dry-run
 
 The repository's `bun run format` command runs `bun fmt`; `bun run format:check` runs `bun fmt --check`. This development formatter is separate from ast-mcp's optional runtime formatting. Runtime formatting defaults to disabled and never downloads formatter binaries. See the [formatting guide](https://mwillbanks.github.io/ast-mcp/docs/guides/formatting/) for external formatter configuration. The `lint` script combines formatting checks, Bun typechecking, and runtime import-boundary validation. Use `bun check --no-script` to invoke Bun's native checker without the repository's aggregate `check` script. General Oxlint diagnostics beyond these gates are no longer enabled.
 
+Keep external GitHub Actions on `@vN` tags. Before merging an Action security update, verify that its major tag includes the fix.
+
 ### Optional live host smoke checks
 
 Live model-host checks are disabled by default. `bun run smoke:hosts` does not spawn Codex, Claude, Copilot, or any other host unless an environment variable named `AST_MCP_HOST_SMOKE_<NAME>` is present. These checks are deliberately separate from `bun run check`, CI, and release workflows.
