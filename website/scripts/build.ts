@@ -5,7 +5,6 @@ import { normalizeBasePath } from "../src/lib/base-path";
 import mdxPlugin from "./mdx-plugin";
 
 const basePath = normalizeBasePath(process.env.BASE_PATH ?? "/");
-process.env.NODE_ENV = "production";
 await import("./generate");
 const output = join(process.cwd(), ".output/public");
 await rm(output, { recursive: true, force: true });

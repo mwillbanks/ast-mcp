@@ -5,12 +5,10 @@ import { discoverTestFiles } from "./test-shard.ts";
 export const platforms = ["macos-latest", "windows-latest"] as const;
 export const nativePlatforms = ["ubuntu-latest", ...platforms] as const;
 export const consumerPlatforms = [
-  { os: "macos-15", platform: "darwin", arch: "arm64", bun: "1.4.4" },
-  { os: "ubuntu-24.04-arm", platform: "linux", arch: "arm64", bun: "1.4.4" },
-  { os: "ubuntu-24.04", platform: "linux", arch: "x64", bun: "1.4.4" },
-  { os: "windows-2025", platform: "win32", arch: "x64", bun: "1.4.4" },
-  { os: "macos-15", platform: "darwin", arch: "arm64", bun: "1.4.3" },
-  { os: "ubuntu-24.04-arm", platform: "linux", arch: "arm64", bun: "1.4.3" },
+  { os: "macos-15", platform: "darwin", arch: "arm64" },
+  { os: "ubuntu-24.04-arm", platform: "linux", arch: "arm64" },
+  { os: "ubuntu-24.04", platform: "linux", arch: "x64" },
+  { os: "windows-2025", platform: "win32", arch: "x64" },
 ] as const;
 export const consumers = consumerPlatforms.flatMap((platform) =>
   ["bun", "npm"].map((installer) => ({ platform, installer })),
@@ -61,7 +59,7 @@ const coverageName = "Package tests and 95% coverage (Linux)";
 const platformName = (os: string, shard: number) =>
   `Package tests (${os}, shard ${shard})`;
 const consumerName = (value: (typeof consumers)[number]) =>
-  `Consumer (${value.platform.os}, ${value.installer}, Bun ${value.platform.bun})`;
+  `Consumer (${value.platform.os}, ${value.installer})`;
 const nativeName = (os: string) => `Native package qualification (${os})`;
 export function fullSelection(reason: string, website = false): Selection {
   return {

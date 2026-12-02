@@ -10,6 +10,7 @@ import {
 } from "../../src/intelligence/languages/shared/wasm-assets.ts";
 import {
   buildStandalones,
+  optionalExternals,
   standaloneAssetsPlugin,
   standaloneNativeAssets,
   standaloneTarget,
@@ -87,7 +88,9 @@ const nativeExternals = [
   "@ast-grep/napi-*",
   "@ast-grep/lang-*",
   "@lancedb/lancedb-*",
+  ...optionalExternals,
 ];
+const standaloneExternals = ["@ast-grep/lang-*", ...optionalExternals];
 const workers = [
   {
     client: "src/runtime/sql-postgres.ts",
@@ -195,7 +198,7 @@ async function buildCli(directory: string, standalone = false): Promise<void> {
     "CLI",
     await Bun.build({
       entrypoints: [path.join(root, "bin/ast-mcp.ts")],
-      external: standalone ? ["@ast-grep/lang-*"] : nativeExternals,
+      external: standalone ? standaloneExternals : nativeExternals,
       define: providerMetadata,
       format: "esm",
       minify: true,
@@ -230,7 +233,7 @@ async function buildWorkers(
       worker.output,
       await Bun.build({
         entrypoints: [path.join(root, worker.entrypoint)],
-        external: standalone ? ["@ast-grep/lang-*"] : nativeExternals,
+        external: standalone ? standaloneExternals : nativeExternals,
         define: providerMetadata,
         format: "esm",
         minify: true,

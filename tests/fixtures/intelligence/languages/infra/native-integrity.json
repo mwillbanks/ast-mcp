@@ -8,7 +8,7 @@
     "sql.sql": "4c692f55bfd7a476e7b9f31c2dc7c6c5d2630441e2751f6cf075976eadf9980b",
     "systemverilog.sv": "d17b7d7d179ae08b64202a06257b91a63f865649eafa23b0a6f5c7de6037be14",
     "verilog.v": "e27e7995a8009c646779653dcb90cddbfab7e566b82f3226c45f6b4acffb27ef",
-    "native-golden.json": "eb6ec572f303e52ca614594e4ce41b43c76acd8ef87fa508a568519b9a3d83c1"
+    "native-golden.json": "d0e3e20529d860df33c261b2838a8557590fdc13648f728810a3e844377769da"
   },
   "parsers": {
     "bash": {
@@ -40,16 +40,16 @@
     "systemverilog": {
       "asset": "tree-sitter-systemverilog.wasm",
       "kind": "tree-sitter-wasm",
-      "sha256": "005dfb42ad39dc7d9673c3867f8dc9eeb4b0271c2c172080a23578c1c3532e02",
+      "sha256": "e9b7679f3a164ea97a4a6968c9c9ab27a65b8e4d75426de1aeaa0ca2d5cd438f",
       "provider": "tree-sitter-systemverilog",
-      "version": "0.4.1"
+      "version": "0.5.0"
     },
     "verilog": {
       "asset": "tree-sitter-systemverilog.wasm",
       "kind": "tree-sitter-wasm-subset",
-      "sha256": "005dfb42ad39dc7d9673c3867f8dc9eeb4b0271c2c172080a23578c1c3532e02",
+      "sha256": "e9b7679f3a164ea97a4a6968c9c9ab27a65b8e4d75426de1aeaa0ca2d5cd438f",
       "provider": "tree-sitter-systemverilog",
-      "version": "0.4.1"
+      "version": "0.5.0"
     }
   },
   "schemaVersion": "ast-mcp.native-integrity.v1"

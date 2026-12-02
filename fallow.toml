@@ -73,7 +73,6 @@ ignoreDependencies = [
   "@lancedb/lancedb-linux-x64-musl",
   "@lancedb/lancedb-win32-arm64-msvc",
   "@lancedb/lancedb-win32-x64-msvc",
-  "collections",
   "svelte",
   "onnxruntime-common",
   "tree-sitter-systemverilog",
@@ -82,6 +81,16 @@ ignoreDependencies = [
 
 # Schemas and types frequently validate sibling declarations in the same contract file.
 ignoreExportsUsedInFile = true
+
+# Preserve the source configuration re-export and the parser's alias fixture.
+ignoreExports = [
+  { file = "src/config/index.ts", exports = [
+    "WorktreesMode",
+  ] },
+  { file = "tests/fixtures/intelligence/languages/web/typescript.ts", exports = [
+    "DefaultService",
+  ] },
+]
 
 [duplicates]
 # Surface every duplicated pair so architectural consolidation is comprehensive.

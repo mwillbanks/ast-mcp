@@ -1,6 +1,6 @@
 # Documentation website
 
-Use Bun 1.4.4. Install the website dependencies with `bun install`.
+Use Bun 1.4.5. Install the website dependencies with `bun install`.
 
 ## Commands
 

@@ -69,13 +69,21 @@ function capture() {
       event: string;
       properties: Record<string, unknown>;
       distinct_id: string;
+      uuid: string;
     }>;
   }> = [];
   return {
     packets,
     fetch: async (_url: string, options: RequestInit) => {
-      packets.push(JSON.parse(options.body as string));
-      return new Response('{"status":1}');
+      const packet: (typeof packets)[number] = JSON.parse(
+        options.body as string,
+      );
+      packets.push(packet);
+      return Response.json({
+        results: Object.fromEntries(
+          packet.batch.map(({ uuid }) => [uuid, { result: "ok" }]),
+        ),
+      });
     },
   };
 }
@@ -565,8 +573,13 @@ const packets = [];
 const telemetry = new Telemetry({
   globalEnabled: async () => true,
   fetch: async (_url, options) => {
-    packets.push(JSON.parse(options.body));
-    return new Response('{"status":1}');
+    const packet = JSON.parse(options.body);
+    packets.push(packet);
+    return Response.json({
+      results: Object.fromEntries(
+        packet.batch.map(({ uuid }) => [uuid, { result: "ok" }]),
+      ),
+    });
   },
 });
 const error = new Error("private bundled failure");

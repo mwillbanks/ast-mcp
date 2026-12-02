@@ -6,7 +6,8 @@ beforeEach(() => {
 });
 import path from "node:path";
 
-import packageJson from "../../../package.json" with { type: "json" };
+import napiPackage from "@ast-grep/napi/package.json" with { type: "json" };
+
 import {
   EmbeddedSourceMap,
   findStructuralMatches,
@@ -453,7 +454,7 @@ describe("native intelligence parser", () => {
         );
       } else {
         expect(entry.grammarVersion).toStartWith(
-          `@ast-grep/napi@${packageJson.dependencies["@ast-grep/napi"]}:`,
+          `@ast-grep/napi@${napiPackage.version}:`,
         );
       }
     }

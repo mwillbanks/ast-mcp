@@ -198,7 +198,7 @@ jobs:
       - uses: actions/setup-node@v7
         if: ${{ !matrix.musl && (github.event_name == 'pull_request' || inputs.native_npm) }}
         with:
-          node-version: 24
+          node-version: 26
           package-manager-cache: false
       - name: Qualify scripts-disabled npm installs without Bun
         if: ${{ !matrix.musl && (github.event_name == 'pull_request' || inputs.native_npm) }}
