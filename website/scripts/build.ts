@@ -4,6 +4,9 @@ import { dirname, join } from "node:path";
 import { normalizeBasePath } from "../src/lib/base-path";
 import mdxPlugin from "./mdx-plugin";
 
+if (process.env.NODE_ENV !== "production") {
+  throw new Error("Run the production build with bun run build");
+}
 const basePath = normalizeBasePath(process.env.BASE_PATH ?? "/");
 await import("./generate");
 const output = join(process.cwd(), ".output/public");

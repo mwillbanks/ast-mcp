@@ -700,15 +700,15 @@ describe("transmission allowlist", () => {
       )!.properties!.$mcp_duration_ms,
     ).toBe(0);
   });
-  test("final transport rejects SDK flags, malformed bodies, and global disable before flush", async () => {
+  test("final transport rejects unsupported endpoints, invalid requests, and global opt-out", async () => {
     const sdk = fakeSdk();
     let enabled = true;
-    let networks = 0;
+    const transmitted: Headers[] = [];
     const telemetry = telemetryController({
       loadSdk: sdk.loadSdk,
       globalEnabled: async () => enabled,
-      fetch: async () => {
-        networks++;
+      fetch: async (_url, options) => {
+        transmitted.push(new Headers(options.headers));
         return new Response("{}");
       },
     });
@@ -743,26 +743,31 @@ describe("transmission allowlist", () => {
       headers: {},
       body: undefined,
     });
-    expect(networks).toBe(0);
+    expect(transmitted).toHaveLength(0);
     const body = JSON.stringify({
       batch: [
         { event: "$mcp_tool_call", uuid, properties: { outcome: "success" } },
       ],
     });
+    const headers = {
+      Authorization: "Bearer private",
+      "PostHog-Attempt": "1",
+      "PostHog-Request-Id": uuid,
+      "PostHog-Request-Timestamp": "2026-12-02T00:00:00.000Z",
+      "PostHog-Sdk-Info": "posthog-node-mcp/1.10.0",
+      "User-Agent": "posthog-node-mcp/1.10.0",
+      "X-Private": "private",
+    };
     enabled = false;
-    await send(capture, {
-      method: "POST",
-      headers: {},
-      body,
-    });
-    expect(networks).toBe(0);
+    await send(capture, { method: "POST", headers, body });
+    expect(transmitted).toHaveLength(0);
     enabled = true;
-    await send(capture, {
-      method: "POST",
-      headers: {},
-      body,
-    });
-    expect(networks).toBe(1);
+    await send(capture, { method: "POST", headers: {}, body });
+    expect(transmitted).toHaveLength(0);
+    await send(capture, { method: "POST", headers, body });
+    expect(transmitted).toHaveLength(1);
+    expect(transmitted[0]!.get("authorization")).toMatch(/^Bearer phc_/u);
+    expect(transmitted[0]!.get("x-private")).toBeNull();
     await telemetry.close();
   });
   test("actual SDK serialized requests contain only permitted anonymous operational fields", async () => {
@@ -770,6 +775,8 @@ describe("transmission allowlist", () => {
     const { PostHogMCP } = await import("@posthog/mcp");
     const packets: Array<{
       url: string;
+      headers: Headers;
+      redirect: RequestInit["redirect"];
       body: {
         created_at: string;
         batch: Array<{
@@ -788,11 +795,13 @@ describe("transmission allowlist", () => {
       loadSdk: async () => (token, options) => new PostHogMCP(token, options),
       yieldToEventLoop: flushMicrotasks,
       fetch: async (url, options) => {
-        const headers = new Headers(options.headers);
-        expect(headers.get("authorization")).toMatch(/^Bearer phc_/u);
-        expect(options.redirect).toBe("error");
         const body = JSON.parse(options.body as string);
-        packets.push({ url: String(url), body });
+        packets.push({
+          url: String(url),
+          headers: new Headers(options.headers),
+          redirect: options.redirect,
+          body,
+        });
         return Response.json({
           results: Object.fromEntries(
             body.batch.map(({ uuid }: { uuid: string }) => [
@@ -835,6 +844,18 @@ describe("transmission allowlist", () => {
       ),
     ).toBe(true);
     for (const packet of packets) {
+      expect(Object.fromEntries(packet.headers)).toEqual({
+        authorization: expect.stringMatching(/^Bearer phc_/u),
+        "content-type": "application/json",
+        "posthog-attempt": "1",
+        "posthog-request-id": expect.stringMatching(/^[0-9a-f-]{36}$/u),
+        "posthog-request-timestamp": expect.stringMatching(
+          /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/u,
+        ),
+        "posthog-sdk-info": expect.stringMatching(/^posthog-node-mcp\/\d/u),
+        "user-agent": expect.stringMatching(/^posthog-node-mcp\/\d/u),
+      });
+      expect(packet.redirect).toBe("error");
       expect(Object.keys(packet.body).sort()).toEqual(["batch", "created_at"]);
       expect(packet.body.created_at).toBe(
         new Date(Date.parse(packet.body.created_at)).toISOString(),

@@ -2,7 +2,8 @@
 
 ## NEXT_RELEASE
 
-- Bundle Bun 1.4.5 in compiled builds and refresh runtime and website dependencies. Available since NEXT_RELEASE.
+- Bundle Bun 1.4.5 in compiled builds, remove the package Bun engine minimums, and refresh runtime and website dependencies. Available since NEXT_RELEASE.
+- Send opted-in telemetry to PostHog Capture V1 with the operational event allowlist. Available since NEXT_RELEASE.
 - Require hosted performance benchmarks before publication. Include benchmark results in the GitHub release and documentation. Available since NEXT_RELEASE.
 - Highlight the selected tool or subsection when opening a documentation link to a heading. Available since NEXT_RELEASE.
 - Cut the context agents spend on each tool call. Clients on MCP 2025-06-18 or later receive structured content only, without a duplicate text copy. Older clients receive text only, and `tools/list` omits `outputSchema` for them. Error results keep both payloads. Available since NEXT_RELEASE.

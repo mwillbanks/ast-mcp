@@ -1139,7 +1139,7 @@ describe("release workflow contracts", () => {
       false,
     );
   });
-  test("packed qualification covers actual platforms, installers, and minimum Bun", () => {
+  test("packed qualification uses checkout Bun on each platform and installer", () => {
     const qualification = job(consumers, "consumers");
     expect(qualification.strategy?.["fail-fast"]).toBe(false);
     expect(qualification.strategy?.matrix).toBe(

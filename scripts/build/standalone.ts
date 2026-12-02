@@ -231,20 +231,16 @@ export async function buildStandalones(
       });
     }
 
+    const windows = assets.target
+      ? assets.target.startsWith("bun-windows-")
+      : process.platform === "win32";
     for (const bytecode of [false, true]) {
       const name = bytecode ? "ast-mcp-bytecode" : "ast-mcp-plain";
-      const outfile = path.join(
-        output,
-        (
-          assets.target
-            ? assets.target.startsWith("bun-windows-")
-            : process.platform === "win32"
-        )
-          ? `${name}.exe`
-          : name,
-      );
+      const outfile = path.join(output, windows ? `${name}.exe` : name);
       const result = await Bun.build({
         bytecode,
+        // Limit nested bytecode on Windows to fit the native npm archive budget.
+        ...(windows && bytecode ? { bytecodeDepth: 0 } : {}),
         compile: {
           autoloadBunfig: false,
           autoloadDotenv: false,

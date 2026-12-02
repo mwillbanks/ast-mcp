@@ -18,6 +18,13 @@ const BUILD =
   typeof AST_MCP_BUILD_ID === "string" ? AST_MCP_BUILD_ID : "source";
 const HOST = "https://us.i.posthog.com";
 const CAPTURE_URL = HOST + "/i/v1/analytics/events";
+const CAPTURE_SDK_HEADERS = [
+  "User-Agent",
+  "PostHog-Sdk-Info",
+  "PostHog-Request-Id",
+  "PostHog-Attempt",
+  "PostHog-Request-Timestamp",
+];
 const EVENT_UUID =
   /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u;
 const TOKEN = "phc_usiY5ZV4ZV4G2NALf4dif826qU4qjLNi8Hc53m6Jb67t";
@@ -634,13 +641,20 @@ export class Telemetry {
         this.#terminated
       )
         return ignored();
+      const sdkHeaders = new Headers(options.headers);
+      const headers = new Headers({
+        Authorization: "Bearer " + TOKEN,
+        "Content-Type": "application/json",
+      });
+      for (const name of CAPTURE_SDK_HEADERS) {
+        const value = sdkHeaders.get(name);
+        if (!value) return ignored();
+        headers.set(name, value);
+      }
       using deadline = createDeadline(this.options.requestTimeoutMs ?? 1000);
       return await (this.options.fetch ?? globalThis.fetch)(CAPTURE_URL, {
         method: "POST",
-        headers: {
-          Authorization: "Bearer " + TOKEN,
-          "Content-Type": "application/json",
-        },
+        headers,
         body: JSON.stringify({ created_at: timestamp, batch }),
         redirect: "error",
         signal: deadline.signal,
