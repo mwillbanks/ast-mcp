@@ -38,10 +38,7 @@ test("stdio resolves project TOML from client-advertised roots", async () => {
       name: "file_read",
     });
     if (result.isError) throw new Error(JSON.stringify(result));
-    expect(result.content[0]).toMatchObject({
-      type: "text",
-    });
-    expect((result.content[0] as { text: string }).text).toContain(
+    expect(JSON.stringify(result.structuredContent)).toContain(
       "project configuration",
     );
   } finally {

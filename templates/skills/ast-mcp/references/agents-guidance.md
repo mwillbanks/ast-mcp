@@ -8,21 +8,44 @@ Apply local file policy when you save remote content locally.
 
 ## Load skill references
 
+Load the skill once per session. While this block is visible, do not reload the skill, its references, or tool schemas only because context compaction occurred.
+Read a reference again when its trigger occurs and its content is no longer in context.
+If this block is no longer visible, load the skill again.
 The host selects and activates the skill.
 Resolve these paths from the host-provided active skill directory, whether global, agent-local, or project-local.
+On disk, a reference sits in the `references/` folder beside the active `SKILL.md`.
 For MCP delivery, obtain the skill manifest and read each reference through its exact resource URI.
 Do not treat `$ast-mcp/references/...` as a filesystem expansion.
 
-- Load `references/tool-catalog.md` for every tool, input, limit, workspace, and MCP skill method.
-- Load `references/patch-state-machine.md` before mutations or recovery from rejected patches.
-- Load `references/configuration.md` for path rules, approvals, formatting, and telemetry.
-- Load `references/installation.md` for missing, disconnected, outdated, or incompatible tools and stale instructions.
+Read a reference only when its trigger occurs:
+
+- `references/tool-catalog.md` for a tool, input, or limit that the call shapes below do not cover.
+- `references/patch-state-machine.md` after a rejected patch, a stale receipt, or an ambiguous match.
+- `references/configuration.md` for path rules, approvals, formatting, and telemetry.
+- `references/installation.md` for missing, disconnected, outdated, or incompatible tools and stale instructions.
+
+## Call shapes
+
+Call these tools directly with these arguments. Do not search for their schemas first.
+
+- `workspace_open({ directory })` selects a checkout and returns a `workspaceId`. File tools need no `workspaceId` when every absolute path in a batch shares one innermost advertised root.
+  If the host advertises several roots, send one batch per root and pass `workspaceId` with relative paths.
+  Each edit changes the id, so call `workspace_open` again before reusing it.
+- `file_read({ files: [{ filePath, mode: "text", lines: [start, end] }] })` reads a zero-based, end-exclusive slice. The default is the first 100 lines.
+  Use `mode: "ast"` with `symbols` for named definitions. Read a whole file only when the task needs all of it.
+- `map({ paths, detail: "signatures" })`, `show({ paths, symbols })`, `search({ query, paths })`, and `callers({ target })` explore without whole-file reads.
+- `run({ pattern, paths, json: true })` previews AST matches.
+- `file_hash({ filePaths })` returns one `sha256` per path.
+- `file_patch({ files: { [path]: { expectedSha256, patchStrategy: "aider_block", aiderBlocks: [{ search, replace }] } } })` edits text.
+  Use `patchStrategy: "ast"` with `astRules: [{ pattern, fix, expectedMatches }]` for structural edits.
+  Results report `changedLines`. Add `preview: true` for a dry run and `diff: true` only when you need the unified diff.
+- `file_write({ files: { [path]: { content, expectedSha256 } } })` creates files or replaces a hashed file.
 
 ## Guard local changes
 
 1. Inspect targets through AST-MCP. Use `file_capabilities` when method support is uncertain.
 2. Select `ast` for structural changes or `aider_block` for small, uniquely anchored text changes.
-3. Preview AST matches with bounded `run` calls. Preview the guarded patch with `file_patch` and `preview: true`.
+3. Preview AST matches with bounded `run` calls. Use `file_patch` with `preview: true` when a match is uncertain.
 4. Call `file_hash` immediately before mutation. Supply each fresh `expectedSha256` in one path-keyed `files` batch.
 5. Send ordered `astRules` or `aiderBlocks` with the selected `patchStrategy` through `file_patch`.
 6. Use `file_write` for new files and `file_rename` for guarded moves to absent destinations.

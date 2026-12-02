@@ -164,14 +164,19 @@ async function cli(command: string[], cwd: string) {
   if (exitCode !== 0) throw new Error(`${command.join(" ")} failed: ${stderr}`);
   return { durationMs: (Bun.nanoseconds() - started) / 1e6, output: stdout };
 }
-function toolText(result: unknown): string {
-  const content = (
-    result as { content?: Array<{ text?: string; type: string }> }
-  ).content;
-  return (content ?? [])
-    .filter((item) => item.type === "text")
-    .map((item) => item.text ?? "")
-    .join("\n");
+function returnedPayload(result: unknown): string {
+  const { content, structuredContent } = result as {
+    content?: Array<{ text?: string; type: string }>;
+    structuredContent?: unknown;
+  };
+  return [
+    ...(content ?? [])
+      .filter((item) => item.type === "text")
+      .map((item) => item.text ?? ""),
+    ...(structuredContent === undefined
+      ? []
+      : [JSON.stringify(structuredContent)]),
+  ].join("\n");
 }
 
 async function connect(cwd: string, name: string) {
@@ -241,7 +246,7 @@ async function native(
         });
         if (result.isError)
           throw new Error(JSON.stringify(result.structuredContent));
-        const bytes = Buffer.byteLength(toolText(result));
+        const bytes = Buffer.byteLength(returnedPayload(result));
         if (bytes > task.measuredOutputCapBytes)
           throw new Error(
             `native tool exceeded measured output cap for ${task.id}`,

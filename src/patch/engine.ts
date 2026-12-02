@@ -12,6 +12,7 @@ import {
 import path from "node:path";
 
 import type { McpServer } from "@modelcontextprotocol/server";
+import { DiffMatchPatch, DiffOp } from "diff-match-patch-ts";
 
 import { currentConfig } from "../config";
 import {
@@ -94,6 +95,7 @@ async function readText(filePath: string): Promise<string> {
 export interface PatchRequest {
   aiderBlock?: AiderBlock;
   astRule?: AstRule;
+  diff?: boolean;
   expectedSha256?: string;
   filePath: string;
   patchStrategy: "ast" | "aider_block";
@@ -105,6 +107,7 @@ export interface PatchBatchRequest {
   aiderBlocks?: AiderBlock[];
   astRules?: AstRule[];
   chattr?: FileChattr;
+  diff?: boolean;
   expectedSha256?: string;
   patchStrategy?: "ast" | "aider_block";
   preview?: boolean;
@@ -236,10 +239,12 @@ async function commit(
       );
   }
 }
-function previewDiff(filePath: string, before: string, after: string): string {
-  if (before === after) return "";
-  const beforeLines = before.split("\n");
-  const afterLines = after.split("\n");
+// Each line keeps its terminator, so an empty file has no lines and a missing final newline is a change.
+const lineTokens = (text: string) => text.match(/[^\n]*\n|[^\n]+$/g) ?? [];
+
+function changedRange(before: string, after: string) {
+  const beforeLines = lineTokens(before);
+  const afterLines = lineTokens(after);
   let start = 0;
   while (
     start < beforeLines.length &&
@@ -257,16 +262,152 @@ function previewDiff(filePath: string, before: string, after: string): string {
     beforeEnd -= 1;
     afterEnd -= 1;
   }
-  const lines = [
-    `--- ${filePath}`,
-    `+++ ${filePath}`,
-    `@@ -${start + 1},${beforeEnd - start} +${start + 1},${afterEnd - start} @@`,
-    ...beforeLines.slice(start, beforeEnd).map((line) => `-${line}`),
-    ...afterLines.slice(start, afterEnd).map((line) => `+${line}`),
-  ];
-  return lines.length > 200
-    ? [...lines.slice(0, 199), "... diff truncated"].join("\n")
+  return { afterEnd, afterLines, beforeEnd, beforeLines, start };
+}
+
+interface LineHunk {
+  added: string[];
+  afterStart: number;
+  beforeStart: number;
+  removed: string[];
+}
+
+// Each line shared by both sides becomes one UTF-16 code unit; codes 0 and 1 mark lines found on only one side.
+const MAX_ENCODED_LINES = 0x10000;
+// diff_main blocks the event loop, so a slow span stops early and is reported as approximate.
+const DIFF_BUDGET_MS = 200;
+
+export function lineHunks(
+  before: string,
+  after: string,
+  budgetMs = DIFF_BUDGET_MS,
+): { approximate: boolean; hunks: LineHunk[] } {
+  if (before === after) return { approximate: false, hunks: [] };
+  const { afterEnd, afterLines, beforeEnd, beforeLines, start } = changedRange(
+    before,
+    after,
+  );
+  const removedSpan = beforeLines.slice(start, beforeEnd);
+  const addedSpan = afterLines.slice(start, afterEnd);
+  const beforeSet = new Set(removedSpan);
+  const afterSet = new Set(addedSpan);
+  const codes = new Map<string, string>();
+  const encode = (lines: string[], other: Set<string>, solo: string) => {
+    let encoded = "";
+    for (const line of lines) {
+      if (!other.has(line)) {
+        encoded += solo;
+        continue;
+      }
+      let code = codes.get(line);
+      if (code === undefined) {
+        code = String.fromCharCode(codes.size + 2);
+        codes.set(line, code);
+      }
+      encoded += code;
+    }
+    return encoded;
+  };
+  const encodedBefore = encode(removedSpan, afterSet, "\u0000");
+  const encodedAfter = encode(addedSpan, beforeSet, "\u0001");
+  const encodingLimit = codes.size + 2 > MAX_ENCODED_LINES;
+  if (encodingLimit || codes.size === 0)
+    return {
+      approximate: encodingLimit,
+      hunks: [
+        {
+          added: addedSpan,
+          afterStart: start,
+          beforeStart: start,
+          removed: removedSpan,
+        },
+      ],
+    };
+  const hunks: LineHunk[] = [];
+  let beforeLine = start;
+  let afterLine = start;
+  let hunk: LineHunk | undefined;
+  const deadline = Date.now() + budgetMs;
+  // A positive Diff_Timeout enables the half-match shortcut, which can return a non-minimal diff.
+  const operations = Object.assign(new DiffMatchPatch(), {
+    Diff_Timeout: 0,
+  }).diff_main(encodedBefore, encodedAfter, false, deadline);
+  const approximate = Date.now() > deadline;
+  for (const [operation, text] of operations) {
+    if (operation === DiffOp.Equal) {
+      hunk = undefined;
+      beforeLine += text.length;
+      afterLine += text.length;
+      continue;
+    }
+    if (!hunk) {
+      hunk = {
+        added: [],
+        afterStart: afterLine,
+        beforeStart: beforeLine,
+        removed: [],
+      };
+      hunks.push(hunk);
+    }
+    // Codes can form surrogate pairs, so count UTF-16 units rather than iterating code points.
+    for (let index = 0; index < text.length; index += 1)
+      if (operation === DiffOp.Delete)
+        hunk.removed.push(beforeLines[beforeLine++]!);
+      else hunk.added.push(afterLines[afterLine++]!);
+  }
+  return { approximate, hunks };
+}
+
+const DIFF_LINE_LIMIT = 200;
+
+function unifiedDiff(filePath: string, hunks: LineHunk[]): string {
+  if (hunks.length === 0) return "";
+  // An empty side names the line it follows, as unified diff headers do.
+  const range = (start: number, count: number) =>
+    `${count === 0 ? start : start + 1},${count}`;
+  const lines = [`--- ${filePath}`, `+++ ${filePath}`];
+  const emit = (prefix: string, line: string) => {
+    if (lines.length > DIFF_LINE_LIMIT) return;
+    const text = line.replace(/\r?\n$/, "");
+    if (text === line)
+      lines.push(`${prefix}${text}`, "\\ No newline at end of file");
+    else lines.push(`${prefix}${text}`);
+  };
+  for (const hunk of hunks) {
+    if (lines.length > DIFF_LINE_LIMIT) break;
+    lines.push(
+      `@@ -${range(hunk.beforeStart, hunk.removed.length)} +${range(hunk.afterStart, hunk.added.length)} @@`,
+    );
+    for (const line of hunk.removed) emit("-", line);
+    for (const line of hunk.added) emit("+", line);
+  }
+  return lines.length > DIFF_LINE_LIMIT
+    ? [...lines.slice(0, DIFF_LINE_LIMIT - 1), "... diff truncated"].join("\n")
     : lines.join("\n");
+}
+
+function patchChanges(
+  filePath: string,
+  before: string,
+  after: string,
+  diff: boolean | undefined,
+) {
+  const { approximate, hunks } = lineHunks(before, after);
+  let added = 0;
+  let removed = 0;
+  for (const hunk of hunks) {
+    added += hunk.added.length;
+    removed += hunk.removed.length;
+  }
+  return {
+    changedLines: {
+      added,
+      removed,
+      startLine: hunks[0] ? hunks[0].beforeStart + 1 : null,
+      ...(approximate ? { approximate } : {}),
+    },
+    ...(diff ? { diff: unifiedDiff(filePath, hunks) } : {}),
+  };
 }
 
 interface PatchSqlBinding {
@@ -683,7 +824,12 @@ async function patchPreview(
   });
   return {
     changed: candidate !== context.original,
-    diff: previewDiff(context.filePath, context.original, candidate),
+    ...patchChanges(
+      context.filePath,
+      context.original,
+      candidate,
+      context.request.diff,
+    ),
     filePath: context.filePath,
     matches: metadata.matches,
     matchMethods: metadata.matchMethods,
@@ -752,6 +898,12 @@ async function applyLockedPatch(
     prepared.sql,
   );
   const candidate = formatted.candidate;
+  const changes = patchChanges(
+    filePath,
+    context.original,
+    candidate,
+    request.diff,
+  );
   await commit(
     filePath,
     candidate,
@@ -763,6 +915,7 @@ async function applyLockedPatch(
   );
   return {
     ...prepared.metadata,
+    ...changes,
     filePath,
     preview: false,
     sha256: sha256(candidate),
@@ -786,6 +939,7 @@ export async function patchFile(
   const batchRequest: PatchBatchRequest = {
     aiderBlocks: request.aiderBlock ? [request.aiderBlock] : undefined,
     astRules: request.astRule ? [request.astRule] : undefined,
+    diff: request.diff,
     expectedSha256: request.expectedSha256,
     patchStrategy: request.patchStrategy,
     preview: request.preview,
@@ -798,8 +952,10 @@ export async function patchFile(
 interface PreparedPatch {
   candidate?: string;
   chattr?: FileChattr;
+  diffRequested?: boolean;
   formatted?: Awaited<ReturnType<typeof formatCandidate>>;
   mode?: number;
+  original?: string;
   previewResult?: Record<string, unknown>;
   receiptToken?: string;
   result?: Record<string, unknown>;
@@ -822,10 +978,14 @@ async function preflightPatchBatch(
     verifyReceiptSql(receipt, request);
     await requireExpectedHash(request.expectedSha256, "file_patch");
     verifyExpectedHash(request.expectedSha256, receipt.sourceSha256);
+    const original = await readText(filePath);
+    verifyExpectedHash(receipt.sourceSha256, sha256(original));
     return {
       candidate: receipt.candidate,
       chattr: receipt.chattr,
+      diffRequested: request.diff === true,
       mode: (await lstat(filePath)).mode,
+      original,
       receiptToken: request.previewReceipt,
       sqlBinding: receipt.sqlBinding,
       sqlDecision: receipt.sqlDecision
@@ -850,7 +1010,9 @@ async function preflightPatchBatch(
   return {
     candidate: prepared.candidate,
     chattr: request.chattr,
+    diffRequested: request.diff === true,
     mode: context.mode,
+    original: context.original,
     sqlBinding: context.sqlBinding,
     sqlDecision: prepared.sql,
     result: {
@@ -907,6 +1069,15 @@ async function applyPreparedPatch(
     );
   if (prepared.receiptToken)
     await validatePreviewReceipt(filePath, prepared.receiptToken);
+  const changes =
+    prepared.original === undefined
+      ? {}
+      : patchChanges(
+          filePath,
+          prepared.original,
+          candidate,
+          prepared.diffRequested,
+        );
   await commit(
     filePath,
     candidate,
@@ -918,6 +1089,7 @@ async function applyPreparedPatch(
   );
   return {
     ...prepared.result,
+    ...changes,
     sha256: sha256(candidate),
     ...(formatted.sql ? { sql: structuredClone(formatted.sql) } : {}),
   };

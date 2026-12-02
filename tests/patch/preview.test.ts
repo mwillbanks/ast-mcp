@@ -12,7 +12,7 @@ import os from "node:os";
 import path from "node:path";
 
 import { withConfig } from "../../src/config";
-import { patchFiles } from "../../src/patch/engine";
+import { lineHunks, patchFiles } from "../../src/patch/engine";
 
 function sha256(value: string) {
   return createHash("sha256").update(value).digest("hex");
@@ -30,6 +30,7 @@ test("file_patch preview uses the normal AST and Aider contract without committi
     const astResult = await patchFiles({
       [source]: {
         astRules: [{ fix: "const $A = 2", pattern: "const $A = $B" }],
+        diff: true,
         expectedSha256: sha256(sourceContent),
         patchStrategy: "ast",
         preview: true,
@@ -52,6 +53,7 @@ test("file_patch preview uses the normal AST and Aider contract without committi
           { replace: "one", search: "alpha" },
           { replace: "two", search: "beta" },
         ],
+        diff: true,
         expectedSha256: sha256(notesContent),
         patchStrategy: "aider_block",
         preview: true,
@@ -140,6 +142,7 @@ test("file_patch preview skips formatters until commit", async () => {
       const preview = await patchFiles({
         [notes]: {
           aiderBlocks: [{ replace: "hi world", search: "hello world" }],
+          diff: true,
           expectedSha256: sha256(notesContent),
           patchStrategy: "aider_block",
           preview: true,
@@ -183,6 +186,7 @@ test("file_patch preview skips formatters until commit", async () => {
       const mdPreview = await patchFiles({
         [markdown]: {
           aiderBlocks: [{ replace: "beta", search: "alpha" }],
+          diff: true,
           expectedSha256: sha256(markdownContent),
           patchStrategy: "aider_block",
           preview: true,
@@ -212,6 +216,7 @@ test("file_patch preview skips formatters until commit", async () => {
       const astPreview = await patchFiles({
         [source]: {
           astRules: [{ fix: "const value = 2", pattern: "const value = $B" }],
+          diff: true,
           expectedSha256: sha256(sourceContent),
           patchStrategy: "ast",
           preview: true,
@@ -240,4 +245,201 @@ test("file_patch preview skips formatters until commit", async () => {
     delete process.env.AST_MCP_ALLOW_EXTERNAL_ROOTS;
     await rm(folder, { force: true, recursive: true });
   }
+});
+
+test("file_patch returns changed line counts and a diff only on request", async () => {
+  const folder = await mkdtemp(path.join(os.tmpdir(), "ast-mcp-diff-opt-in-"));
+  await writeFile(path.join(folder, "ast-mcp.toml"), "version = 1\n");
+  process.env.AST_MCP_ROOTS = folder;
+  process.env.AST_MCP_ALLOW_EXTERNAL_ROOTS = "1";
+  try {
+    const notes = path.join(folder, "notes.md");
+    const original = "alpha\nbeta\ngamma\n";
+    await writeFile(notes, original);
+    const request = {
+      aiderBlocks: [{ replace: "BETA\nextra", search: "beta" }],
+      expectedSha256: sha256(original),
+      patchStrategy: "aider_block" as const,
+    };
+    const fileResult = (result: Record<string, unknown>) =>
+      (result.files as Record<string, Record<string, unknown>>)[notes]!;
+
+    const preview = fileResult(
+      await patchFiles({ [notes]: { ...request, preview: true } }),
+    );
+    expect(preview.diff).toBeUndefined();
+    expect(preview.changedLines).toEqual({
+      added: 2,
+      removed: 1,
+      startLine: 2,
+    });
+
+    const plainCommit = fileResult(await patchFiles({ [notes]: request }));
+    expect(plainCommit.diff).toBeUndefined();
+    expect(plainCommit.changedLines).toEqual(preview.changedLines);
+    await writeFile(notes, original);
+
+    const committed = fileResult(
+      await patchFiles({ [notes]: { ...request, diff: true } }),
+    );
+    expect(committed.preview).toBeFalse();
+    expect(committed.changedLines).toEqual({
+      added: 2,
+      removed: 1,
+      startLine: 2,
+    });
+    expect(String(committed.diff)).toContain("-beta\n+BETA\n+extra");
+    expect(await readFile(notes, "utf8")).toBe("alpha\nBETA\nextra\ngamma\n");
+
+    const separated = "alpha\nkeep\nomega\n";
+    await writeFile(notes, separated);
+    const separatedPreview = fileResult(
+      await patchFiles({
+        [notes]: {
+          aiderBlocks: [
+            { replace: "ALPHA", search: "alpha" },
+            { replace: "OMEGA", search: "omega" },
+          ],
+          diff: true,
+          expectedSha256: sha256(separated),
+          patchStrategy: "aider_block",
+          preview: true,
+        },
+      }),
+    );
+    expect(separatedPreview.changedLines).toEqual({
+      added: 2,
+      removed: 2,
+      startLine: 1,
+    });
+    expect(String(separatedPreview.diff)).not.toContain("keep");
+
+    const receiptCommit = fileResult(
+      await patchFiles({
+        [notes]: {
+          diff: true,
+          expectedSha256: sha256(separated),
+          previewReceipt: separatedPreview.previewReceipt as string,
+        },
+      }),
+    );
+    expect(receiptCommit.receiptCommitted).toBeTrue();
+    expect(receiptCommit.changedLines).toEqual(separatedPreview.changedLines);
+    expect(receiptCommit.diff).toBe(separatedPreview.diff);
+  } finally {
+    delete process.env.AST_MCP_ROOTS;
+    delete process.env.AST_MCP_ALLOW_EXTERNAL_ROOTS;
+    await rm(folder, { force: true, recursive: true });
+  }
+});
+
+test("file_patch counts end-of-file and line-ending changes as real lines", async () => {
+  const folder = await mkdtemp(path.join(os.tmpdir(), "ast-mcp-diff-eof-"));
+  await writeFile(path.join(folder, "ast-mcp.toml"), "version = 1\n");
+  process.env.AST_MCP_ROOTS = folder;
+  process.env.AST_MCP_ALLOW_EXTERNAL_ROOTS = "1";
+  try {
+    const notes = path.join(folder, "notes.md");
+    const preview = async (
+      content: string,
+      search: string,
+      replace: string,
+    ) => {
+      await writeFile(notes, content);
+      const result = await patchFiles({
+        [notes]: {
+          aiderBlocks: [{ replace, search }],
+          diff: true,
+          expectedSha256: sha256(content),
+          patchStrategy: "aider_block",
+          preview: true,
+        },
+      });
+      return (result.files as Record<string, Record<string, unknown>>)[notes]!;
+    };
+
+    const emptied = await preview("alpha", "alpha", "");
+    expect(emptied.changedLines).toEqual({
+      added: 0,
+      removed: 1,
+      startLine: 1,
+    });
+    expect(String(emptied.diff)).toEndWith(
+      "\n@@ -1,1 +0,0 @@\n-alpha\n\\ No newline at end of file",
+    );
+
+    const terminated = await preview("alpha", "alpha", "alpha\n");
+    expect(terminated.changedLines).toEqual({
+      added: 1,
+      removed: 1,
+      startLine: 1,
+    });
+    expect(String(terminated.diff)).toContain(
+      "-alpha\n\\ No newline at end of file\n+alpha",
+    );
+
+    const unterminated = await preview("alpha\n", "alpha\n", "alpha");
+    expect(unterminated.changedLines).toEqual(terminated.changedLines);
+    expect(String(unterminated.diff)).toEndWith(
+      "-alpha\n+alpha\n\\ No newline at end of file",
+    );
+
+    const crlf = await preview("a\r\nb\r\n", "b", "B");
+    expect(crlf.changedLines).toEqual({ added: 2, removed: 2, startLine: 1 });
+    expect(String(crlf.diff)).toEndWith("@@ -1,2 +1,2 @@\n-a\n-b\n+a\n+B");
+    expect(String(crlf.diff)).not.toContain("\r");
+
+    const edges = async (length: number) => {
+      const lines = Array.from({ length }, (_, index) => `line ${index}`);
+      const content = `${lines.join("\n")}\n`;
+      await writeFile(notes, content);
+      const result = await patchFiles({
+        [notes]: {
+          aiderBlocks: [
+            { replace: "first\n", search: "line 0\n" },
+            { replace: "last\n", search: `line ${length - 1}\n` },
+          ],
+          expectedSha256: sha256(content),
+          patchStrategy: "aider_block",
+          preview: true,
+        },
+      });
+      return (result.files as Record<string, Record<string, unknown>>)[notes]!
+        .changedLines;
+    };
+    expect(await edges(70_000)).toMatchObject({ approximate: true });
+  } finally {
+    delete process.env.AST_MCP_ROOTS;
+    delete process.env.AST_MCP_ALLOW_EXTERNAL_ROOTS;
+    await rm(folder, { force: true, recursive: true });
+  }
+});
+
+test("lineHunks is exact within its budget and approximate past it", () => {
+  const lines = Array.from({ length: 30_000 }, (_, index) => `line ${index}\n`);
+  const after = ["first\n", ...lines.slice(1, -1), "last\n"].join("");
+  const exact = lineHunks(lines.join(""), after, Number.POSITIVE_INFINITY);
+  expect(exact.approximate).toBe(false);
+  expect(
+    exact.hunks.map((hunk) => [hunk.removed.length, hunk.added.length]),
+  ).toEqual([
+    [1, 1],
+    [1, 1],
+  ]);
+
+  const expired = lineHunks("a\nb\nc\n", "x\nb\ny\n", -1);
+  expect(expired.approximate).toBe(true);
+  expect(expired.hunks).toHaveLength(1);
+
+  expect(lineHunks("a\nb\n", "c\nd\n", -1)).toEqual({
+    approximate: false,
+    hunks: [
+      {
+        added: ["c\n", "d\n"],
+        afterStart: 0,
+        beforeStart: 0,
+        removed: ["a\n", "b\n"],
+      },
+    ],
+  });
 });

@@ -71,13 +71,13 @@ Text defaults to 100 lines, with limits of 1,000 lines and 1 MiB.
 Use up to 100 source `symbols` or structured-document RFC 6901 `selectors`, never both.
 Structured documents include JSON, JSONC, TOML, and YAML.
 
-| Tool          | Each keyed file entry                                                                                        |
-| ------------- | ------------------------------------------------------------------------------------------------------------ |
-| `file_write`  | Required `content`; optional `expectedSha256`, `chattr`.                                                     |
-| `file_patch`  | `expectedSha256`, `patchStrategy`, `astRules`, `aiderBlocks`, `sql?`, `chattr`, `preview`, `previewReceipt`. |
-| `file_rename` | Required `destination`; optional `expectedSha256`.                                                           |
-| `file_chattr` | Required `chattr`; optional `expectedSha256`.                                                                |
-| `file_delete` | Optional `expectedSha256`, `forceReferences`.                                                                |
+| Tool          | Each keyed file entry                                                                                                 |
+| ------------- | --------------------------------------------------------------------------------------------------------------------- |
+| `file_write`  | Required `content`; optional `expectedSha256`, `chattr`.                                                              |
+| `file_patch`  | `expectedSha256`, `patchStrategy`, `astRules`, `aiderBlocks`, `sql?`, `chattr`, `preview`, `previewReceipt`, `diff?`. |
+| `file_rename` | Required `destination`; optional `expectedSha256`.                                                                    |
+| `file_chattr` | Required `chattr`; optional `expectedSha256`.                                                                         |
+| `file_delete` | Optional `expectedSha256`, `forceReferences`.                                                                         |
 
 Existing files require fresh SHA-256 values by default.
 A supplied hash always remains enforced, even when configuration makes hashes optional.
@@ -89,7 +89,7 @@ Each operation array accepts at most 50 entries.
 Receipt commits cannot include operations, a strategy, or preview mode.
 The shared `chattr` object accepts optional numeric `chmod` (0–511) and `chown: { uid, gid }`.
 Ownership IDs must be nonnegative integers.
-Load [patch-state-machine.md](patch-state-machine.md) before mutation.
+Load [patch-state-machine.md](patch-state-machine.md) after a rejected patch, a stale receipt, or an ambiguous match.
 
 ## Native intelligence inputs
 
@@ -122,7 +122,9 @@ Oversized exact-file requests retain typed errors. Mutation verification remains
 ## Workspaces and revisions
 
 `workspace_open.directory` identifies the exact checkout or linked worktree.
-Keep its returned `workspaceId`.
+Pass its returned `workspaceId`.
+In a Git checkout, an edit to a file that Git does not ignore changes the id.
+Call `workspace_open` again after such an edit.
 `workspace_status({})` lists known workspaces; supply `workspaceId` for one workspace.
 
 Revision selectors are:

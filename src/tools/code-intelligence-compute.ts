@@ -377,7 +377,7 @@ function flatMapFilesWithAbort<T>(
   const result: T[] = [];
   for (const file of files) {
     throwIfAborted(signal);
-    result.push(...transform(file));
+    for (const item of transform(file)) result.push(item);
   }
   return result;
 }
@@ -590,13 +590,12 @@ export async function computeNative(
     for (const file of files) {
       throwIfAborted(signal);
       if (!input.rewrite) {
-        items.push(
-          ...findStructuralMatches(
-            file.source,
-            file.facts.languageId,
-            input.pattern as string,
-          ).map((match) => ({ ...match, path: relative(root, file.path) })),
-        );
+        for (const match of findStructuralMatches(
+          file.source,
+          file.facts.languageId,
+          input.pattern as string,
+        ))
+          items.push({ ...match, path: relative(root, file.path) });
         throwIfAborted(signal);
         continue;
       }
@@ -619,12 +618,8 @@ export async function computeNative(
         ],
       );
       throwIfAborted(signal);
-      items.push(
-        ...preview.edits.map((edit) => ({
-          ...edit,
-          path: relative(root, file.path),
-        })),
-      );
+      for (const edit of preview.edits)
+        items.push({ ...edit, path: relative(root, file.path) });
     }
     return { schema, ...bounded(items, input) };
   }

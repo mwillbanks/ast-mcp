@@ -208,6 +208,48 @@ export function structuredUpstreamToolResult<T extends UpstreamToolResult>(
   };
 }
 
+// structuredContent first appears in the 2025-06-18 revision; older clients read only text content.
+const STRUCTURED_CONTENT_PROTOCOL_VERSION = "2025-06-18";
+
+type ProjectedToolResult = {
+  content?: Array<{ type: string }>;
+  isError?: boolean;
+  structuredContent?: unknown;
+};
+
+export function negotiatedToolResult<T extends ProjectedToolResult>(
+  result: T,
+  protocolVersion: string | undefined,
+): T {
+  if (protocolVersion === undefined || result.structuredContent === undefined)
+    return result;
+  if (protocolVersion >= STRUCTURED_CONTENT_PROTOCOL_VERSION) {
+    // Hosts display failures from text content while agents read the structured error code.
+    if (result.isError === true) return result;
+    return {
+      ...result,
+      content: (result.content ?? []).filter((item) => item.type !== "text"),
+    };
+  }
+  const { structuredContent: _structured, ...legacy } = result;
+  return legacy as T;
+}
+
+// Older clients that still validate outputSchema would reject every result once structuredContent is dropped.
+export function negotiatedToolList<
+  T extends { tools: Array<{ outputSchema?: unknown }> },
+>(result: T, protocolVersion: string | undefined): T {
+  if (
+    protocolVersion === undefined ||
+    protocolVersion >= STRUCTURED_CONTENT_PROTOCOL_VERSION
+  )
+    return result;
+  return {
+    ...result,
+    tools: result.tools.map(({ outputSchema: _schema, ...tool }) => tool),
+  };
+}
+
 export const toolOutputSchema = z
   .object({
     data: z.unknown().optional(),

@@ -12,13 +12,16 @@
 
 1. Preview each AST pattern with `run({ pattern, paths: [absolutePath], json: true })`.
 2. Inspect every match. Narrow capped results before proceeding.
-3. Preview the complete patch with `file_patch` and `preview: true`.
+3. Preview the complete patch with `file_patch` and `preview: true` when a match is uncertain. Add `diff: true` to read the unified diff.
 4. Call `file_hash` immediately before mutation.
 5. Supply each file's `expectedSha256` and ordered operations in one `files` object.
 6. Verify each keyed result, then inspect the changed content.
 
 `run.write: true` fails with `use_file_patch`. Never use it as a mutation escape hatch.
 Preview returns an unformatted candidate. Commit runs enabled formatters.
+Every result, including a receipt commit, reports `changedLines` with `added`, `removed`, and `startLine`. The counts include only changed lines.
+`changedLines.approximate` is `true` when a very large or slow diff stopped early. The counts can then include unchanged lines.
+A unified diff is returned only when the entry sets `diff: true`.
 A receipt commit supplies `previewReceipt` without `patchStrategy`, patch operations, or `preview`.
 Receipts bind the inspected candidate, workspace, configuration, and expiry. The complete batch reserves receipts against concurrent replay.
 Receipts are consumed only after mutation completion succeeds. Confirmed no-change failures or verified rollback release reservations.

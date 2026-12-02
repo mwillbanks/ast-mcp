@@ -146,7 +146,7 @@ Batches streaming whole-file SHA-256 calculations without loading file contents 
 
 ## file_patch
 
-Patches multiple files in one declared files batch. Each value contains a patchStrategy, ordered aiderBlocks or astRules, and optional preview mode. A fresh expectedSha256 is required by default; safety.require_hash=false makes it optional, but supplied hashes remain enforced. Preview applies the strategy without formatting or committing; formatting runs only at commit, including previewReceipt commit. Receipts are reserved across the batch and consumed after mutation completion; confirmed no-change or verified rollback permits retry until expiry, while changed source or uncertain recovery requires a new preview.
+Patches multiple files in one declared files batch. Each value contains a patchStrategy, ordered aiderBlocks or astRules, and optional preview mode. Every result, including a receipt commit, reports changedLines counts; set diff=true to also return a unified diff. A fresh expectedSha256 is required by default; safety.require_hash=false makes it optional, but supplied hashes remain enforced. Preview applies the strategy without formatting or committing; formatting runs only at commit, including previewReceipt commit. Receipts are reserved across the batch and consumed after mutation completion; confirmed no-change or verified rollback permits retry until expiry, while changed source or uncertain recovery requires a new preview.
 
 **Choose this tool:** Patch existing files with a structural rule or a uniquely anchored Aider block. Select patchStrategy and its matching ordered rule list. Obtain a fresh file_hash immediately before mutation. For commit, remove preview or use the returned previewReceipt with the fresh expectedSha256.
 
@@ -154,7 +154,7 @@ Patches multiple files in one declared files batch. Each value contains a patchS
 
 **Approval:** Read, write, and delete policies apply independently. A request decision requires host approval; scoped grants do not activate unrestricted access.
 
-**Output:** Returns per-file preview diffs and receipts, or committed hashes and match methods. Tool failures use the existing structured error envelope; inspect its code, retryability, and suggested next call.
+**Output:** Every result, including previews and commits, reports `changedLines` with `added`, `removed`, and `startLine`. `approximate: true` marks a count that a very large or slow diff cut short. Previews also return receipts; commits return hashes and match methods. A unified diff is included only when the entry sets `diff: true`. Tool failures use the existing structured error envelope; inspect its code, retryability, and suggested next call.
 
 **Important failures:** Stale hashes or receipts, ambiguous matches, disabled strategies, and formatter failures stop the commit. Refresh inspection and preview before retrying.
 
