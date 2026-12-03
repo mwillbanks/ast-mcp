@@ -14,6 +14,7 @@ import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 
 import { linuxDirectoryHasNoDefaultAcl } from "./linux-file-access.ts";
+import { localCoordinationRoot } from "./local-coordination-root.ts";
 import {
   macPathHasNoAcl,
   macVolumeEnforcesOwnership,
@@ -131,11 +132,10 @@ function coordinationError(code: string, message: string, retryable = false) {
   return Object.assign(new Error(message), { code, retryable });
 }
 
-function unsafe(): Error {
-  return coordinationError(
-    "lock_database_unsafe",
-    "Temporary mutation coordination storage is not private",
-  );
+function unsafe(
+  message = "Temporary mutation coordination storage is not private",
+): Error {
+  return coordinationError("lock_database_unsafe", message);
 }
 
 async function privateTempDirectory(root: string): Promise<string> {
@@ -173,6 +173,10 @@ function validateFile(
 ): BigIntStats | undefined {
   try {
     const metadata = lstatSync(filePath, { bigint: true });
+    if (metadata.nlink > 1n)
+      throw unsafe(
+        `Mutation coordination file has extra hard links: ${filePath}`,
+      );
     if (
       !metadata.isFile() ||
       metadata.nlink !== 1n ||
@@ -216,11 +220,16 @@ class CoordinationStore {
   readonly #remove;
   readonly #claim;
 
-  constructor(readonly filePath: string) {
+  constructor(
+    readonly filePath: string,
+    original?: CoordinationStore,
+  ) {
     this.#directoryIdentity = lstatSync(path.dirname(filePath), {
       bigint: true,
     });
     this.#identity = validateFile(filePath)!;
+    if (original && !this.matches(original))
+      throw unsafe("Mutation coordination database or directory was replaced");
     validateFile(filePath + "-wal", true);
     validateFile(filePath + "-shm", true);
     this.#db = new Database(filePath, { create: false, strict: true });
@@ -266,8 +275,11 @@ class CoordinationStore {
       const count = this.#db.query<{ count: number }, [string]>(
         "SELECT COUNT(*) AS count FROM mutation_waiters_v1 WHERE resource = ?",
       );
+      const admitted = this.#db.query<{ token: string }, [string]>(
+        "SELECT token FROM mutation_waiters_v1 WHERE token = ?",
+      );
       const enqueue = this.#db.query<never, [string, number, string, number]>(
-        "INSERT INTO mutation_waiters_v1 (resource, pid, token, deadline) VALUES (?, ?, ?, ?)",
+        "INSERT OR IGNORE INTO mutation_waiters_v1 (resource, pid, token, deadline) VALUES (?, ?, ?, ?)",
       );
       this.#dequeue = this.#db.query<never, [string]>(
         "DELETE FROM mutation_waiters_v1 WHERE token = ?",
@@ -281,6 +293,7 @@ class CoordinationStore {
       this.#enqueue = this.#db.transaction(
         (resource: string, token: string, deadline: number) => {
           clearExpired.run(resource, Date.now());
+          if (admitted.get(token)) return;
           if (count.get(resource)!.count >= 256) {
             for (const waiter of waiters.all(resource)) {
               if (processExited(waiter.pid)) this.#dequeue.run(waiter.token);
@@ -292,19 +305,28 @@ class CoordinationStore {
       );
       const claim = (resource: string, token: string, queued: boolean) => {
         clearExpired.run(resource, Date.now());
+        if (this.#owner.get(resource)?.token === token) {
+          this.#dequeue.run(token);
+          return true;
+        }
         let first = this.#first.get(resource);
         while (first && processExited(first.pid)) {
           this.#dequeue.run(first.token);
           first = this.#first.get(resource);
         }
-        if (queued ? first?.token !== token : first !== null) return false;
+        if (
+          queued
+            ? first?.token !== token
+            : first !== null && first.token !== token
+        )
+          return false;
         const owner = this.#owner.get(resource);
         if (owner) {
           if (!processExited(owner.pid)) return false;
           this.#remove.run(resource, owner.token);
         }
         insert.run(resource, process.pid, token);
-        if (queued) this.#dequeue.run(token);
+        if (queued || first?.token === token) this.#dequeue.run(token);
         return true;
       };
       this.#claim = this.#db.transaction(claim);
@@ -322,6 +344,15 @@ class CoordinationStore {
     }
   }
 
+  matches(other: CoordinationStore): boolean {
+    return (
+      this.#identity.dev === other.#identity.dev &&
+      this.#identity.ino === other.#identity.ino &&
+      this.#directoryIdentity.dev === other.#directoryIdentity.dev &&
+      this.#directoryIdentity.ino === other.#directoryIdentity.ino
+    );
+  }
+
   verify(): void {
     const directory = path.dirname(this.filePath);
     const dir = lstatSync(directory, { bigint: true });
@@ -333,13 +364,15 @@ class CoordinationStore {
       (dir.mode & 0o777n) !== 0o700n ||
       (process.platform === "darwin" && !macPathHasNoAcl(directory))
     )
-      throw unsafe();
+      throw unsafe("Mutation coordination directory changed or is not private");
+    validateFile(this.filePath + "-wal", true);
+    validateFile(this.filePath + "-shm", true);
     const current = validateFile(this.filePath);
     if (
       current?.dev !== this.#identity.dev ||
       current.ino !== this.#identity.ino
     )
-      throw unsafe();
+      throw unsafe("Mutation coordination database was replaced");
   }
 
   enter(
@@ -357,7 +390,8 @@ class CoordinationStore {
     this.verify();
     // A read avoids grabbing the database writer lock for live owners.
     const current = this.#owner.get(resource);
-    if (current && !processExited(current.pid)) return false;
+    if (current && current.token !== token && !processExited(current.pid))
+      return false;
     const first = this.#first.get(resource);
     if (
       first &&
@@ -398,11 +432,13 @@ function queueFull(): Error {
   );
 }
 
-async function releaseAndRetry(operation: () => void): Promise<void> {
+async function releaseAndRetry(
+  operation: () => void | Promise<void>,
+): Promise<void> {
   const releaseDeadline = Date.now() + 5_000;
   while (true) {
     try {
-      operation();
+      await operation();
       return;
     } catch (error) {
       if (!isBusy(error) || Date.now() >= releaseDeadline) throw error;
@@ -411,26 +447,100 @@ async function releaseAndRetry(operation: () => void): Promise<void> {
   }
 }
 
-export function createTemporaryMutationCoordinator(root: string) {
+export function createTemporaryMutationCoordinator(
+  root: string | (() => Promise<string>),
+) {
   const pending = new Map<string, number>();
   let coordinator: Promise<CoordinationStore> | undefined;
+  let current: CoordinationStore | undefined;
+  let original: CoordinationStore | undefined;
+  let filePath: string | undefined;
+
+  function storageFailure(error: unknown): boolean {
+    const code = String((error as { code?: unknown })?.code ?? "");
+    return (
+      (/^SQLITE_/u.test(code) && !isBusy(error)) ||
+      /^lock_database_/u.test(code) ||
+      ["ENOENT", "EACCES", "EPERM", "EIO"].includes(code)
+    );
+  }
+
+  function unavailable(error: unknown): Error {
+    const code = String((error as { code?: unknown })?.code ?? "unknown");
+    const reason = error instanceof Error ? error.message : String(error);
+    return Object.assign(
+      new Error(
+        `Mutation coordination store unavailable at ${filePath ?? "the private runtime directory"} (${code}: ${reason}). Restore its original private files and remove extra hard links, then retry; restart all AST-MCP writers if recovery fails.`,
+        { cause: error },
+      ),
+      {
+        code: "coordination_store_unavailable",
+        retryable: false,
+        details: { path: filePath ?? null, cause: code, reason },
+      },
+    );
+  }
+
+  function retire(store: CoordinationStore | undefined) {
+    if (!store || current !== store) return;
+    current = undefined;
+    coordinator = undefined;
+    try {
+      store.close();
+    } catch {
+      /* A broken SQLite connection may already be closed. */
+    }
+  }
+
+  async function useStore<T>(
+    operation: (store: CoordinationStore) => T,
+    deadline: number,
+    signal?: AbortSignal,
+    recovery = { remaining: 1 },
+  ): Promise<T> {
+    for (;;) {
+      assertTransactionLockBudget(deadline, signal);
+      let store: CoordinationStore | undefined;
+      try {
+        store = await getCoordinator();
+        assertTransactionLockBudget(deadline, signal);
+        // Another request may have retired a shared connection before this continuation.
+        if (store !== current) store = await getCoordinator();
+        assertTransactionLockBudget(deadline, signal);
+        return operation(store);
+      } catch (error) {
+        if (!storageFailure(error)) throw error;
+        retire(store);
+        if (recovery.remaining-- === 0) throw unavailable(error);
+      }
+    }
+  }
 
   function getCoordinator(): Promise<CoordinationStore> {
-    coordinator ??= privateTempDirectory(root)
+    coordinator ??= Promise.resolve(typeof root === "string" ? root : root())
       .then((directory) => {
-        const filePath = path.join(directory, "mutation-leases-v1.sqlite");
-        try {
-          closeSync(
-            openSync(
-              filePath,
-              constants.O_CREAT | constants.O_EXCL | constants.O_WRONLY,
-              0o600,
-            ),
-          );
-        } catch (error) {
-          if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+        original?.verify();
+        return privateTempDirectory(directory);
+      })
+      .then((directory) => {
+        filePath = path.join(directory, "mutation-leases-v1.sqlite");
+        if (!original) {
+          try {
+            closeSync(
+              openSync(
+                filePath,
+                constants.O_CREAT | constants.O_EXCL | constants.O_WRONLY,
+                0o600,
+              ),
+            );
+          } catch (error) {
+            if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+          }
         }
-        return new CoordinationStore(filePath);
+        const opened = new CoordinationStore(filePath, original);
+        original ??= opened;
+        current = opened;
+        return opened;
       })
       .catch((error) => {
         coordinator = undefined;
@@ -457,21 +567,29 @@ export function createTemporaryMutationCoordinator(root: string) {
     const waiters = pending.get(resource) ?? 0;
     if (waiters >= 256) throw queueFull();
     pending.set(resource, waiters + 1);
-    let store: CoordinationStore | undefined;
     let queued = false;
+    const recovery = { remaining: 1 };
     try {
       while (true) {
         assertTransactionLockBudget(deadline, options.signal);
         try {
-          store = await getCoordinator();
-          assertTransactionLockBudget(deadline, options.signal);
-          if (queued) {
-            if (store.queuedClaim(resource, token)) break;
-          } else {
-            if (store.enter(resource, token, deadline, !!options.tryOnly))
-              break;
-            queued = !options.tryOnly;
-          }
+          const claimed = await useStore(
+            (active) => {
+              if (queued) return active.queuedClaim(resource, token);
+              const entered = active.enter(
+                resource,
+                token,
+                deadline,
+                !!options.tryOnly,
+              );
+              queued = !entered && !options.tryOnly;
+              return entered;
+            },
+            deadline,
+            options.signal,
+            recovery,
+          );
+          if (claimed) break;
         } catch (error) {
           if (!isBusy(error)) throw error;
         }
@@ -484,9 +602,10 @@ export function createTemporaryMutationCoordinator(root: string) {
         await pause();
       }
     } catch (error) {
-      const abandoned = store;
-      if (queued && abandoned)
-        await releaseAndRetry(() => abandoned.cancel(token)).catch(() => {
+      if (queued)
+        await releaseAndRetry(() =>
+          useStore((active) => active.cancel(token), Date.now() + 5_000),
+        ).catch(() => {
           process.stderr.write("ast-mcp: mutation queue cleanup failed\n");
         });
       throw error;
@@ -495,13 +614,21 @@ export function createTemporaryMutationCoordinator(root: string) {
       if (remaining) pending.set(resource, remaining);
       else pending.delete(resource);
     }
-    const owned = store!;
     return {
       token,
       async fence() {
-        owned.fence(resource, token);
+        await useStore(
+          (active) => active.fence(resource, token),
+          Date.now() + 5_000,
+        );
       },
-      release: () => releaseAndRetry(() => owned.release(resource, token)),
+      release: () =>
+        releaseAndRetry(() =>
+          useStore(
+            (active) => active.release(resource, token),
+            Date.now() + 5_000,
+          ),
+        ),
     };
   }
 
@@ -511,9 +638,10 @@ export function createTemporaryMutationCoordinator(root: string) {
     async close() {
       (await coordinator)?.close();
       coordinator = undefined;
+      current = undefined;
     },
   };
 }
 
 export const { acquire: acquireMutationCoordination } =
-  createTemporaryMutationCoordinator("/tmp");
+  createTemporaryMutationCoordinator(localCoordinationRoot);

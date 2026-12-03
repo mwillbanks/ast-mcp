@@ -3,6 +3,7 @@ import { expect, spyOn, test } from "bun:test";
 import * as fs from "node:fs";
 import {
   chmod,
+  link,
   mkdir,
   mkdtemp,
   readFile,
@@ -21,6 +22,7 @@ import { deleteFilesSafely } from "../../src/runtime/file-delete";
 import { renameFilesSafely } from "../../src/runtime/file-rename";
 import { sha256 } from "../../src/runtime/hash";
 import * as linuxFileAccess from "../../src/runtime/linux-file-access";
+import { localCoordinationRoot } from "../../src/runtime/local-coordination-root";
 import {
   createMacFileAccess,
   macPathHasNoAcl,
@@ -59,7 +61,7 @@ await lease.release();`,
 
 async function coordinationDatabase() {
   return path.join(
-    await realpath("/tmp"),
+    await realpath(await localCoordinationRoot()),
     `ast-mcp-coordination-${process.geteuid!()}`,
     "mutation-leases-v1.sqlite",
   );
@@ -424,39 +426,38 @@ test.skipIf(unsupported)(
       const resource = "bootstrap-write";
       await chmod(directory, 0o777);
       await expect(fixture.acquire(resource)).rejects.toMatchObject({
-        code: "lock_database_unsafe",
+        code: "coordination_store_unavailable",
       });
       await chmod(directory, 0o700);
       await mkdir(account, { mode: 0o755 });
       await expect(fixture.acquire(resource)).rejects.toMatchObject({
-        code: "lock_database_unsafe",
+        code: "coordination_store_unavailable",
       });
       await chmod(account, 0o700);
       await writeFile(database, "not a SQLite database", { mode: 0o644 });
       await expect(fixture.acquire(resource)).rejects.toMatchObject({
-        code: "lock_database_unsafe",
+        code: "coordination_store_unavailable",
       });
       await chmod(database, 0o600);
       await expect(fixture.acquire(resource)).rejects.toMatchObject({
-        code: "SQLITE_NOTADB",
+        code: "coordination_store_unavailable",
       });
       await rm(database);
       const query = Database.prototype.query;
-      const rejectWal = spyOn(
-        Database.prototype,
-        "query",
-      ).mockImplementationOnce(function <
-        Return,
-        Params extends SQLQueryBindings | SQLQueryBindings[],
-      >(this: Database, statement: string) {
-        expect(statement).toBe("PRAGMA journal_mode = WAL");
-        return query.call(this, "PRAGMA journal_mode") as ReturnType<
-          typeof query<Return, Params>
-        >;
-      });
+      const rejectWal = spyOn(Database.prototype, "query").mockImplementation(
+        function <Return, Params extends SQLQueryBindings | SQLQueryBindings[]>(
+          this: Database,
+          statement: string,
+        ) {
+          expect(statement).toBe("PRAGMA journal_mode = WAL");
+          return query.call(this, "PRAGMA journal_mode") as ReturnType<
+            typeof query<Return, Params>
+          >;
+        },
+      );
       try {
         await expect(fixture.acquire(resource)).rejects.toMatchObject({
-          code: "lock_database_unavailable",
+          code: "coordination_store_unavailable",
         });
       } finally {
         rejectWal.mockRestore();
@@ -466,7 +467,7 @@ test.skipIf(unsupported)(
       await chmod(account, 0o755);
       try {
         await expect(lease.fence()).rejects.toMatchObject({
-          code: "lock_database_unsafe",
+          code: "coordination_store_unavailable",
         });
       } finally {
         await chmod(account, 0o700);
@@ -479,8 +480,9 @@ test.skipIf(unsupported)(
       await rename(database, path.join(account, "retired.sqlite"));
       await writeFile(database, bytes, { mode: 0o600 });
       await expect(lease.fence()).rejects.toMatchObject({
-        code: "lock_database_unsafe",
+        code: "coordination_store_unavailable",
       });
+      expect(await readFile(database)).toEqual(bytes);
     } finally {
       await fixture.close();
       await rm(directory, { force: true, recursive: true });
@@ -546,6 +548,290 @@ test.skipIf(unsupported)(
       filesystem.mockRestore();
       Object.defineProperty(process, "platform", platform);
       await rm(directory, { force: true, recursive: true });
+    }
+  },
+);
+
+test.skipIf(unsupported)(
+  "warm store I/O failures reopen once without losing a live owner's token",
+  async () => {
+    const directory = await mkdtemp(
+      path.join(await realpath("/tmp"), "ast-mcp-warm-recovery-"),
+    );
+    const fixture = createTemporaryMutationCoordinator(directory);
+    const owner = await fixture.acquire("owner");
+    const inspection = spyOn(fs, "lstatSync");
+    const close = spyOn(Database.prototype, "close");
+    try {
+      inspection.mockImplementationOnce(() => {
+        throw Object.assign(new Error("injected moved database"), {
+          code: "SQLITE_IOERR_VNODE",
+        });
+      });
+      const independent = await fixture.acquire("independent", {
+        tryOnly: true,
+      });
+      expect(close).toHaveBeenCalledTimes(1);
+      await independent.release();
+      await owner.fence();
+      await expect(
+        fixture.acquire("owner", { tryOnly: true }),
+      ).rejects.toMatchObject({ code: "lock_busy" });
+    } finally {
+      inspection.mockRestore();
+      close.mockRestore();
+      await owner.release();
+      await fixture.close();
+      await rm(directory, { recursive: true, force: true });
+    }
+  },
+);
+
+test.skipIf(unsupported)(
+  "extra hard links fail closed and the same store resumes after links are removed",
+  async () => {
+    const directory = await mkdtemp(
+      path.join(await realpath("/tmp"), "ast-mcp-link-recovery-"),
+    );
+    const fixture = createTemporaryMutationCoordinator(directory);
+    const owner = await fixture.acquire("owner");
+    const database = path.join(
+      directory,
+      `ast-mcp-coordination-${process.geteuid!()}`,
+      "mutation-leases-v1.sqlite",
+    );
+    const extra = path.join(directory, "extra-link");
+    try {
+      await link(database, extra);
+      await expect(
+        fixture.acquire("independent", { tryOnly: true }),
+      ).rejects.toMatchObject({
+        code: "coordination_store_unavailable",
+        details: { path: database, cause: "lock_database_unsafe" },
+      });
+      await rm(extra);
+      const independent = await fixture.acquire("independent", {
+        tryOnly: true,
+      });
+      await independent.release();
+      await owner.fence();
+      await expect(
+        fixture.acquire("owner", { tryOnly: true }),
+      ).rejects.toMatchObject({ code: "lock_busy" });
+    } finally {
+      await rm(extra, { force: true });
+      await owner.release();
+      await fixture.close();
+      await rm(directory, { recursive: true, force: true });
+    }
+  },
+);
+
+test.skipIf(unsupported)(
+  "a missing store is never recreated and a renamed original resumes after restoration",
+  async () => {
+    const directory = await mkdtemp(
+      path.join(await realpath("/tmp"), "ast-mcp-move-recovery-"),
+    );
+    const fixture = createTemporaryMutationCoordinator(directory);
+    const lease = await fixture.acquire("owner");
+    const database = path.join(
+      directory,
+      `ast-mcp-coordination-${process.geteuid!()}`,
+      "mutation-leases-v1.sqlite",
+    );
+    const retired = database + ".retired";
+    try {
+      await rename(database, retired);
+      await expect(
+        fixture.acquire("independent", { tryOnly: true }),
+      ).rejects.toMatchObject({
+        code: "coordination_store_unavailable",
+      });
+      expect(
+        await fs.promises.lstat(database).catch(() => undefined),
+      ).toBeUndefined();
+      await rename(retired, database);
+      await lease.fence();
+      const independent = await fixture.acquire("independent", {
+        tryOnly: true,
+      });
+      await independent.release();
+    } finally {
+      if (await fs.promises.lstat(retired).catch(() => undefined))
+        await rename(retired, database);
+      await lease.release();
+      await fixture.close();
+      await rm(directory, { recursive: true, force: true });
+    }
+  },
+);
+
+test.skipIf(unsupported)(
+  "persistent SQLite faults surface a typed failure after one reopen",
+  async () => {
+    const directory = await mkdtemp(
+      path.join(await realpath("/tmp"), "ast-mcp-persistent-recovery-"),
+    );
+    const fixture = createTemporaryMutationCoordinator(directory);
+    const lease = await fixture.acquire("owner");
+    const inspection = spyOn(fs, "lstatSync").mockImplementation(() => {
+      throw Object.assign(new Error("injected corrupt database"), {
+        code: "SQLITE_CORRUPT",
+      });
+    });
+    const close = spyOn(Database.prototype, "close");
+    try {
+      await expect(
+        fixture.acquire("independent", { tryOnly: true }),
+      ).rejects.toMatchObject({
+        code: "coordination_store_unavailable",
+        details: { cause: "SQLITE_CORRUPT" },
+      });
+      expect(close).toHaveBeenCalledTimes(1);
+      expect(inspection).toHaveBeenCalledTimes(2);
+    } finally {
+      inspection.mockRestore();
+      close.mockRestore();
+      await lease.release();
+      await fixture.close();
+      await rm(directory, { recursive: true, force: true });
+    }
+  },
+);
+
+test.skipIf(unsupported)(
+  "an ambiguously committed queued claim resumes its exact token and removes its waiter",
+  async () => {
+    const directory = await mkdtemp(
+      path.join(await realpath("/tmp"), "ast-mcp-ambiguous-claim-"),
+    );
+    const fixture = createTemporaryMutationCoordinator(directory);
+    const owner = await fixture.acquire("resource");
+    const database = path.join(
+      directory,
+      `ast-mcp-coordination-${process.geteuid!()}`,
+      "mutation-leases-v1.sqlite",
+    );
+    const inspect = fs.lstatSync;
+    let committedToken: string | undefined;
+    const inspection = spyOn(fs, "lstatSync").mockImplementation(
+      new Proxy(inspect, {
+        apply(target, thisArgument, args) {
+          const metadata = Reflect.apply(target, thisArgument, args);
+          if (args[0] === database && !committedToken) {
+            const db = new Database(database);
+            try {
+              const waiter = db
+                .query<{ token: string }, []>(
+                  "SELECT token FROM mutation_waiters_v1 LIMIT 1",
+                )
+                .get();
+              if (waiter) {
+                committedToken = waiter.token;
+                // Model a successful claim whose caller receives an I/O error.
+                db.run(
+                  "UPDATE mutation_owners_v1 SET token = ? WHERE resource = ?",
+                  [committedToken, "resource"],
+                );
+                throw Object.assign(new Error("injected ambiguous claim"), {
+                  code: "SQLITE_IOERR",
+                });
+              }
+            } finally {
+              db.close();
+            }
+          }
+          return metadata;
+        },
+      }),
+    );
+    try {
+      const resumed = await fixture.acquire("resource", { pollMs: 1 });
+      try {
+        if (committedToken === undefined)
+          throw new Error("Claim injection did not execute");
+        expect(resumed.token).toBe(committedToken);
+        await resumed.fence();
+        const db = new Database(database, { readonly: true });
+        try {
+          expect(
+            db
+              .query<{ count: number }, []>(
+                "SELECT COUNT(*) AS count FROM mutation_waiters_v1",
+              )
+              .get()?.count,
+          ).toBe(0);
+        } finally {
+          db.close();
+        }
+      } finally {
+        await resumed.release();
+      }
+    } finally {
+      inspection.mockRestore();
+      await owner.release();
+      await fixture.close();
+      await rm(directory, { recursive: true, force: true });
+    }
+  },
+);
+
+test.skipIf(unsupported)(
+  "native coordination roots ignore inherited temporary-directory overrides",
+  async () => {
+    const previous = process.env.TMPDIR;
+    try {
+      process.env.TMPDIR = "/missing-inherited-temp-directory";
+      const root = await localCoordinationRoot();
+      if (process.platform === "darwin") {
+        const expected = Bun.spawnSync(
+          ["/usr/bin/getconf", "DARWIN_USER_TEMP_DIR"],
+          { env: {} },
+        );
+        expect(root).toBe(
+          await realpath(Buffer.from(expected.stdout).toString().trim()),
+        );
+        expect(root).not.toBe(await realpath("/tmp"));
+        const metadata = await fs.promises.lstat(root);
+        expect(metadata.uid).toBe(process.geteuid!());
+        expect(metadata.mode & 0o777).toBe(0o700);
+      } else expect(root).toBe("/tmp");
+    } finally {
+      if (previous === undefined) delete process.env.TMPDIR;
+      else process.env.TMPDIR = previous;
+    }
+  },
+);
+
+test.skipIf(unsupported)(
+  "moving a live database away and back recovers without restarting its coordinator",
+  async () => {
+    const directory = await mkdtemp(
+      path.join(await realpath("/tmp"), "ast-mcp-restored-store-"),
+    );
+    const fixture = createTemporaryMutationCoordinator(directory);
+    const lease = await fixture.acquire("owner");
+    const database = path.join(
+      directory,
+      `ast-mcp-coordination-${process.geteuid!()}`,
+      "mutation-leases-v1.sqlite",
+    );
+    try {
+      await rename(database, database + ".moved");
+      await rename(database + ".moved", database);
+      await lease.fence();
+      await expect(
+        fixture.acquire("owner", { tryOnly: true }),
+      ).rejects.toMatchObject({ code: "lock_busy" });
+      const independent = await fixture.acquire("independent", {
+        tryOnly: true,
+      });
+      await independent.release();
+    } finally {
+      await lease.release();
+      await fixture.close();
+      await rm(directory, { recursive: true, force: true });
     }
   },
 );

@@ -72,7 +72,7 @@ test("managed bootstrap stays small and routes complete instructions to the acti
   expect(catalog).not.toContain("before mutation");
   for (const guide of [skill, catalog])
     expect(guide).toContain(
-      "In a Git checkout, an edit to a file that Git does not ignore changes the id.\nCall `workspace_open` again after such an edit.",
+      "The `workspaceId` stays stable as working files, commits, and branches change.\nUse `generationWorkspaceId` to identify the working content generation.",
     );
   expect(skill).toContain(
     "If the block is no longer visible, load this skill again.",

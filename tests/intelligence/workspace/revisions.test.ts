@@ -213,6 +213,11 @@ test("refs resolve once and detached or dirty state remains explicit", async () 
   });
   expect(changed.dirtyOverlayId).not.toBe(working.dirtyOverlayId);
   expect(changed.workspaceId).not.toBe(working.workspaceId);
+  expect(changed.selectionWorkspaceId).toBe(working.selectionWorkspaceId);
+  expect(
+    (await registry.status(working.selectionWorkspaceId!)).selected
+      ?.workspaceId,
+  ).toBe(changed.workspaceId);
   expect(status.selected?.workingState).toEqual({
     deleted: false,
     dirty: true,
@@ -245,6 +250,7 @@ test("refs resolve once and detached or dirty state remains explicit", async () 
   });
   expect(switched.selectedRevision.resolvedCommitOid).not.toBe(base);
   expect(switched.workspaceId).not.toBe(detached.workspaceId);
+  expect(switched.selectionWorkspaceId).toBe(detached.selectionWorkspaceId);
 });
 
 test("revision file reads reject invalid boundaries and unavailable Git state", async () => {

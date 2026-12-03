@@ -2,6 +2,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { lstat, readlink, realpath } from "node:fs/promises";
 import path from "node:path";
 
+import { nestedWorktreeFilter } from "../../runtime/git-worktrees.ts";
 import { sha256 } from "../../runtime/hash.ts";
 import { pathWithin } from "../../runtime/path-utils.ts";
 import { terminateProcessTree } from "../../runtime/subprocess.ts";
@@ -558,12 +559,19 @@ async function dirtyEntry(
     ? null
     : metadata?.isDirectory()
       ? await directoryStateDigest(absolute, code)
-      : sha256(
+      : await (
           metadata?.isSymbolicLink()
-            ? await readlink(absolute)
-            : await Bun.file(absolute).bytes(),
-        );
-  return { contentDigest, path: filePath, status };
+            ? readlink(absolute)
+            : Bun.file(absolute).bytes()
+        ).then(sha256, (error: NodeJS.ErrnoException) => {
+          if (error.code === "ENOENT" || error.code === "ENOTDIR") return null;
+          throw error;
+        });
+  return {
+    contentDigest,
+    path: filePath,
+    status: contentDigest === null ? "deleted" : status,
+  };
 }
 
 export async function gitDirtyOverlayId(
@@ -592,11 +600,14 @@ export async function gitDirtyOverlayId(
     git.checkoutRoot,
     excludedStorageRoot,
   );
+  const nested = await nestedWorktreeFilter(git.checkoutRoot);
+  const included = (filePath: string) =>
+    !insideManagedStorage(filePath) && !nested(filePath);
   const entries: DirtyEntry[] = [];
   for (const record of records) {
-    if (!insideManagedStorage(record.path))
+    if (included(record.path))
       entries.push(await dirtyEntry(git, record.path, record.code));
-    if (record.sourcePath && !insideManagedStorage(record.sourcePath)) {
+    if (record.sourcePath && included(record.sourcePath)) {
       const copied = record.code.includes("C");
       entries.push(
         await dirtyEntry(
@@ -638,11 +649,14 @@ export async function gitWorkingState(
     );
   }
   const isManaged = managedStorageFilter(git.checkoutRoot, excludedStorageRoot);
+  const nested = await nestedWorktreeFilter(git.checkoutRoot);
+  const included = (filePath: string) =>
+    !isManaged(filePath) && !nested(filePath);
   const records = parseGitPorcelainV1Z(result.stdout).filter(
     (record) =>
       !isTransactionLockArtifact(record.path) &&
-      (!isManaged(record.path) ||
-        (record.sourcePath !== undefined && !isManaged(record.sourcePath))),
+      (included(record.path) ||
+        (record.sourcePath !== undefined && included(record.sourcePath))),
   );
   return {
     deleted: records.some(

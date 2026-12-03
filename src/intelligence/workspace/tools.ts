@@ -12,6 +12,7 @@ import {
   StoragePlacementSchema,
   WorkspaceIdSchema,
 } from "../contracts/index.ts";
+import { publicWorkspace } from "./context.ts";
 
 export default function registerWorkspaceTools(
   server: McpServer,
@@ -43,7 +44,9 @@ export default function registerWorkspaceTools(
         if (!execute.openWorkspace)
           throw new Error("Workspace registry is unavailable");
         return toolSuccess({
-          workspace: await execute.openWorkspace(input, context),
+          workspace: publicWorkspace(
+            await execute.openWorkspace(input, context),
+          ),
         });
       } catch (error) {
         return toolFailure(error);
@@ -72,7 +75,11 @@ export default function registerWorkspaceTools(
       try {
         if (!execute.workspaceStatus)
           throw new Error("Workspace registry is unavailable");
-        return toolSuccess(await execute.workspaceStatus(workspaceId, context));
+        const status = await execute.workspaceStatus(workspaceId, context);
+        return toolSuccess({
+          selected: status.selected ? publicWorkspace(status.selected) : null,
+          workspaces: status.workspaces.map(publicWorkspace),
+        });
       } catch (error) {
         return toolFailure(error);
       }

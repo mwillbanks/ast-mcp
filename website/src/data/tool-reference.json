@@ -2777,6 +2777,34 @@
                 "required": ["startByte", "endByte", "start", "end"],
                 "type": "object"
               },
+              "scope": {
+                "additionalProperties": false,
+                "properties": {
+                  "generationId": {
+                    "pattern": "^generation:v1:[a-f0-9]{64}$",
+                    "type": "string"
+                  },
+                  "repositoryId": {
+                    "pattern": "^repository:v1:[a-f0-9]{64}$",
+                    "type": "string"
+                  },
+                  "revisionId": {
+                    "pattern": "^revision:v1:[a-f0-9]{64}$",
+                    "type": "string"
+                  },
+                  "workspaceId": {
+                    "pattern": "^workspace:v1:[a-f0-9]{64}$",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "generationId",
+                  "repositoryId",
+                  "revisionId",
+                  "workspaceId"
+                ],
+                "type": "object"
+              },
               "text": {
                 "maxLength": 10000000,
                 "type": "string"

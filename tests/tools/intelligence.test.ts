@@ -1,13 +1,18 @@
 import { describe, expect, spyOn, test } from "bun:test";
+import { mkdtemp, rm } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
 
 import type { McpServer } from "@modelcontextprotocol/server";
 
+import * as config from "../../src/config/index.ts";
 import * as mutation from "../../src/intelligence/mutation/service.ts";
 import { LanceIntelligenceStore } from "../../src/intelligence/storage/store.ts";
 import {
   type WorkspaceHandle,
   withWorkspaceContext,
 } from "../../src/intelligence/workspace/context.ts";
+import { WorkspaceRegistry } from "../../src/intelligence/workspace/registry.ts";
 import type { ConfiguredExecution } from "../../src/tools/configured.ts";
 import {
   createIntelligenceToolService,
@@ -151,6 +156,119 @@ test("an idle service closes supplied runtime dependencies exactly once", async 
   expect(closed.sort()).toEqual(["dispatcher", "parser"]);
 });
 
+test("generation preserves evidence scope and rejects unscoped or foreign evidence before HTTP invocation", async () => {
+  const time = createMockTime();
+  const keyName = "AST_MCP_TEST_GENERATION_KEY";
+  const previousKey = process.env[keyName];
+  process.env[keyName] = "fixture-key";
+  const configuration = spyOn(config, "currentConfig").mockResolvedValue({
+    intelligence: {
+      generation: {
+        enabled: true,
+        provider: {
+          kind: "http",
+          endpoint: "https://generation.example.invalid/answer",
+          model: "fixture-model",
+          apiKeyEnv: keyName,
+        },
+      },
+    },
+  } as never);
+  const open = spyOn(LanceIntelligenceStore, "open").mockResolvedValue({
+    latestGeneration: async () => ({
+      generationId: generation,
+      workspaceId: workspace.workspaceId,
+    }),
+    shutdownCoordinator: async () => {},
+  } as never);
+  const scope = {
+    generationId: generation,
+    repositoryId: workspace.repositoryId,
+    revisionId: workspace.selectedRevision.revisionId,
+    workspaceId: workspace.workspaceId,
+  };
+  const evidence = {
+    artifactId: "fixture-artifact",
+    entityId: "fixture-evidence",
+    path: "value.ts",
+    range: {
+      startByte: 0,
+      endByte: 5,
+      start: { line: 0, column: 0 },
+      end: { line: 0, column: 5 },
+    },
+    text: "value",
+    scope,
+  };
+  const requests: RequestInit[] = [];
+  const dependencies = {
+    fetch: async (_input: Request | string | URL, init?: RequestInit) => {
+      requests.push(init!);
+      return Response.json({
+        answer: "value",
+        citations: [{ evidenceId: evidence.entityId, start: 0, end: 5 }],
+      });
+    },
+  };
+  const service = createIntelligenceToolService();
+  const input = (items: unknown[]) =>
+    GenerateInputSchema.parse({
+      allowedCorpusArtifactIds: [evidence.artifactId],
+      evidence: items,
+      prompt: "Explain value",
+      strictRead: true,
+      workspaceId: workspace.workspaceId,
+    });
+  try {
+    await expect(
+      service.generate(input([evidence]), workspace, dependencies),
+    ).resolves.toMatchObject({
+      status: "succeeded",
+      generated: { answer: "value" },
+    });
+    expect(requests).toHaveLength(1);
+    expect(requests[0]?.headers).toMatchObject({
+      authorization: "Bearer fixture-key",
+    });
+    const body = JSON.parse(String(requests[0]?.body));
+    expect(JSON.parse(body.messages[0].content).evidence[0].scope).toEqual(
+      scope,
+    );
+    await expect(
+      service.generate(
+        input([
+          {
+            ...evidence,
+            scope: { ...scope, workspaceId: identity("workspace", "9") },
+          },
+        ]),
+        workspace,
+        dependencies,
+      ),
+    ).resolves.toMatchObject({
+      status: "rejected",
+      reason: "generation_evidence_rejected",
+    });
+    const { scope: omittedScope, ...unscoped } = evidence;
+    void omittedScope;
+    await expect(
+      service.generate(input([unscoped]), workspace, dependencies),
+    ).resolves.toMatchObject({
+      status: "rejected",
+      reason: "generation_evidence_rejected",
+    });
+    expect(requests).toHaveLength(1);
+    expect(time.pending()).toBe(0);
+  } finally {
+    open.mockRestore();
+    configuration.mockRestore();
+    if (previousKey === undefined) delete process.env[keyName];
+    else process.env[keyName] = previousKey;
+    await service.close?.();
+    time.dispose();
+  }
+});
+
 test.each([100, 1])(
   "graph publication pin deadline is bounded at %i milliseconds",
   async (maxMilliseconds) => {
@@ -224,14 +342,12 @@ test.each([100, 1])(
 test.each([false, true])(
   "index status checks the publication epoch after reading with strictRead=%s",
   async (strictRead) => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "ast-mcp-tool-epoch-"));
+    const working = await new WorkspaceRegistry().open({
+      configurationGeneration: 1,
+      directory: root,
+    });
     const time = createMockTime();
-    const working = {
-      ...workspace,
-      selectedRevision: {
-        ...workspace.selectedRevision,
-        selector: { kind: "working" } as const,
-      },
-    };
     const observe = spyOn(mutation, "observeMutationIndex")
       .mockResolvedValueOnce({ epoch: "before", pending: false })
       .mockResolvedValueOnce({ epoch: "after", pending: true });
@@ -277,6 +393,7 @@ test.each([false, true])(
       observe.mockRestore();
       await service.close?.();
       time.dispose();
+      await rm(root, { force: true, recursive: true });
     }
   },
 );

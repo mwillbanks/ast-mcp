@@ -59,7 +59,7 @@ test("registry rejects relative and file roots and detects checkout replacement"
   await expect(registry.get(workspace.workspaceId)).rejects.toMatchObject({
     code: "workspace_not_found",
   });
-  expect(await registry.workspaceIds()).toEqual([workspace.workspaceId]);
+  expect(registry.workspaceIds()).toEqual([workspace.selectionWorkspaceId!]);
 });
 
 test("Git operations reject cancellation and bounded output without returning truncated bytes", async () => {

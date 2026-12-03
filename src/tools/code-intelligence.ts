@@ -33,6 +33,7 @@ import {
   type WorkspaceHandle,
 } from "../intelligence/workspace/index.ts";
 import { detectAstLanguage } from "../patch/languages";
+import { nestedWorktreeFilter } from "../runtime/git-worktrees.ts";
 import { assertReadableTree } from "../runtime/path-policy";
 import { resolveIntelligencePath } from "../runtime/paths";
 import { terminateProcessTree } from "../runtime/subprocess";
@@ -437,8 +438,11 @@ async function requestedFiles(
     workspace?.checkoutRoot ?? root,
     workspace?.storageDomain.storagePath,
   );
+  const nested = await nestedWorktreeFilter(workspace?.checkoutRoot ?? root);
   const isManaged = (file: string) =>
-    isManagedStorage(file) || isTransactionLockArtifact(file, root);
+    isManagedStorage(file) ||
+    nested(file) ||
+    isTransactionLockArtifact(file, root);
   const explicit = explicitPaths(input);
   if (explicit.length) {
     const files: string[] = [];
@@ -872,7 +876,8 @@ async function withScopeMetadata(
     scan: compactScan(scan),
     truncated:
       scan.truncated || payload.truncated === true || resultOmissions > 0,
-    workspace: workspace?.workspaceId ?? null,
+    workspace:
+      workspace?.selectionWorkspaceId ?? workspace?.workspaceId ?? null,
   };
 }
 

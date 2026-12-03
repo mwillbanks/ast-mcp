@@ -68,15 +68,18 @@ async function runFixture(root: string, mode: FixtureMode): Promise<void> {
     args: Record<string, unknown>,
     signal?: AbortSignal,
   ) => client.callTool({ name, arguments: args }, { signal });
-  const openWorkspace = async () =>
-    success<{ workspace: { workspaceId: string } }>(
+  const openWorkspaceMetadata = async () =>
+    success<{
+      workspace: { workspaceId: string; generationWorkspaceId: string };
+    }>(
       await call("workspace_open", {
         directory: checkout,
         storage: git
           ? { kind: "local" }
           : { kind: "explicit", path: path.join(root, "index") },
       }),
-    ).workspace.workspaceId;
+    ).workspace;
+  const openWorkspace = async () => (await openWorkspaceMetadata()).workspaceId;
   // Hold deferred dispatch while leaving the public handlers and marker real.
   const schedule = spyOn(
     deferredRefresh,
@@ -136,7 +139,9 @@ async function runFixture(root: string, mode: FixtureMode): Promise<void> {
   try {
     await server.connect(serverTransport);
     await client.connect(clientTransport);
-    const openedWorkspaceId = await openWorkspace();
+    const openedWorkspace = await openWorkspaceMetadata();
+    const openedWorkspaceId = openedWorkspace.workspaceId;
+    const openedGenerationWorkspaceId = openedWorkspace.generationWorkspaceId;
     if (mode === "unindexed") {
       const patch = (search: string, replace: string) =>
         call("file_patch", {
@@ -251,7 +256,10 @@ async function runFixture(root: string, mode: FixtureMode): Promise<void> {
         ),
       ).toMatchObject({
         freshness: { stale: true },
-        scope: { generationId: originalGeneration, workspaceId },
+        scope: {
+          generationId: originalGeneration,
+          workspaceId: openedGenerationWorkspaceId,
+        },
       });
       switching.release();
       const explicit = success<{ generation: string }>(await rebuild);
@@ -308,7 +316,7 @@ async function runFixture(root: string, mode: FixtureMode): Promise<void> {
 
     if (git) {
       workspaceId = await openWorkspace();
-      expect(workspaceId).not.toBe(openedWorkspaceId);
+      expect(workspaceId).toBe(openedWorkspaceId);
     }
     const live = success<{
       files: Array<{ symbols: Array<{ name: string }> }>;
@@ -331,7 +339,7 @@ async function runFixture(root: string, mode: FixtureMode): Promise<void> {
       freshness: { stale: true, reason: "index_refresh_pending" },
       scope: {
         generationId: originalGeneration,
-        workspaceId: openedWorkspaceId,
+        workspaceId: openedGenerationWorkspaceId,
       },
     });
     expect(
@@ -351,15 +359,21 @@ async function runFixture(root: string, mode: FixtureMode): Promise<void> {
 
     if (git)
       expect(staleGraph).toMatchObject({
-        freshness: { generationWorkspaceId: openedWorkspaceId },
+        freshness: { generationWorkspaceId: openedGenerationWorkspaceId },
       });
     const original = { workspaceId, generationId: originalGeneration };
     const pinned = success<{
       base: { generation: string };
       target: { generation: string };
     }>(await call("graph_diff", { base: original, target: original }));
-    expect(pinned.base.generation).toBe(originalGeneration);
-    expect(pinned.target.generation).toBe(originalGeneration);
+    expect(pinned.base).toMatchObject({
+      generation: originalGeneration,
+      freshness: { stale: true },
+    });
+    expect(pinned.target).toMatchObject({
+      generation: originalGeneration,
+      freshness: { stale: true },
+    });
     if (mode === "publication") {
       const scheduled = schedule.mock.calls.at(-1);
       if (!scheduled) throw new Error("Write did not schedule a refresh");
@@ -414,7 +428,9 @@ async function runFixture(root: string, mode: FixtureMode): Promise<void> {
       if (repaired?.kind !== "clean")
         throw new Error("Refresh did not catch up after the writer released");
 
-      const withExternalEdit = await openWorkspace();
+      const externalWorkspace = await openWorkspaceMetadata();
+      const withExternalEdit = externalWorkspace.workspaceId;
+      expect(withExternalEdit).toBe(openedWorkspaceId);
       const retrieved = success<{ results: Array<{ text: string }> }>(
         await call("retrieve", {
           workspaceId: withExternalEdit,
@@ -424,7 +440,10 @@ async function runFixture(root: string, mode: FixtureMode): Promise<void> {
       );
       expect(retrieved).toMatchObject({
         freshness: { stale: false },
-        scope: { generationId: repaired.publishedGenerationId },
+        scope: {
+          generationId: repaired.publishedGenerationId,
+          workspaceId: externalWorkspace.generationWorkspaceId,
+        },
       });
       expect(
         retrieved.results.some(({ text }) => text.includes("externalMarker")),
@@ -477,7 +496,11 @@ async function runFixture(root: string, mode: FixtureMode): Promise<void> {
 
       const refreshed = await runScheduledRefresh();
       expect(refreshed.publishedGenerationId).not.toBe(originalGeneration);
-      expect(await openWorkspace()).toBe(workspaceId);
+      const refreshedWorkspace = await openWorkspaceMetadata();
+      expect(refreshedWorkspace.workspaceId).toBe(workspaceId);
+      expect(refreshedWorkspace.generationWorkspaceId).not.toBe(
+        openedGenerationWorkspaceId,
+      );
       expect(
         success(
           await call("retrieve", {
@@ -488,7 +511,10 @@ async function runFixture(root: string, mode: FixtureMode): Promise<void> {
         ),
       ).toMatchObject({
         freshness: { stale: false },
-        scope: { generationId: refreshed.publishedGenerationId, workspaceId },
+        scope: {
+          generationId: refreshed.publishedGenerationId,
+          workspaceId: refreshedWorkspace.generationWorkspaceId,
+        },
       });
 
       async function publishInterveningScope(scope: string) {

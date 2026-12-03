@@ -29,6 +29,7 @@ export interface OpenConfiguredWorkspace {
   directory: string;
   revision?: RevisionSelector;
   storage?: StoragePlacement;
+  retainedWorkspace?: WorkspaceHandle;
 }
 
 export interface ConfiguredExecution {
@@ -150,6 +151,7 @@ async function configuredWorkspace(
   const workspace = await registry.open({
     directory: input.directory,
     projectRoot,
+    retainedWorkspace: input.retainedWorkspace,
     revision: input.revision,
     async resolveRoot(root, directory) {
       if (root !== directory) {
@@ -185,11 +187,17 @@ async function configuredWorkspace(
       true,
       "workspace_open",
     );
-  const verified = await registry.get(workspace.workspaceId, {
-    configurationGeneration: current.generation,
-    revisionId: workspace.selectedRevision.revisionId,
-    storageDomainId: workspace.storageDomain.domainId,
-  });
+  const verified = await registry.get(
+    workspace.selectionWorkspaceId ?? workspace.workspaceId,
+    {
+      configurationGeneration: current.generation,
+      revisionId:
+        workspace.selectedRevision.selector.kind === "working"
+          ? undefined
+          : workspace.selectedRevision.revisionId,
+      storageDomainId: workspace.storageDomain.domainId,
+    },
+  );
   return { config: current, workspace: verified };
 }
 
@@ -226,7 +234,9 @@ export function configuredExecution(
 ): ConfiguredExecution {
   const registry = options.workspaceRegistry ?? new WorkspaceRegistry();
   const workspaceDirectory = (workspace: WorkspaceHandle) =>
-    registry.openingDirectory(workspace.workspaceId) ?? workspace.checkoutRoot;
+    registry.openingDirectory(
+      workspace.selectionWorkspaceId ?? workspace.workspaceId,
+    ) ?? workspace.checkoutRoot;
   let rootsPromise: Promise<string[]> | undefined;
   const cachedClientRoots = (context?: ServerContext) => {
     // Modern MCP carries request capabilities and does not permit legacy roots RPCs.
@@ -303,19 +313,29 @@ export function configuredExecution(
         ? undefined
         : await registry.get(request.workspaceId);
     if (workspace) {
-      if (!isFileOperation(tool))
-        registry.validateRequestPaths(workspace, requestPaths);
+      if (request.workspaceId !== undefined || !isFileOperation(tool))
+        await registry.validateRequestPaths(
+          workspace,
+          requestPaths,
+          isFileOperation(tool),
+        );
       const current = await configRegistry.get({
         clientRoots: roots,
         cwd: workspaceDirectory(workspace),
         launchCwd: options.launchCwd,
         requestPaths: [workspaceDirectory(workspace)],
       });
-      workspace = await registry.get(workspace.workspaceId, {
-        configurationGeneration: current.generation,
-        revisionId: workspace.selectedRevision.revisionId,
-        storageDomainId: workspace.storageDomain.domainId,
-      });
+      workspace = await registry.get(
+        workspace.selectionWorkspaceId ?? workspace.workspaceId,
+        {
+          configurationGeneration: current.generation,
+          revisionId:
+            workspace.selectedRevision.selector.kind === "working"
+              ? undefined
+              : workspace.selectedRevision.revisionId,
+          storageDomainId: workspace.storageDomain.domainId,
+        },
+      );
     }
     const directory =
       (workspace ? workspaceDirectory(workspace) : undefined) ??
@@ -354,6 +374,12 @@ export function configuredExecution(
         directory,
         revision: request.revision ?? workspace?.selectedRevision.selector,
         storage: workspace?.storageDomain.placement,
+        retainedWorkspace:
+          request.revision === undefined ||
+          JSON.stringify(request.revision) ===
+            JSON.stringify(workspace?.selectedRevision.selector)
+            ? workspace
+            : undefined,
       },
       roots,
       { context, server, tool, requestScoped: options.requestScoped },
@@ -369,7 +395,9 @@ export function configuredExecution(
           JSON.stringify(workspace.selectedRevision.selector) &&
           (opened.workspace.storageDomain.domainId !==
             workspace.storageDomain.domainId ||
-            opened.workspace.workspaceId !== workspace.workspaceId)))
+            (opened.workspace.selectionWorkspaceId ??
+              opened.workspace.workspaceId) !==
+              (workspace.selectionWorkspaceId ?? workspace.workspaceId))))
     )
       throw new WorkspaceError(
         "workspace_mismatch",
@@ -379,8 +407,12 @@ export function configuredExecution(
         "workspace_open",
       );
     workspace = opened.workspace;
-    if (!isFileOperation(tool))
-      registry.validateRequestPaths(workspace, requestPaths);
+    if (request.workspaceId !== undefined || !isFileOperation(tool))
+      await registry.validateRequestPaths(
+        workspace,
+        requestPaths,
+        isFileOperation(tool),
+      );
     return withResolvedConfig(opened.config, () => {
       telemetry?.select(opened.config);
       return withWorkspaceContext(workspace, () =>
@@ -472,22 +504,37 @@ export function configuredExecution(
     if (workspaceId)
       return executeConfigured(
         { workspaceId },
-        () => registry.status(currentWorkspace()?.workspaceId),
+        () => {
+          const selected = currentWorkspace();
+          return registry.status(
+            selected?.selectionWorkspaceId ?? selected?.workspaceId,
+          );
+        },
         context,
         "workspace_status",
       );
     if (options.requestScoped) return { selected: null, workspaces: [] };
     const statuses = await Promise.all(
-      registry
-        .workspaceIds()
-        .map((id) =>
-          executeConfigured(
-            { workspaceId: id },
-            () => registry.status(currentWorkspace()?.workspaceId),
-            context,
-            "workspace_status",
-          ),
-        ),
+      registry.workspaceIds().map((id) =>
+        executeConfigured(
+          { workspaceId: id },
+          () => {
+            const selected = currentWorkspace();
+            return registry.status(
+              selected?.selectionWorkspaceId ?? selected?.workspaceId,
+            );
+          },
+          context,
+          "workspace_status",
+        ).catch((error: unknown) => {
+          if (
+            error instanceof WorkspaceError &&
+            ["workspace_not_found", "workspace_mismatch"].includes(error.code)
+          )
+            return { selected: null, workspaces: [] };
+          throw error;
+        }),
+      ),
     );
     if (!statuses.length)
       telemetry?.select(

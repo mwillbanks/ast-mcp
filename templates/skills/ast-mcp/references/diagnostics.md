@@ -52,7 +52,15 @@ Use `--profile <name>` to inspect a Codex disk profile.
 Use the existing `--output human|json|yaml|toml` formats.
 Doctor returns exit 0 after reporting unavailable facts; invalid arguments return exit 1.
 
-## Approval failures
+## Workspace and lease failures
+
+A working workspace selection follows its checkout while files and HEAD change. For concurrent-worktree failures, check whether agents used the same checkout, sibling worktrees, or nested worktrees. Confirm requests and paths select the intended checkout. Historical and index revisions remain revision-bound.
+
+Index and evidence results carry a content generation. Use `generationWorkspaceId` to identify the generation behind returned evidence. Refresh when current results are required. Do not retry a preview receipt after its target hash or content generation changes.
+
+`coordination_store_unavailable` means the mutation lease database could not be safely reopened. Check the reported path and cause. Remove unintended hard links or restart the affected server after correcting the store. The server fails closed and does not replay the guarded write.
+
+On macOS, lease and broker state uses the OS-provided private per-user temporary directory. After upgrading or rolling back, stop all AST-MCP writers and brokers for the account, switch every launcher to the same version, then restart them together. Legacy `/tmp` files are left untouched.
 
 | Outcome                     | Action                                                                                          |
 | --------------------------- | ----------------------------------------------------------------------------------------------- |

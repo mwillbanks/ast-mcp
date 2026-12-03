@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 
@@ -132,6 +132,7 @@ max_queue = 16
       expect(opened.isError).not.toBeTrue();
       const workspace = data<{
         workspace: {
+          generationWorkspaceId: string;
           selectedRevision: { revisionId: string };
           workspaceId: string;
         };
@@ -182,7 +183,9 @@ max_queue = 16
           workspaceId: string;
         };
       }>(lexical);
-      expect(lexicalData.scope.workspaceId).toBe(workspace.workspaceId);
+      expect(lexicalData.scope.workspaceId).toBe(
+        workspace.generationWorkspaceId,
+      );
       expect(lexicalData.scope.revisionId).toBe(
         workspace.selectedRevision.revisionId,
       );
@@ -278,6 +281,191 @@ max_queue = 16
     await client.close();
     await rm(root, { force: true, recursive: true });
     await rm(storagePath, { force: true, recursive: true });
+  }
+}, 120_000);
+
+test("MCP isolates nested worktree publications in one storage domain", async () => {
+  const fixture = await mkdtemp(
+    path.join(os.tmpdir(), "ast-mcp-index-worktrees-"),
+  );
+  const main = path.join(fixture, "main");
+  const linked = path.join(main, "linked");
+  const storagePath = path.join(fixture, "shared-index");
+  const parentClient = new Client({
+    name: "parent-checkout",
+    version: "1.0.0",
+  });
+  const childClient = new Client({ name: "linked-checkout", version: "1.0.0" });
+  const start = (client: Client, cwd: string) =>
+    client.connect(
+      new StdioClientTransport({
+        args: [
+          path.resolve(
+            import.meta.dir,
+            "../fixtures/intelligence/index-lifecycle-server.ts",
+          ),
+        ],
+        command: "bun",
+        cwd,
+        stderr: "pipe",
+      }),
+    );
+  const open = async (client: Client, directory: string) => {
+    const result = await client.callTool({
+      name: "workspace_open",
+      arguments: {
+        directory,
+        storage: { kind: "explicit", path: storagePath },
+      },
+    });
+    if (result.isError) throw new Error(JSON.stringify(result));
+    return data<{
+      workspace: { workspaceId: string; generationWorkspaceId: string };
+    }>(result).workspace;
+  };
+  const refresh = async (client: Client, workspaceId: string) => {
+    const result = await client.callTool({
+      name: "index",
+      arguments: { action: "refresh", workspaceId },
+    });
+    if (result.isError) throw new Error(JSON.stringify(result));
+    return data<{ generation: string; result: { parsedFiles: string[] } }>(
+      result,
+    );
+  };
+  const retrieve = (client: Client, workspaceId: string, query: string) =>
+    client.callTool({
+      name: "retrieve",
+      arguments: { workspaceId, query, semantic: false },
+    });
+
+  try {
+    await mkdir(main);
+    await git(main, ["init", "-b", "main"]);
+    await writeFile(
+      path.join(main, "same.ts"),
+      "export const parentMarker = true;\n",
+    );
+    await writeFile(
+      path.join(main, "ast-mcp.toml"),
+      'version = 2\n[intelligence.generation]\nenabled = true\n[intelligence.generation.provider]\nkind = "mcp"\nmodel = "fixture"\n',
+    );
+    await git(main, ["add", "ast-mcp.toml", "same.ts"]);
+    await git(main, ["commit", "-m", "base"]);
+    await git(main, ["worktree", "add", "-b", "feature", linked]);
+    await writeFile(
+      path.join(linked, "same.ts"),
+      "export const childMarker = true;\n",
+    );
+    await writeFile(
+      path.join(linked, "unique.ts"),
+      "export const childOnlyMarker = true;\n",
+    );
+    await start(parentClient, main);
+    await start(childClient, linked);
+
+    const parent = await open(parentClient, main);
+    const child = await open(childClient, linked);
+    expect(parent.workspaceId).not.toBe(child.workspaceId);
+    const crossCheckout = await parentClient.callTool({
+      name: "map",
+      arguments: {
+        workspaceId: parent.workspaceId,
+        file: "linked/same.ts",
+      },
+    });
+    expect(crossCheckout.isError).toBeTrue();
+    expect(crossCheckout.structuredContent).toMatchObject({
+      error: { code: "workspace_mismatch" },
+    });
+    const parentIndex = await refresh(parentClient, parent.workspaceId);
+    const childIndex = await refresh(childClient, child.workspaceId);
+    expect(parentIndex.result.parsedFiles).toContain("same.ts");
+    expect(parentIndex.result.parsedFiles).not.toContain("linked/unique.ts");
+    expect(childIndex.result.parsedFiles).toContain("unique.ts");
+    expect(parentIndex.generation).not.toBe(childIndex.generation);
+    const originalChildResult = await retrieve(
+      childClient,
+      child.workspaceId,
+      "childMarker",
+    );
+    expect(originalChildResult.isError).not.toBeTrue();
+
+    await writeFile(
+      path.join(linked, "same.ts"),
+      "export const updatedChildMarker = true;\n",
+    );
+    await git(linked, ["add", "same.ts"]);
+    await git(linked, ["commit", "-m", "linked only"]);
+    const stale = await retrieve(childClient, child.workspaceId, "childMarker");
+    expect(
+      stale.isError ||
+        data<{ freshness?: { stale?: boolean } }>(stale).freshness?.stale,
+    ).toBeTrue();
+    const refreshed = await refresh(childClient, child.workspaceId);
+    expect(refreshed.generation).not.toBe(childIndex.generation);
+
+    const parentResult = await retrieve(
+      parentClient,
+      parent.workspaceId,
+      "parentMarker",
+    );
+    expect(parentResult.isError).not.toBeTrue();
+    expect(parentResult.structuredContent).toMatchObject({
+      data: {
+        scope: {
+          generationId: parentIndex.generation,
+          workspaceId: parent.generationWorkspaceId,
+        },
+      },
+    });
+    expect(JSON.stringify(data(parentResult))).not.toContain("childOnlyMarker");
+    const childResult = await retrieve(
+      childClient,
+      child.workspaceId,
+      "updatedChildMarker",
+    );
+    expect(childResult.isError).not.toBeTrue();
+    expect(JSON.stringify(data(childResult))).toContain("updatedChildMarker");
+
+    for (const scope of [
+      data<{ scope: object }>(parentResult).scope,
+      data<{ scope: object }>(originalChildResult).scope,
+      undefined,
+    ]) {
+      const result = await childClient.callTool({
+        name: "generate",
+        arguments: {
+          workspaceId: child.workspaceId,
+          prompt: "Explain the marker.",
+          allowedCorpusArtifactIds: ["artifact"],
+          evidence: [
+            {
+              artifactId: "artifact",
+              entityId: "entity",
+              path: "same.ts",
+              range: {
+                startByte: 0,
+                endByte: 1,
+                start: { line: 0, column: 0 },
+                end: { line: 0, column: 1 },
+              },
+              text: "x",
+              scope,
+            },
+          ],
+        },
+      });
+      expect(result.isError).not.toBeTrue();
+      expect(data(result)).toMatchObject({
+        reason: "generation_evidence_rejected",
+        status: "rejected",
+      });
+    }
+  } finally {
+    await parentClient.close();
+    await childClient.close();
+    await rm(fixture, { force: true, recursive: true });
   }
 }, 120_000);
 

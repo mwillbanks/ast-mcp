@@ -1,9 +1,11 @@
 import { readdir, realpath } from "node:fs/promises";
 import path from "node:path";
 
+import { nestedWorktreeFilter } from "../../runtime/git-worktrees.ts";
 import { isTransactionLockArtifact } from "../../runtime/transaction-lock.ts";
 import {
   createIdentity,
+  createWorkspaceId,
   resolvedRelationshipsArtifactIdentity,
   type PublicationGeneration,
   revisionManifestArtifactIdentity,
@@ -42,8 +44,10 @@ import {
 import type { LanceIntelligenceStore } from "../storage/store.ts";
 import type { WorkspaceHandle } from "../workspace/context.ts";
 import {
+  discoverGitWorkspace,
   gitDirtyOverlayId,
   readGitRevisionFile,
+  resolveRevision,
   runGitRaw,
 } from "../workspace/git.ts";
 import { managedStorageFilter } from "../workspace/storage.ts";
@@ -115,6 +119,7 @@ async function repositoryFiles(
   const files: string[] = [];
   const canonicalExcludedRoot = await canonicalFilePath(excludedRoot);
   const isManaged = managedStorageFilter(root, excludedRoot);
+  const nested = await nestedWorktreeFilter(root);
   const visit = async (directory: string): Promise<void> => {
     throwIfRefreshAborted(signal);
     const entries = await readdir(directory, { withFileTypes: true });
@@ -130,7 +135,7 @@ async function repositoryFiles(
       )
         continue;
       const candidate = path.join(directory, entry.name);
-      if (isManaged(candidate)) continue;
+      if (isManaged(candidate) || nested(candidate)) continue;
       if (entry.isDirectory()) {
         const canonicalCandidate = await canonicalFilePath(candidate);
         if (canonicalCandidate === canonicalExcludedRoot) continue;
@@ -420,6 +425,45 @@ export interface IntelligenceRefreshDependencies {
   supports?: (filePath: string) => boolean;
 }
 
+async function publicationWorkspace(
+  workspace: WorkspaceHandle,
+): Promise<WorkspaceHandle> {
+  if (workspace.selectedRevision.selector.kind !== "working") return workspace;
+  const git = await discoverGitWorkspace(workspace.checkoutRoot);
+  const selectedRevision = await resolveRevision(git, workspace.repositoryId, {
+    kind: "working",
+  });
+  if (
+    git.checkoutRoot !== workspace.checkoutRoot ||
+    git.gitDirectory !== workspace.git.gitDirectory ||
+    git.commonGitDirectory !== workspace.git.commonGitDirectory ||
+    selectedRevision.revisionId !== workspace.selectedRevision.revisionId
+  )
+    throw Object.assign(
+      new Error("Working checkout changed during index refresh"),
+      { code: "intelligence_refresh_pending", retryable: true },
+    );
+  const dirtyOverlayId = await gitDirtyOverlayId(
+    git,
+    workspace.repositoryId,
+    selectedRevision.revisionId,
+    workspace.storageDomain.storagePath,
+  );
+  return {
+    ...workspace,
+    git,
+    dirtyOverlayId,
+    workspaceId: createWorkspaceId({
+      canonicalCheckoutRoot: workspace.checkoutRoot,
+      configurationGeneration: workspace.configurationGeneration,
+      dirtyOverlayId,
+      repositoryId: workspace.repositoryId,
+      revisionId: selectedRevision.revisionId,
+      storageDomainId: workspace.storageDomain.domainId,
+    }),
+  };
+}
+
 export async function refreshMutationIntelligence(
   input: {
     now?: () => Date;
@@ -427,7 +471,19 @@ export async function refreshMutationIntelligence(
     workspace: WorkspaceHandle;
   } & IntelligenceRefreshDependencies,
 ): Promise<MutationRefreshResult> {
-  const { store, workspace } = input;
+  const { store } = input;
+  throwIfRefreshAborted(input.signal);
+  const workspace = await publicationWorkspace(input.workspace);
+  const assertWorkspaceCurrent = async () => {
+    if (
+      (await publicationWorkspace(workspace)).workspaceId !==
+      workspace.workspaceId
+    )
+      throw Object.assign(
+        new Error("Working content changed during index refresh"),
+        { code: "intelligence_refresh_pending", retryable: true },
+      );
+  };
   const indexedAt = (input.now ?? (() => new Date()))().toISOString();
   if (!workspace.writeEligibility.eligible && !input.allowReadOnlySource)
     throw new Error("workspace_read_only");
@@ -709,15 +765,8 @@ export async function refreshMutationIntelligence(
   }
 
   throwIfRefreshAborted(input.signal);
-  const dirtyOverlayId =
-    workspace.selectedRevision.selector.kind === "working"
-      ? await gitDirtyOverlayId(
-          workspace.git,
-          workspace.repositoryId,
-          workspace.selectedRevision.revisionId,
-          workspace.storageDomain.storagePath,
-        )
-      : null;
+  await assertWorkspaceCurrent();
+  const dirtyOverlayId = workspace.dirtyOverlayId;
   throwIfRefreshAborted(input.signal);
   const dirtyOverlayRows = dirtyOverlayId
     ? [
@@ -913,9 +962,13 @@ export async function refreshMutationIntelligence(
   const reusable = await store.reusablePublication(reservationInput);
   throwIfRefreshAborted(input.signal);
   if (reusable) {
+    const reuse = async () => {
+      await assertWorkspaceCurrent();
+      return reusable;
+    };
     const publication = input.finalize
-      ? await input.finalize(async () => reusable)
-      : reusable;
+      ? await input.finalize(reuse)
+      : await reuse();
     return {
       dirtyOverlayId,
       generationId: publication.generationId,
@@ -1012,7 +1065,10 @@ export async function refreshMutationIntelligence(
       throwIfRefreshAborted(input.signal);
     }
     throwIfRefreshAborted(input.signal);
-    const publish = () => store.finalizePublication(reservation);
+    const publish = async () => {
+      await assertWorkspaceCurrent();
+      return store.finalizePublication(reservation);
+    };
     const publication = await (input.finalize
       ? input.finalize(publish)
       : publish());

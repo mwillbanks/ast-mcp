@@ -9,6 +9,7 @@ import path from "node:path";
 import { createInterface } from "node:readline";
 import { PassThrough } from "node:stream";
 
+import { localCoordinationRoot } from "../../src/runtime/local-coordination-root.ts";
 import {
   type ManagedSubprocess,
   terminateProcessTree,
@@ -34,6 +35,30 @@ const peerPath = Bun.fileURLToPath(
   new URL("./support/shared-broker-peer.ts", import.meta.url),
 );
 const ping = { id: 1, jsonrpc: "2.0", method: "ping" };
+
+test.skipIf(process.platform === "win32")(
+  "broker discovery uses the native coordination root across host environments",
+  async () => {
+    const installationKey = randomUUID();
+    const root = await localCoordinationRoot();
+    const original = process.env.TMPDIR;
+    let directory: string | undefined;
+    try {
+      directory = await brokerDirectory(installationKey);
+      expect(path.dirname(path.dirname(directory))).toBe(
+        await fs.realpath(root),
+      );
+      process.env.TMPDIR = "/unavailable-host-temporary-directory";
+      expect(await brokerDirectory(installationKey)).toBe(directory);
+      if (process.platform === "darwin")
+        expect(root).not.toBe(await fs.realpath("/tmp"));
+    } finally {
+      if (original === undefined) delete process.env.TMPDIR;
+      else process.env.TMPDIR = original;
+      if (directory) await fs.rm(directory, { recursive: true, force: true });
+    }
+  },
+);
 
 function openTestBridge(
   installationKey: string,

@@ -7,6 +7,16 @@ import type { GitWorkspaceIdentity } from "./git.ts";
 export interface WorkspaceHandle extends WorkspaceContext {
   git: GitWorkspaceIdentity;
   openedAt: string;
+  selectionWorkspaceId?: string;
+}
+
+/** Public selection stays stable while persisted identities describe content. */
+export function publicWorkspace<T extends WorkspaceHandle>(workspace: T) {
+  return {
+    ...workspace,
+    generationWorkspaceId: workspace.workspaceId,
+    workspaceId: workspace.selectionWorkspaceId ?? workspace.workspaceId,
+  };
 }
 
 const activeWorkspace = new AsyncLocalStorage<WorkspaceHandle>();

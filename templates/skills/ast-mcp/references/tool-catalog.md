@@ -123,8 +123,8 @@ Oversized exact-file requests retain typed errors. Mutation verification remains
 
 `workspace_open.directory` identifies the exact checkout or linked worktree.
 Pass its returned `workspaceId`.
-In a Git checkout, an edit to a file that Git does not ignore changes the id.
-Call `workspace_open` again after such an edit.
+The `workspaceId` stays stable as working files, commits, and branches change.
+Use `generationWorkspaceId` to identify the working content generation.
 `workspace_status({})` lists known workspaces; supply `workspaceId` for one workspace.
 
 Revision selectors are:

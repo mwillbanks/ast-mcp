@@ -14,7 +14,10 @@ import {
   ResolutionStatusSchema,
   WorkspaceIdSchema,
 } from "../intelligence/contracts/index.ts";
-import { GenerationBudgetSchema } from "../intelligence/generation/types.ts";
+import {
+  GenerationBudgetSchema,
+  GenerationEvidenceSchema,
+} from "../intelligence/generation/types.ts";
 import {
   createGraphAlgorithmExecutionContext,
   createGraphLoadState,
@@ -40,13 +43,21 @@ import {
   withDeferredIndexPublication,
   withFreshMutationRead,
 } from "../intelligence/mutation/service.ts";
-import { RetrievalBudgetSchema } from "../intelligence/retrieval/types.ts";
+import {
+  RetrievalBudgetSchema,
+  RetrievalScopeSchema,
+} from "../intelligence/retrieval/types.ts";
 import { LanceIntelligenceStore } from "../intelligence/storage/store.ts";
 import {
   currentWorkspace,
   type WorkspaceHandle,
   withWorkspaceContext,
 } from "../intelligence/workspace/context.ts";
+import {
+  discoverGitWorkspace,
+  gitDirtyOverlayId,
+  resolveRevision,
+} from "../intelligence/workspace/git.ts";
 import type { ConfiguredExecution } from "./configured.ts";
 import { IntelligenceOutputSchemas } from "./intelligence-output.ts";
 
@@ -185,28 +196,23 @@ export const RetrieveInputSchema = IndexReadInputSchema.extend({
   semantic: z.boolean().optional(),
 }).strict();
 
-const PublicEvidenceSchema = z
-  .object({
-    artifactId: z.string().min(1).max(1_024),
-    entityId: z.string().min(1).max(1_024),
-    path: z.string().min(1).max(4_096),
-    range: z
-      .object({
-        startByte: z.number().int().nonnegative(),
-        endByte: z.number().int().nonnegative(),
-        start: z.object({
-          line: z.number().int().nonnegative(),
-          column: z.number().int().nonnegative(),
-        }),
-        end: z.object({
-          line: z.number().int().nonnegative(),
-          column: z.number().int().nonnegative(),
-        }),
-      })
-      .strict(),
-    text: z.string().max(10_000_000),
-  })
-  .strict();
+const PublicEvidenceSchema = GenerationEvidenceSchema.extend({
+  range: z
+    .object({
+      startByte: z.number().int().nonnegative(),
+      endByte: z.number().int().nonnegative(),
+      start: z.object({
+        line: z.number().int().nonnegative(),
+        column: z.number().int().nonnegative(),
+      }),
+      end: z.object({
+        line: z.number().int().nonnegative(),
+        column: z.number().int().nonnegative(),
+      }),
+    })
+    .strict(),
+  scope: RetrievalScopeSchema.optional(),
+});
 
 export const GenerateInputSchema = IndexReadInputSchema.extend({
   allowedCorpusArtifactIds: z.array(z.string().min(1).max(1_024)),
@@ -270,7 +276,10 @@ export interface IntelligenceToolService {
 
 function workspaceFor(workspaceId: string): WorkspaceHandle {
   const workspace = currentWorkspace();
-  if (!workspace || workspace.workspaceId !== workspaceId)
+  if (
+    !workspace ||
+    (workspace.selectionWorkspaceId ?? workspace.workspaceId) !== workspaceId
+  )
     throw Object.assign(new Error("Explicit workspace context is required"), {
       code: "workspace_mismatch",
       retryable: true,
@@ -348,12 +357,38 @@ function indexRefreshPending() {
   });
 }
 
+async function workingContent(
+  workspace: WorkspaceHandle,
+): Promise<string | null> {
+  if (workspace.selectedRevision.selector.kind !== "working") return null;
+  const git = await discoverGitWorkspace(workspace.checkoutRoot);
+  const revision = await resolveRevision(git, workspace.repositoryId, {
+    kind: "working",
+  });
+  const overlay = await gitDirtyOverlayId(
+    git,
+    workspace.repositoryId,
+    revision.revisionId,
+    workspace.storageDomain.storagePath,
+  );
+  return JSON.stringify([revision.revisionId, overlay]);
+}
+
 async function withIndexRead<T extends object>(
   workspace: WorkspaceHandle,
   { strictRead, timeoutMs, signal }: IndexReadOptions,
   operation: (generationId?: string, remainingMs?: number) => Promise<T>,
 ): Promise<T> {
   signal?.throwIfAborted();
+  const content = await workingContent(workspace);
+  const selectedContent =
+    workspace.selectedRevision.selector.kind === "working"
+      ? JSON.stringify([
+          workspace.selectedRevision.revisionId,
+          workspace.dirtyOverlayId,
+        ])
+      : null;
+  if (content !== selectedContent) throw indexRefreshPending();
   const deadline = strictRead ? performance.now() + timeoutMs : undefined;
   let before = await observeMutationIndex(workspace);
   while (strictRead && before.pending) {
@@ -375,7 +410,14 @@ async function withIndexRead<T extends object>(
     throw indexRefreshPending();
   if (workspace.selectedRevision.selector.kind !== "working") return result;
   const after = await observeMutationIndex(workspace);
-  if (!before.pending && before.epoch === after.epoch) return result;
+  const contentChanged = content !== (await workingContent(workspace));
+  if (
+    !before.pending &&
+    !after.pending &&
+    before.epoch === after.epoch &&
+    !contentChanged
+  )
+    return result;
   if (strictRead) throw indexRefreshPending();
   const freshness =
     "freshness" in result && typeof result.freshness === "object"
@@ -523,6 +565,11 @@ async function readIndexGeneration(
       generation.storageDomainId !== workspace.storageDomain.domainId)
   )
     return null;
+  if (generation && generation.workspaceId !== workspace.workspaceId) {
+    const observed = await observeMutationIndex(workspace);
+    if (!observed.pending || observed.generationId !== generation.generationId)
+      return null;
+  }
   return generation;
 }
 
@@ -605,7 +652,7 @@ function commonResult(
     repository: workspace.repositoryId,
     revision: workspace.selectedRevision.revisionId,
     storage: workspace.storageDomain,
-    workspace: workspace.workspaceId,
+    workspace: workspace.selectionWorkspaceId ?? workspace.workspaceId,
   };
 }
 
@@ -766,7 +813,12 @@ export function createIntelligenceToolService(
                     }),
                   }),
               enabled: configured.enabled,
-              evidence: input.evidence.map((item) => ({ ...item, scope })),
+              evidence: input.evidence.every((item) => item.scope)
+                ? input.evidence.map((item) => ({
+                    ...item,
+                    scope: item.scope!,
+                  }))
+                : [],
               provider,
               scope,
               signal,
@@ -793,15 +845,37 @@ export function createIntelligenceToolService(
       const execution = graphExecution(budget);
       const loadOptions = scopedGraphLoad(budget, execution, {});
       const load = (workspace: WorkspaceHandle, generationId?: string) =>
-        withWorkspaceContext(workspace, async () => {
-          const observed = await observeMutationIndex(workspace);
-          return withStore(
+        withWorkspaceContext(workspace, () =>
+          withIndexRead(
             workspace,
-            (store) => loadLatest(store, workspace, generationId, loadOptions),
-            observed.generationId ? "read-pinned" : "read-write",
-          );
-        });
-      const [from, to] = await Promise.all([
+            { timeoutMs: budget.maxMilliseconds },
+            (expected) =>
+              withStore(
+                workspace,
+                async (store) => {
+                  const snapshot = await loadLatest(
+                    store,
+                    workspace,
+                    generationId,
+                    loadOptions,
+                  );
+                  return {
+                    snapshot,
+                    ...commonResult(
+                      workspace,
+                      snapshot.scope.generationId,
+                      snapshot.scope.workspaceId,
+                    ),
+                  };
+                },
+                expected ? "read-pinned" : "read-write",
+              ),
+          ),
+        );
+      const [
+        { snapshot: from, ...baseResult },
+        { snapshot: to, ...targetResult },
+      ] = await Promise.all([
         load(base, input.base.generationId),
         load(target, input.target.generationId),
       ]);
@@ -813,11 +887,7 @@ export function createIntelligenceToolService(
               scope: { ...to.scope, repositoryId: base.repositoryId },
             };
       return {
-        base: commonResult(
-          base,
-          from.scope.generationId,
-          from.scope.workspaceId,
-        ),
+        base: baseResult,
         federation:
           base.repositoryId === target.repositoryId
             ? null
@@ -829,11 +899,7 @@ export function createIntelligenceToolService(
           exhaustedReasons: [...execution.state.exhaustedReasons],
           pageSize: input.pageSize,
         }),
-        target: commonResult(
-          target,
-          to.scope.generationId,
-          to.scope.workspaceId,
-        ),
+        target: targetResult,
       };
     },
     async graphExplain(input, workspace, signal) {
@@ -1370,7 +1436,7 @@ export default function registerIntelligenceTools(
         ]);
         return toolSuccess(
           await execute(
-            { workspaceId: base.workspaceId },
+            { workspaceId: base.selectionWorkspaceId ?? base.workspaceId },
             () => service.graphDiff(input, base, target),
             context,
             "graph_diff",

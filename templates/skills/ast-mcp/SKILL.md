@@ -40,6 +40,12 @@ Search open and closed upstream issues before proposing a new report.
 Read likely matches and preserve reporting authorization boundaries.
 Keep Codex-specific recovery separate from Claude, Claude Desktop, Grok, Copilot, and other MCP hosts.
 
+## Linked worktrees and concurrent edits
+
+Treat each linked checkout as its own workspace. Edits and HEAD changes in one checkout do not invalidate another checkout selection or its content generation. When one linked checkout contains another, exclude the inner checkout from the parent overlay, live source scans, and index builds. Resolve absolute paths against the selected checkout and reject explicit paths that cross its boundary.
+
+Bind index publications and evidence to their checkout and content generation. Use `generationWorkspaceId` to identify the generation behind returned evidence. Refresh before requesting current evidence. Preview receipts still require the original target hash and content generation.
+
 ## Check availability
 
 1. Confirm that file tools and direct intelligence tools are callable.
@@ -75,8 +81,9 @@ Git metadata, validation, external transcripts, and runtime reproduction remain 
 
 Modern HTTP has no implicit workspace selection across requests.
 Pass the returned `workspaceId` explicitly.
-In a Git checkout, an edit to a file that Git does not ignore changes the id.
-Call `workspace_open` again after such an edit.
+The `workspaceId` stays stable as working files, commits, and branches change.
+Use `generationWorkspaceId` to identify the working content generation.
+Each checkout has an independent content generation. Reopen after changes to configuration or storage identity.
 
 ## Write through guarded tools
 

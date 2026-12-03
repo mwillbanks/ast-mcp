@@ -17,9 +17,9 @@ Opens an absolute checkout or repository directory for this server session and r
 
 **Approval:** The checkout must satisfy trusted roots and path policy. Requested access requires host approval.
 
-**Output:** Returns the workspace handle and repository, revision, storage, configuration, and dirty-overlay identities. Tool failures use the existing structured error envelope; inspect its code, retryability, and suggested next call.
+**Output:** Returns a session-local `workspaceId` for the selected checkout. The selection remains usable as files, commits, or branches change in that checkout. `generationWorkspaceId` identifies the content snapshot used by index and evidence tools. Separate worktrees have independent content identities, even when they share a repository or index storage.
 
-**Important failures:** Invalid directories, inaccessible roots, and changing configuration reject the open. Reopen after configuration or source drift.
+**Important failures:** Invalid directories, inaccessible roots, and changing configuration reject the open. Reopen after configuration or storage changes. A normal edit or HEAD change within the selected working checkout does not require reopening. Explicit historical revisions remain read-only and tied to their selected revision.
 
 <ToolParameters name="workspace_open" />
 
@@ -38,13 +38,13 @@ Returns workspace, repository, Git, revision, storage, and working-state identit
 
 **Choose this tool:** Inspect the current session's handles before selecting or reopening a workspace.
 
-**Side effects:** Validates handles against their checkout state. Does not create a replacement handle.
+**Side effects:** Refreshes and validates the selected checkout state. Does not create a replacement handle. Nested linked worktrees are independent checkouts.
 
 **Approval:** The checkout must satisfy trusted roots and path policy. Requested access requires host approval.
 
 **Output:** Returns selected state and workspace status records. Tool failures use the existing structured error envelope; inspect its code, retryability, and suggested next call.
 
-**Important failures:** Unknown or stale workspace IDs fail closed; use workspace_open again.
+**Important failures:** Unknown selection IDs fail closed. A healthy checkout remains listed when another saved checkout becomes invalid.
 
 <ToolParameters name="workspace_status" />
 

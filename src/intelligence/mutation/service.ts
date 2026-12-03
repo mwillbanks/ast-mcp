@@ -1668,11 +1668,34 @@ export async function withFreshMutationRead<T>(
   workspace: WorkspaceHandle,
   operation: (publishedGenerationId?: string) => Promise<T>,
 ): Promise<T> {
+  const working = workspace.selectedRevision.selector.kind === "working";
+  const content = working
+    ? await Promise.all([
+        refreshCheckoutIdentity(workspace),
+        refreshOverlay(workspace),
+      ])
+    : undefined;
+  if (
+    content &&
+    (content[0].head !== workspace.git.headOid ||
+      content[1] !== workspace.dirtyOverlayId)
+  )
+    throw refreshPendingError();
   const before = await observeMutationIndex(workspace);
   if (before.pending) throw refreshPendingError();
   const result = await operation(before.generationId);
   const after = await observeMutationIndex(workspace);
-  if (after.epoch !== before.epoch || after.pending)
+  const current = working
+    ? await Promise.all([
+        refreshCheckoutIdentity(workspace),
+        refreshOverlay(workspace),
+      ])
+    : undefined;
+  if (
+    after.epoch !== before.epoch ||
+    after.pending ||
+    JSON.stringify(content) !== JSON.stringify(current)
+  )
     throw refreshPendingError();
   return result;
 }

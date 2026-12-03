@@ -4,7 +4,7 @@ import path from "node:path";
 
 import { globalConfigPath } from "../../config/identity.ts";
 import { sha256 } from "../../runtime/hash.ts";
-import { pathWithin } from "../../runtime/path-utils.ts";
+import { canonicalizePathSync, pathWithin } from "../../runtime/path-utils.ts";
 import {
   createStorageDomainId,
   INTELLIGENCE_SCHEMA_VERSION,
@@ -186,18 +186,32 @@ export function managedStorageFilter(
   checkoutRoot: string,
   storagePath?: string,
 ): (filePath: string) => boolean {
-  const reserved = path.join(checkoutRoot, ".ast-mcp");
-  const active =
-    storagePath !== undefined &&
-    path.relative(checkoutRoot, storagePath) !== "" &&
-    pathWithin(checkoutRoot, storagePath)
-      ? storagePath
-      : undefined;
+  const lexicalRoot = path.resolve(checkoutRoot);
+  const canonicalRoot = canonicalizePathSync(lexicalRoot);
+  const excluded = [
+    path.join(lexicalRoot, ".ast-mcp"),
+    path.join(canonicalRoot, ".ast-mcp"),
+  ];
+  if (storagePath !== undefined) {
+    const lexicalStorage = path.resolve(storagePath);
+    const canonicalStorage = canonicalizePathSync(lexicalStorage);
+    if (
+      lexicalStorage !== lexicalRoot &&
+      pathWithin(lexicalRoot, lexicalStorage)
+    )
+      excluded.push(lexicalStorage);
+    if (
+      canonicalStorage !== canonicalRoot &&
+      pathWithin(canonicalRoot, canonicalStorage)
+    )
+      excluded.push(
+        lexicalStorage,
+        canonicalStorage,
+        path.join(lexicalRoot, path.relative(canonicalRoot, canonicalStorage)),
+      );
+  }
   return (filePath) => {
-    const absolute = path.resolve(checkoutRoot, filePath);
-    return (
-      pathWithin(reserved, absolute) ||
-      (active !== undefined && pathWithin(active, absolute))
-    );
+    const absolute = path.resolve(lexicalRoot, filePath);
+    return excluded.some((root) => pathWithin(root, absolute));
   };
 }

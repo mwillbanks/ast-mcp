@@ -18,7 +18,10 @@ import {
   RevisionSelectorSchema,
   WorkspaceIdSchema,
 } from "../intelligence/contracts/index.ts";
-import { currentWorkspace } from "../intelligence/workspace/context.ts";
+import {
+  currentWorkspace,
+  publicWorkspace,
+} from "../intelligence/workspace/context.ts";
 import { applyConfigCore, applyConfigPaths } from "../runtime/config-write";
 import {
   parseStructuredDocument,
@@ -286,12 +289,13 @@ async function statusClientRoots(server: McpServer): Promise<string[]> {
 function statusPayload(
   snapshot: Awaited<ReturnType<typeof configRegistry.snapshot>>,
 ) {
+  const workspace = currentWorkspace();
   const base = {
     error: snapshot.error,
     generation: snapshot.generation,
     healthy: snapshot.healthy,
     loadedAt: snapshot.loadedAt,
-    selectedWorkspace: currentWorkspace() ?? null,
+    selectedWorkspace: workspace ? publicWorkspace(workspace) : null,
   };
   const config = snapshot.config;
   if (!config) return base;

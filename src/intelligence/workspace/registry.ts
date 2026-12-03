@@ -2,8 +2,14 @@ import type { BigIntStats } from "node:fs";
 import { realpath, stat } from "node:fs/promises";
 import path from "node:path";
 
+import {
+  linkedWorktrees,
+  nestedWorktreeFilter,
+} from "../../runtime/git-worktrees.ts";
+import { sha256 } from "../../runtime/hash.ts";
 import { canonicalizePathSync, pathWithin } from "../../runtime/path-utils.ts";
 import {
+  createIdentity,
   createRepositoryId,
   createWorkspaceId,
   INTELLIGENCE_SCHEMA_VERSION,
@@ -40,6 +46,7 @@ interface WorkspaceRootOptions extends StorageResolutionOptions {
 export type WorkspaceOpenOptions = {
   directory: string;
   projectRoot?: string;
+  retainedWorkspace?: WorkspaceHandle;
   revision?: RevisionSelector;
 } & (
   | WorkspaceRootOptions
@@ -199,7 +206,11 @@ export class WorkspaceRegistry {
     workspaceId: string,
     expectations: WorkspaceExpectations = {},
   ): Promise<WorkspaceHandle> {
-    const record = this.#workspaces.get(workspaceId);
+    const record =
+      this.#workspaces.get(workspaceId) ??
+      [...this.#workspaces.values()].find(
+        (entry) => entry.workspace.workspaceId === workspaceId,
+      );
     if (!record) {
       throw new WorkspaceError(
         "workspace_not_found",
@@ -209,7 +220,19 @@ export class WorkspaceRegistry {
         "workspace_open",
       );
     }
-    return this.#revalidate(record, expectations);
+    const current = await this.#revalidate(record, expectations);
+    if (
+      workspaceId !== current.selectionWorkspaceId &&
+      workspaceId !== current.workspaceId
+    )
+      throw new WorkspaceError(
+        "workspace_mismatch",
+        "The requested workspace content generation has changed",
+        { workspaceId },
+        true,
+        "workspace_open",
+      );
+    return current;
   }
 
   workspaceIds(): string[] {
@@ -217,13 +240,31 @@ export class WorkspaceRegistry {
   }
 
   openingDirectory(workspaceId: string): string | undefined {
-    return this.#workspaces.get(workspaceId)?.openingDirectory;
+    return (
+      this.#workspaces.get(workspaceId) ??
+      [...this.#workspaces.values()].find(
+        (entry) => entry.workspace.workspaceId === workspaceId,
+      )
+    )?.openingDirectory;
   }
 
   async list(): Promise<WorkspaceHandle[]> {
-    return Promise.all(
-      [...this.#workspaces.values()].map((record) => this.#revalidate(record)),
+    const results = await Promise.all(
+      [...this.#workspaces.values()].map(async (record) => {
+        try {
+          return await this.#revalidate(record);
+        } catch (error) {
+          if (
+            error instanceof WorkspaceError &&
+            (error.code === "workspace_not_found" ||
+              error.code === "workspace_mismatch")
+          )
+            return undefined;
+          throw error;
+        }
+      }),
     );
+    return results.filter((workspace) => workspace !== undefined);
   }
 
   async #revalidate(
@@ -271,6 +312,7 @@ export class WorkspaceRegistry {
       workspace.selectedRevision.selector,
     );
     const storageDomain = workspace.storageDomain;
+    const working = revision.selector.kind === "working";
     const dirtyOverlayId =
       revision.selector.kind === "working"
         ? await gitDirtyOverlayId(
@@ -292,14 +334,14 @@ export class WorkspaceRegistry {
         expectations.configurationGeneration !== undefined &&
         expectations.configurationGeneration !==
           workspace.configurationGeneration,
-      dirtyOverlayId: dirtyOverlayId !== workspace.dirtyOverlayId,
       gitDirectory: git.gitDirectory !== workspace.git.gitDirectory,
       repositoryId: repositoryId !== workspace.repositoryId,
       repositoryRoot: git.repositoryRoot !== workspace.repositoryRoot,
       revisionId:
-        revision.revisionId !== workspace.selectedRevision.revisionId ||
+        (!working &&
+          revision.revisionId !== workspace.selectedRevision.revisionId) ||
         (expectations.revisionId !== undefined &&
-          expectations.revisionId !== workspace.selectedRevision.revisionId),
+          expectations.revisionId !== revision.revisionId),
       storageDomainId:
         storageDomain.domainId !== workspace.storageDomain.domainId ||
         (expectations.storageDomainId !== undefined &&
@@ -317,7 +359,28 @@ export class WorkspaceRegistry {
         "workspace_open",
       );
     }
-    return workspace;
+    if (
+      !working ||
+      (dirtyOverlayId === workspace.dirtyOverlayId &&
+        revision.revisionId === workspace.selectedRevision.revisionId &&
+        git.branch === workspace.git.branch &&
+        git.headOid === workspace.git.headOid)
+    )
+      return workspace;
+    return {
+      ...workspace,
+      git,
+      dirtyOverlayId,
+      selectedRevision: revision,
+      workspaceId: createWorkspaceId({
+        canonicalCheckoutRoot: git.checkoutRoot,
+        configurationGeneration: workspace.configurationGeneration,
+        dirtyOverlayId,
+        repositoryId,
+        revisionId: revision.revisionId,
+        storageDomainId: storageDomain.domainId,
+      }),
+    };
   }
 
   async open(options: WorkspaceOpenOptions): Promise<WorkspaceHandle> {
@@ -418,6 +481,61 @@ export class WorkspaceRegistry {
       overlays.set(includedStorage ?? "", overlay);
       return overlay;
     };
+    const previous = options.retainedWorkspace;
+    if (previous) {
+      const candidate = resolveStorageDomain(
+        git.repositoryRoot,
+        placement,
+        { ...options, ...resolved },
+        git.checkoutRoot,
+      );
+      const legacy = legacyStorageDomain(git.repositoryRoot, placement, {
+        ...options,
+        ...resolved,
+      });
+      const { readRefreshStateForCheckout } =
+        await import("../mutation/experimental-deferred-refresh.ts");
+      const state = await readRefreshStateForCheckout(git.checkoutRoot);
+      const recoveryDomain = [candidate, legacy].find(
+        (domain) => domain && state?.storageScope === sha256(domain.domainId),
+      );
+      let preferredPublished = false;
+      if (
+        !recoveryDomain &&
+        previous.storageDomain.domainId !== candidate.domainId
+      ) {
+        const { LanceIntelligenceStore } = await import("../storage/store.ts");
+        preferredPublished = await LanceIntelligenceStore.hasPublishedWorkspace(
+          candidate,
+          createWorkspaceId({
+            canonicalCheckoutRoot: git.checkoutRoot,
+            configurationGeneration: resolved.configurationGeneration,
+            dirtyOverlayId: await dirtyOverlay(candidate),
+            repositoryId,
+            revisionId: selectedRevision.revisionId,
+            storageDomainId: candidate.domainId,
+          }),
+        );
+      }
+      if (
+        preferredPublished ||
+        (previous.storageDomain.domainId !== candidate.domainId &&
+          previous.storageDomain.domainId !== legacy?.domainId) ||
+        (recoveryDomain &&
+          recoveryDomain.domainId !== previous.storageDomain.domainId)
+      )
+        throw new WorkspaceError(
+          "workspace_mismatch",
+          "The selected storage domain changed",
+          {
+            drift: ["storageDomainId"],
+            workspaceId: previous.selectionWorkspaceId ?? previous.workspaceId,
+          },
+          true,
+          "workspace_open",
+        );
+      retained = previous.storageDomain;
+    }
     const storageDomain =
       retained ??
       (await this.#selectStorage(
@@ -452,15 +570,30 @@ export class WorkspaceRegistry {
         ? { eligible: false, reason: "historical-revision" }
         : { eligible: true },
     });
+    const metadata = await this.statCheckout(git.checkoutRoot, {
+      bigint: true,
+    });
+    const selectionWorkspaceId = createIdentity("workspace", {
+      checkout: git.checkoutRoot,
+      device: metadata.dev.toString(),
+      inode: metadata.ino.toString(),
+      gitDirectory: git.gitDirectory,
+      commonGitDirectory: git.commonGitDirectory,
+      repositoryId,
+      configurationGeneration: resolved.configurationGeneration,
+      revision:
+        selectedRevision.selector.kind === "working"
+          ? selectedRevision.selector.kind
+          : selectedRevision.revisionId,
+      storageDomainId: storageDomain.domainId,
+    });
     const workspace: WorkspaceHandle = {
       ...context,
       git,
       openedAt: new Date().toISOString(),
+      selectionWorkspaceId,
     };
-    const metadata = await this.statCheckout(workspace.checkoutRoot, {
-      bigint: true,
-    });
-    this.#workspaces.set(workspace.workspaceId, {
+    this.#workspaces.set(selectionWorkspaceId, {
       checkoutDevice: metadata.dev,
       checkoutInode: metadata.ino,
       openingDirectory:
@@ -479,7 +612,6 @@ export class WorkspaceRegistry {
     const absolute = requestPaths
       .filter(path.isAbsolute)
       .map((item) => path.resolve(item));
-    const matches = matchedRoots(roots, requestPaths);
     if (
       absolute.some((candidate) => !containingAdvertisedRoot(roots, candidate))
     )
@@ -488,6 +620,15 @@ export class WorkspaceRegistry {
         "Absolute request paths do not belong to an advertised root",
         { requestPaths, roots },
       );
+    const checkoutRoots =
+      absolute.length === 0
+        ? []
+        : (await Promise.all(roots.map((root) => linkedWorktrees(root))))
+            .flat()
+            .filter((checkout) =>
+              roots.some((root) => pathWithin(root, checkout)),
+            );
+    const matches = matchedRoots([...roots, ...checkoutRoots], requestPaths);
     if (matches.length > 1) {
       throw new WorkspaceError(
         "workspace_ambiguous",
@@ -508,24 +649,39 @@ export class WorkspaceRegistry {
     );
   }
 
-  validateRequestPaths(
+  async validateRequestPaths(
     workspace: WorkspaceHandle,
     requestPaths: string[],
-  ): void {
-    const mismatches = requestPaths
-      .filter(path.isAbsolute)
-      .map((item) => path.resolve(item))
-      .filter((item) => {
-        const canonical = canonicalizePathSync(item);
-        return (
-          !pathWithin(workspace.checkoutRoot, item) &&
-          !pathWithin(workspace.checkoutRoot, canonical)
-        );
-      });
+    allowExternal = false,
+  ): Promise<void> {
+    if (requestPaths.length === 0) return;
+    const nested = await nestedWorktreeFilter(workspace.checkoutRoot);
+    const otherCheckouts = allowExternal
+      ? (await linkedWorktrees(workspace.checkoutRoot)).filter(
+          (root) => root !== workspace.checkoutRoot,
+        )
+      : [];
+    const otherCheckout = (candidate: string) =>
+      !pathWithin(workspace.checkoutRoot, candidate) &&
+      otherCheckouts.some((root) => pathWithin(root, candidate));
+    const mismatches = requestPaths.filter((item) => {
+      const absolute = path.resolve(workspace.checkoutRoot, item);
+      const canonical = canonicalizePathSync(absolute);
+      return (
+        nested(absolute) ||
+        nested(canonical) ||
+        otherCheckout(absolute) ||
+        otherCheckout(canonical) ||
+        (!allowExternal &&
+          path.isAbsolute(item) &&
+          !pathWithin(workspace.checkoutRoot, absolute) &&
+          !pathWithin(workspace.checkoutRoot, canonical))
+      );
+    });
     if (mismatches.length) {
       throw new WorkspaceError(
         "workspace_mismatch",
-        "Absolute paths must belong to the selected workspace",
+        "Request paths must belong to the selected workspace",
         { mismatches, workspaceId: workspace.workspaceId },
       );
     }

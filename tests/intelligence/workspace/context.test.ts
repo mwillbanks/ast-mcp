@@ -152,12 +152,12 @@ test("registry rejects ambiguous and mismatched root selection", async () => {
     configurationGeneration: 1,
     directory: first,
   });
-  expect(() =>
+  await expect(
     registry.validateRequestPaths(workspace, [path.join(first, "same.ts")]),
-  ).not.toThrow();
-  expect(() =>
+  ).resolves.toBeUndefined();
+  await expect(
     registry.validateRequestPaths(workspace, [path.join(second, "same.ts")]),
-  ).toThrow("Absolute paths must belong");
+  ).rejects.toMatchObject({ code: "workspace_mismatch" });
   expect(registry.request(undefined)).toEqual({});
   expect(
     registry.request({
@@ -168,7 +168,7 @@ test("registry rejects ambiguous and mismatched root selection", async () => {
     revision: { kind: "working" },
     workspaceId: workspace.workspaceId,
   });
-  expect(registry.workspaceIds()).toEqual([workspace.workspaceId]);
+  expect(registry.workspaceIds()).toEqual([workspace.selectionWorkspaceId!]);
   expect((await registry.status()).workspaces).toHaveLength(1);
   await expect(
     registry.get("workspace:v1:".concat("0".repeat(64))),
@@ -401,6 +401,38 @@ test("cached handles reject checkout replacement and removal", async () => {
   await expect(registry.get(workspace.workspaceId)).rejects.toMatchObject({
     code: "workspace_not_found",
   });
+});
+
+test("status retains healthy handles when another checkout becomes inaccessible", async () => {
+  const parent = await temporary("ast-mcp-workspace-status-isolation-");
+  const healthy = path.join(parent, "healthy");
+  const inaccessible = path.join(parent, "inaccessible");
+  await Promise.all([mkdir(healthy), mkdir(inaccessible)]);
+  let unavailable: string | undefined;
+  const registry = new WorkspaceRegistry(async (target, options) => {
+    if (target === unavailable) throw new Error("Checkout access lost");
+    return stat(target, options);
+  });
+  const first = await registry.open({
+    configurationGeneration: 1,
+    directory: healthy,
+  });
+  const second = await registry.open({
+    configurationGeneration: 1,
+    directory: inaccessible,
+  });
+  expect(registry.openingDirectory(first.workspaceId)).toBe(healthy);
+  unavailable = second.checkoutRoot;
+  const status = await registry.status();
+  expect(status.workspaces.map((workspace) => workspace.workspaceId)).toEqual([
+    first.workspaceId,
+  ]);
+  await expect(
+    registry.get(second.selectionWorkspaceId!),
+  ).rejects.toMatchObject({
+    code: "workspace_not_found",
+  });
+  expect(await registry.get(first.selectionWorkspaceId!)).toBe(first);
 });
 
 test("cached handles validate configuration, revision, and storage coordinates", async () => {
