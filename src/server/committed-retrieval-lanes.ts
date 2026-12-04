@@ -51,7 +51,8 @@ export function runCommittedRetrievalWorker(
     try {
       if (
         workspace.selectedRevision.selector.kind !== "commit" ||
-        input.workspaceId !== workspace.workspaceId ||
+        input.workspaceId !==
+          (workspace.selectionWorkspaceId ?? workspace.workspaceId) ||
         input.semantic !== false ||
         input.strictRead
       )

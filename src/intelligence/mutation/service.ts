@@ -52,17 +52,22 @@ import {
 } from "../workspace/git.ts";
 export { ensurePrivateLockDirectory as ensureMutationLockDirectory } from "../../runtime/private-lock-directory.ts";
 import {
+  hasRefreshContentFingerprint,
   markRefreshPending,
   markRefreshPublished,
   markRefreshReady,
   mutationRefreshDueAt,
   readRefreshState,
+  refreshContentEpoch,
   scheduleMutationRefresh,
   type PendingRefreshState,
   type RefreshJournalOwner,
   type RefreshState,
 } from "./experimental-deferred-refresh.ts";
 import {
+  RefreshContentChanged,
+  nonGitSourceFingerprint,
+  type IntelligenceRefreshDependencies,
   type MutationRefreshFinalizer,
   refreshMutationIntelligence,
 } from "./freshness.ts";
@@ -86,6 +91,34 @@ import type {
   MutationLifecycle,
   MutationRefreshResult,
 } from "./types.ts";
+
+async function withRefreshDispatcher<T>(
+  parsers: ParserWorkerPool,
+  operation: (
+    sources: Pick<
+      IntelligenceRefreshDependencies,
+      "analyze" | "parse" | "supports"
+    >,
+  ) => Promise<T>,
+): Promise<T> {
+  try {
+    const { IntelligenceSourceDispatcher } =
+      await import("../lifecycle/dispatcher.ts");
+    const parse = parsers.parse.bind(parsers);
+    const dispatcher = new IntelligenceSourceDispatcher({ parse });
+    try {
+      return await operation({
+        analyze: dispatcher.analyze.bind(dispatcher),
+        parse,
+        supports: dispatcher.supports.bind(dispatcher),
+      });
+    } finally {
+      await dispatcher.close();
+    }
+  } finally {
+    await parsers.close();
+  }
+}
 
 function errorCode(error: unknown): string {
   if (error && typeof error === "object" && "code" in error)
@@ -980,16 +1013,18 @@ export class LanceMutationLifecycle implements MutationLifecycle {
       ? AbortSignal.any([this.options.signal, timeout.signal])
       : timeout.signal;
     try {
-      const refresh = (store: LanceIntelligenceStore) =>
-        this.refresh({
-          parse: (request, options) => parsers.parse(request, options),
-          signal,
-          store,
-          workspace: this.workspace,
-        });
-      const result = await (this.store
-        ? refresh(this.store)
-        : withMutationStore(this.workspace, refresh));
+      const result = await withRefreshDispatcher(parsers, (sources) => {
+        const refresh = (store: LanceIntelligenceStore) =>
+          this.refresh({
+            ...sources,
+            signal,
+            store,
+            workspace: this.workspace,
+          });
+        return this.store
+          ? refresh(this.store)
+          : withMutationStore(this.workspace, refresh);
+      });
       signal.throwIfAborted();
       return result;
     } catch (error) {
@@ -998,7 +1033,6 @@ export class LanceMutationLifecycle implements MutationLifecycle {
         : error;
     } finally {
       clearTimeout(timer);
-      await parsers.close();
     }
   }
 
@@ -1214,12 +1248,14 @@ async function refreshCheckoutIdentity(
   };
 }
 
-function refreshOverlay(workspace: WorkspaceHandle) {
-  return gitDirtyOverlayId(
-    workspace.git,
-    workspace.repositoryId,
-    workspace.selectedRevision.revisionId,
-    workspace.storageDomain.storagePath,
+function refreshOverlay(workspace: WorkspaceHandle, signal?: AbortSignal) {
+  return withWorkspaceGitContext({ signal }, () =>
+    gitDirtyOverlayId(
+      workspace.git,
+      workspace.repositoryId,
+      workspace.selectedRevision.revisionId,
+      workspace.storageDomain.storagePath,
+    ),
   );
 }
 
@@ -1237,10 +1273,14 @@ async function withStagedRefresh(
   const configurationOptions = configurationResolutionOptions(config);
   const readConfigurationIdentity = async () =>
     configurationIdentity(await resolveConfig(configurationOptions));
-  const [before, configuration, beforeOverlay] = await Promise.all([
+  const readContent = () =>
+    workspace.git.isGit
+      ? refreshOverlay(workspace, options.signal)
+      : nonGitSourceFingerprint(workspace, options.signal);
+  const [before, configuration, beforeContent] = await Promise.all([
     refreshCheckoutIdentity(workspace, options.signal),
     readConfigurationIdentity(),
-    refreshOverlay(workspace),
+    readContent(),
   ]);
   if (
     before.head !== workspace.git.headOid ||
@@ -1249,10 +1289,10 @@ async function withStagedRefresh(
   )
     throw refreshPendingError();
 
-  return operation(async (publish) => {
-    // Hash the external overlay outside the lease. The epoch fences managed
+  return operation(async (publish, nonGitFingerprint) => {
+    // Hash working content outside the lease. The epoch fences managed
     // writes; external tools can still edit after this check.
-    const afterOverlay = await refreshOverlay(workspace);
+    const afterContent = await readContent();
     return withCheckoutMutationLease(
       workspace,
       transactionPath,
@@ -1281,7 +1321,11 @@ async function withStagedRefresh(
         options.signal?.throwIfAborted();
         claim.fence();
         await fence();
-        if (beforeOverlay !== afterOverlay) {
+        if (
+          beforeContent !== afterContent ||
+          (nonGitFingerprint !== undefined &&
+            nonGitFingerprint !== afterContent)
+        ) {
           // Advance the current epoch so the coalescer retries external edits.
           await markRefreshReady(transactionPath, pending.epoch);
           throw refreshPendingError();
@@ -1295,6 +1339,7 @@ async function withStagedRefresh(
           transactionPath,
           pending.epoch,
           publication.generationId,
+          workspace.git.isGit ? undefined : (afterContent ?? undefined),
         );
         return publication;
       },
@@ -1534,8 +1579,8 @@ function enqueueRefresh(
                 checkoutRoot: workspace.checkoutRoot,
               },
             });
-            try {
-              await withStagedRefresh(
+            await withRefreshDispatcher(parsers, (sources) =>
+              withStagedRefresh(
                 workspace,
                 transactionPath,
                 pending,
@@ -1545,25 +1590,22 @@ function enqueueRefresh(
                 (finalize) =>
                   withMutationStore(workspace, (store) =>
                     refreshMutationIntelligence({
+                      ...sources,
                       assertCurrent,
                       finalize,
-                      parse: (request, parserOptions) =>
-                        parsers.parse(request, parserOptions),
                       signal: options.signal,
                       store,
                       workspace,
                     }),
                   ),
-              );
-            } finally {
-              await parsers.close();
-            }
+              ),
+            );
           },
         );
       } catch (error) {
         const code = errorCode(error);
         if (code === "coordinator_unavailable") return "retry";
-        if (code === "lock_busy") {
+        if (code === "lock_busy" || error instanceof RefreshContentChanged) {
           const latest = await readRefreshState(transactionPath);
           if (isCurrent(latest) && latest.epoch === attemptedEpoch)
             return "retry";
@@ -1616,10 +1658,13 @@ export interface MutationIndexObservation {
   epoch?: string;
   pending: boolean;
   generationId?: string;
+  requiresRefresh?: true;
 }
 
 type IndexReadRoute = (
   workspace: WorkspaceHandle,
+  resolvedConfig?: ResolvedConfig,
+  signal?: AbortSignal,
 ) => Promise<MutationIndexObservation>;
 const indexReadRoute = new AsyncLocalStorage<IndexReadRoute>();
 
@@ -1633,16 +1678,26 @@ export function withMutationIndexObserver<T>(
 export async function observeMutationIndex(
   workspace: WorkspaceHandle,
   resolvedConfig?: ResolvedConfig,
+  signal?: AbortSignal,
 ): Promise<MutationIndexObservation> {
   const observer = indexReadRoute.getStore();
-  if (observer) return observer(workspace);
+  if (observer) return observer(workspace, resolvedConfig, signal);
   if (workspace.selectedRevision.selector.kind !== "working")
     return { pending: false };
   const transactionPath = await mutationTransactionLockPath(
     workspace.checkoutRoot,
   );
   const state = await readRefreshState(transactionPath);
-  if (!state) return { pending: false };
+  if (!state) {
+    if (workspace.git.isGit) return { pending: false };
+    signal?.throwIfAborted();
+    const { publishedGenerationId: generationId } =
+      await readMutationState(workspace);
+    signal?.throwIfAborted();
+    return generationId
+      ? { pending: true, generationId, requiresRefresh: true }
+      : { pending: false };
+  }
   if (
     state.kind === "pending" &&
     state.indexRefresh === false &&
@@ -1657,6 +1712,27 @@ export async function observeMutationIndex(
   }
   if (state.kind === "pending")
     enqueueRefresh(workspace, transactionPath, state, config);
+  if (state.kind === "clean" && !workspace.git.isGit) {
+    const fingerprint = hasRefreshContentFingerprint(state.epoch)
+      ? await nonGitSourceFingerprint(workspace, signal).catch(
+          (error: unknown) => {
+            if (error instanceof RefreshContentChanged) return undefined;
+            throw error;
+          },
+        )
+      : undefined;
+    if (
+      !fingerprint ||
+      refreshContentEpoch(state.publishedGenerationId, fingerprint) !==
+        state.epoch
+    )
+      return {
+        epoch: state.epoch,
+        pending: true,
+        generationId: state.publishedGenerationId,
+        requiresRefresh: true,
+      };
+  }
   return {
     epoch: state.epoch,
     pending: state.kind === "pending",
@@ -1667,12 +1743,36 @@ export async function observeMutationIndex(
 export async function withFreshMutationRead<T>(
   workspace: WorkspaceHandle,
   operation: (publishedGenerationId?: string) => Promise<T>,
+  signal?: AbortSignal,
 ): Promise<T> {
-  const before = await observeMutationIndex(workspace);
+  const working = workspace.selectedRevision.selector.kind === "working";
+  const content = working
+    ? await Promise.all([
+        refreshCheckoutIdentity(workspace, signal),
+        refreshOverlay(workspace, signal),
+      ])
+    : undefined;
+  if (
+    content &&
+    (content[0].head !== workspace.git.headOid ||
+      content[1] !== workspace.dirtyOverlayId)
+  )
+    throw refreshPendingError();
+  const before = await observeMutationIndex(workspace, undefined, signal);
   if (before.pending) throw refreshPendingError();
   const result = await operation(before.generationId);
-  const after = await observeMutationIndex(workspace);
-  if (after.epoch !== before.epoch || after.pending)
+  const after = await observeMutationIndex(workspace, undefined, signal);
+  const current = working
+    ? await Promise.all([
+        refreshCheckoutIdentity(workspace, signal),
+        refreshOverlay(workspace, signal),
+      ])
+    : undefined;
+  if (
+    after.epoch !== before.epoch ||
+    after.pending ||
+    JSON.stringify(content) !== JSON.stringify(current)
+  )
     throw refreshPendingError();
   return result;
 }
@@ -1766,8 +1866,8 @@ export async function withDeferredIndexPublication(
       claim,
       config,
       (finalize) =>
-        operation(async (publish) => {
-          const publication = await finalize(publish);
+        operation(async (publish, nonGitFingerprint) => {
+          const publication = await finalize(publish, nonGitFingerprint);
           generationId = publication.generationId;
           return publication;
         }),
@@ -1776,6 +1876,10 @@ export async function withDeferredIndexPublication(
       throw refreshPendingError();
     return result;
   } catch (error) {
+    if (error instanceof RefreshContentChanged) {
+      retryCurrent = true;
+      throw error;
+    }
     if (errorCode(error) !== "lock_busy") throw error;
     retryCurrent = true;
     throw refreshPendingError();

@@ -9,9 +9,13 @@ Parameters below come from registered MCP schemas. The examples show the `tools/
 
 Available since 0.8.0, index-backed tools that expose `strictRead` default it to `false`. They can serve the last complete generation with a stale marker while refresh is pending. Set `strictRead: true` to require a current generation within the request budget. Waiting increases latency and can return `intelligence_refresh_pending` when writes continue or a refresh cannot finish in time. See [index freshness](/docs/reference/configuration#index-freshness).
 
+A working workspace selection follows its checkout as files, commits, and branches change. Each linked worktree has its own content generation, including when worktrees share index storage. Index results and supplied evidence stay tied to the generation that produced them. Refresh after edits before requesting current evidence. Preview receipts remain tied to the source hash and content generation used to create them.
+
+For working indexes outside Git, run `index` with `action: "refresh"` after upgrading or if the runtime freshness marker is missing. The refresh records the source inventory used to verify freshness.
+
 ## generate
 
-Optionally generates a cited answer from explicitly supplied, revision-scoped evidence.
+Optionally generates a cited answer from explicitly supplied, revision-scoped evidence. Each evidence item requires the `scope` returned by `retrieve`. Generation rejects evidence from another checkout. When current evidence is required, it also rejects evidence from earlier publications.
 
 **Choose this tool:** Draft a cited answer only after selecting trustworthy retrieval evidence.
 
@@ -51,7 +55,13 @@ Optionally generates a cited answer from explicitly supplied, revision-scoped ev
             "column": 1
           }
         },
-        "text": "x"
+        "text": "x",
+        "scope": {
+          "generationId": "generation:v1:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+          "repositoryId": "repository:v1:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+          "revisionId": "revision:v1:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+          "workspaceId": "workspace:v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
       }
     ]
   }
@@ -62,7 +72,7 @@ Optionally generates a cited answer from explicitly supplied, revision-scoped ev
 
 Compares two explicitly selected workspace generations and requires federation for cross-repository requests.
 
-**Choose this tool:** Compare published graphs from explicit workspace and generation pairs.
+**Choose this tool:** Compare published graphs from explicit workspace and generation pairs. A working selection can compare retained generations from the same checkout and configuration, including generations published before a commit or branch switch.
 
 **Side effects:** Reads both graph snapshots. Cross-repository comparison also requires configured and requested federation.
 
@@ -70,7 +80,7 @@ Compares two explicitly selected workspace generations and requires federation f
 
 **Output:** Returns bounded added, removed, or changed graph evidence and continuation state. Tool failures use the existing structured error envelope; inspect its code, retryability, and suggested next call.
 
-**Important failures:** Wrong generation ownership, unavailable publications, and disabled federation reject comparisons.
+**Important failures:** Wrong generation ownership, unavailable publications, and disabled federation reject comparisons. Each comparison side reports the revision and dirty overlay of its selected publication.
 
 <ToolParameters name="graph_diff" />
 

@@ -3,6 +3,14 @@ title: NEXT_RELEASE
 description: Benchmark the qualified release on GitHub Actions before publication.
 ---
 
+## Concurrent worktrees and workspace identity
+
+Workspace selections follow their checkout as files, commits, and branches change. Each linked worktree keeps its own content generation, including when worktrees share index storage. Nested worktrees stay outside parent source scans. Index evidence and preview receipts remain tied to the content generation they describe. Available since NEXT_RELEASE.
+
+## Mutation coordination recovery
+
+On macOS, mutation leases and broker state use the private per-user temporary directory supplied by the operating system. A damaged lease connection gets one safe reopen attempt and then returns an actionable `coordination_store_unavailable` error. After upgrade or rollback, stop every AST-MCP writer and broker for the account, switch all launchers to the same version, then restart them together. Legacy `/tmp` state remains in place. Available since NEXT_RELEASE.
+
 ## Release qualification
 
 The release workflow now benchmarks the qualified Linux x64 executable before publication. Later releases compare with the preceding stable release on the same runner. Each release includes a comparison table and charts. Available since NEXT_RELEASE.

@@ -1,4 +1,4 @@
-import { expect, spyOn, test } from "bun:test";
+import { expect, mock, spyOn, test } from "bun:test";
 import {
   chmod,
   mkdir,
@@ -7,6 +7,7 @@ import {
   realpath,
   rm,
   stat,
+  utimes,
   writeFile,
 } from "node:fs/promises";
 import os from "node:os";
@@ -42,6 +43,7 @@ import {
   withMutationIndexObserver,
 } from "../../src/intelligence/mutation/service.ts";
 import type { MutationRefreshResult } from "../../src/intelligence/mutation/types.ts";
+import { LanceIntelligenceStore } from "../../src/intelligence/storage/store.ts";
 import * as git from "../../src/intelligence/workspace/git.ts";
 import {
   withWorkspaceContext,
@@ -252,6 +254,68 @@ test("explicit publication requires its fence and strict reads reject intervenin
   );
 });
 
+test("non-Git reads require a matching content fingerprint", async () => {
+  await withPublicationFixture(async ({ checkout, transaction, workspace }) => {
+    const source = path.join(checkout, "source.ts");
+    const first = publication(workspace, "first");
+    const mt = new Date(MOCK_EPOCH);
+    await writeFile(source, "export const state = 1;\n");
+    await utimes(source, mt, mt);
+    await withDeferredIndexPublication(workspace, (finalize) =>
+      publishFixture(finalize, first),
+    );
+    expect(await observeMutationIndex(workspace)).toMatchObject({
+      pending: false,
+      generationId: first.generationId,
+    });
+
+    const before = await stat(source);
+    await expect(
+      withFreshMutationRead(workspace, async () => {
+        await writeFile(source, "export const state = 2;\n");
+        await utimes(source, mt, mt);
+        const after = await stat(source);
+        expect(after.size).toBe(before.size);
+        expect(after.mtimeMs).toBe(before.mtimeMs);
+      }),
+    ).rejects.toMatchObject(pendingError);
+    const stale = {
+      pending: true,
+      requiresRefresh: true,
+      generationId: first.generationId,
+    };
+    expect(await observeMutationIndex(workspace)).toMatchObject(stale);
+    await expect(
+      withFreshMutationRead(workspace, async () => {
+        throw new Error("Stale index read entered");
+      }),
+    ).rejects.toMatchObject(pendingError);
+
+    const previous = await markers.readRefreshState(transaction);
+    if (previous?.kind !== "clean") throw new Error("Missing initial marker");
+    const legacy = await markers.markRefreshPending(
+      transaction,
+      [],
+      previous.scope,
+      previous.storageScope,
+    );
+    await markers.markRefreshPublished(
+      transaction,
+      legacy.epoch,
+      first.generationId,
+    );
+    expect(await observeMutationIndex(workspace)).toMatchObject(stale);
+
+    const current = publication(workspace, "current");
+    await withDeferredIndexPublication(workspace, (finalize) =>
+      publishFixture(finalize, current),
+    );
+    expect(await withFreshMutationRead(workspace, async (id) => id)).toBe(
+      current.generationId,
+    );
+  });
+});
+
 test("explicit index build waits outside writer admission for another storage scope", async () => {
   await withPublicationFixture(
     async ({ alternate, transaction, workspace }) => {
@@ -327,6 +391,25 @@ test("explicit index build waits outside writer admission for another storage sc
   );
 });
 
+test("explicit refresh schedules another attempt when working content changes before staging", async () => {
+  await withPublicationFixture(
+    async ({ transaction, workspace, scheduled }) => {
+      const drift = new freshness.RefreshContentChanged();
+      await expect(
+        withDeferredIndexPublication(workspace, async () => {
+          throw drift;
+        }),
+      ).rejects.toBe(drift);
+      const pending = await markers.readRefreshState(transaction);
+      if (pending?.kind !== "pending")
+        throw new Error("Missing refresh marker");
+      expect(pending.inFlight).toBe(false);
+      expect(scheduled).toHaveLength(1);
+      expect(scheduled[0]?.[1]).toEqual(pending);
+    },
+  );
+});
+
 test("a deferred job recovers an in-flight epoch and retries transient contention", async () => {
   await withPublicationFixture(
     async ({ transaction, workspace, scheduled }) => {
@@ -376,6 +459,9 @@ test("a deferred job recovers an in-flight epoch and retries transient contentio
           Object.assign(new Error("Writer busy"), { code: "lock_busy" }),
         );
         expect(await work(ready)).toBe("retry");
+        transient.mockRejectedValueOnce(new freshness.RefreshContentChanged());
+        expect(await work(ready)).toBe("retry");
+        expect(await markers.readRefreshState(transaction)).toEqual(ready);
         const unknown = new Error("Unexpected refresh failure");
         transient.mockRejectedValueOnce(unknown);
         await expect(work(ready)).rejects.toBe(unknown);
@@ -529,41 +615,37 @@ test("explicit refresh yields its publication fence to the admitted writer", asy
   );
 });
 
-test("external overlay edits and configuration changes fence off staged publication", async () => {
+test("external source edits and configuration changes fence off staged publication", async () => {
   await withPublicationFixture(
     async ({ checkout, transaction, workspace, scheduled }) => {
       const generation = publication(workspace, "staged");
       const configPath = path.join(checkout, "ast-mcp.toml");
-      const overlay = spyOn(git, "gitDirtyOverlayId")
-        .mockResolvedValueOnce(createIdentity("overlay", { version: 1 }))
-        .mockResolvedValueOnce(createIdentity("overlay", { version: 2 }));
-      try {
-        await expect(
-          withDeferredIndexPublication(workspace, async (finalize) => {
-            if (!finalize)
-              throw new Error("Working publication omitted its fence");
-            const before = await markers.readRefreshState(transaction);
-            if (before?.kind !== "pending")
-              throw new Error("Publication did not mark its epoch");
-            try {
-              await finalize(async () => {
-                throw new Error("A stale overlay reached publication");
-              });
-            } finally {
-              const after = await markers.readRefreshState(transaction);
-              expect(after?.epoch).not.toBe(before.epoch);
-              expect(after).toMatchObject({ kind: "pending", inFlight: false });
-            }
-            return refreshResult(generation.generationId);
-          }),
-        ).rejects.toMatchObject(pendingError);
-        const pending = await markers.readRefreshState(transaction);
-        if (pending?.kind !== "pending")
-          throw new Error("The overlay edit did not leave a pending refresh");
-        expect(scheduled.at(-1)?.[1]).toEqual(pending);
-      } finally {
-        overlay.mockRestore();
-      }
+      const source = path.join(checkout, "source.ts");
+      await writeFile(source, "export const state = 1;\n");
+      await expect(
+        withDeferredIndexPublication(workspace, async (finalize) => {
+          if (!finalize)
+            throw new Error("Working publication omitted its fence");
+          const before = await markers.readRefreshState(transaction);
+          if (before?.kind !== "pending")
+            throw new Error("Publication did not mark its epoch");
+          await writeFile(source, "export const state = 2;\n");
+          try {
+            await finalize(async () => {
+              throw new Error("A stale workspace reached publication");
+            });
+          } finally {
+            const after = await markers.readRefreshState(transaction);
+            expect(after?.epoch).not.toBe(before.epoch);
+            expect(after).toMatchObject({ kind: "pending", inFlight: false });
+          }
+          return refreshResult(generation.generationId);
+        }),
+      ).rejects.toMatchObject(pendingError);
+      const pending = await markers.readRefreshState(transaction);
+      if (pending?.kind !== "pending")
+        throw new Error("The source edit did not leave a pending refresh");
+      expect(scheduled.at(-1)?.[1]).toEqual(pending);
 
       const previous = await markers.readRefreshState(transaction);
       await expect(
@@ -893,12 +975,43 @@ test("index observers stay scoped to their asynchronous workspace operations", a
   });
 });
 
-test("a scheduled refresh parses and publishes source through the checkout fence", async () => {
+test("refresh cancels Git commands during the initial workspace probe", async () => {
+  await withPublicationFixture(async ({ workspace }) => {
+    const store = await LanceIntelligenceStore.open(workspace.storageDomain);
+    const controller = new AbortController();
+    const abort = new Error("Cancel the workspace probe");
+    const discover = git.discoverGitWorkspace;
+    const probe = spyOn(git, "discoverGitWorkspace").mockImplementationOnce(
+      async (directory) => {
+        controller.abort(abort);
+        return discover(directory);
+      },
+    );
+    try {
+      await expect(
+        freshness.refreshMutationIntelligence({
+          signal: controller.signal,
+          store,
+          workspace,
+        }),
+      ).rejects.toBe(abort);
+    } finally {
+      probe.mockRestore();
+      await store.shutdownCoordinator();
+    }
+  });
+});
+
+test("a scheduled refresh retries drift and publishes adapter-only sources", async () => {
   await withPublicationFixture(
     async ({ checkout, transaction, workspace, scheduled }) => {
       await writeFile(
         path.join(checkout, "source.ts"),
         "export const state = 1;\n",
+      );
+      await writeFile(
+        path.join(checkout, "view.vue"),
+        "<script>export const state = 1;</script>\n",
       );
       const initial = publication(workspace, "initial");
       await withDeferredIndexPublication(workspace, (finalize) =>
@@ -919,6 +1032,17 @@ test("a scheduled refresh parses and publishes source through the checkout fence
       const scheduledRefresh = scheduled.at(-1);
       if (!scheduledRefresh) throw new Error("Missing background job");
       expect(scheduledRefresh[1].epoch).toBe(pending.epoch);
+      const overlay = spyOn(git, "gitDirtyOverlayId")
+        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce(
+          createIdentity("dirty-overlay", { changed: true }),
+        );
+      try {
+        expect(await scheduledRefresh[2](pending)).toBe("retry");
+        expect(await markers.readRefreshState(transaction)).toEqual(pending);
+      } finally {
+        overlay.mockRestore();
+      }
       await scheduledRefresh[2](pending);
 
       const published = await markers.readRefreshState(transaction);
@@ -926,6 +1050,100 @@ test("a scheduled refresh parses and publishes source through the checkout fence
       expect(published?.epoch).not.toBe(pending.epoch);
       expect(published?.publishedGenerationId).toBeString();
       expect(published?.publishedGenerationId).not.toBe(initial.generationId);
+      const store = await LanceIntelligenceStore.open(workspace.storageDomain);
+      try {
+        const generation = await store.latestGeneration(workspace.workspaceId);
+        if (!generation) throw new Error("Missing deferred generation");
+        const [manifest] = await store.rows(
+          "revision_manifests",
+          `artifact_id = '${generation.manifestArtifactId}'`,
+        );
+        expect(
+          JSON.parse(String(manifest?.payload_json)).entries,
+        ).toContainEqual(expect.objectContaining({ path: "view.vue" }));
+      } finally {
+        await store.shutdownCoordinator();
+      }
     },
   );
+});
+
+test("non-Git refresh rejects source bytes replaced and restored during parsing", async () => {
+  await withPublicationFixture(async ({ checkout, transaction, workspace }) => {
+    const source = path.join(checkout, "source.ts");
+    const original = "export const state = 1;\n";
+    await writeFile(source, original);
+    const store = await LanceIntelligenceStore.open(workspace.storageDomain);
+    try {
+      await expect(
+        withDeferredIndexPublication(workspace, (finalize) =>
+          freshness.refreshMutationIntelligence({
+            finalize,
+            readSource: async (file) => {
+              if (file !== source) return readFile(file, "utf8");
+              await writeFile(file, "export const state = 2;\n");
+              const transient = await readFile(file, "utf8");
+              await writeFile(file, original);
+              return transient;
+            },
+            store,
+            workspace,
+          }),
+        ),
+      ).rejects.toMatchObject(pendingError);
+      expect(await readFile(source, "utf8")).toBe(original);
+      expect(await store.latestGeneration(workspace.workspaceId)).toBeNull();
+      expect(await markers.readRefreshState(transaction)).toMatchObject({
+        kind: "pending",
+        inFlight: false,
+      });
+    } finally {
+      await store.shutdownCoordinator();
+    }
+  });
+});
+
+test("non-Git publication needs a refresh after losing its runtime marker", async () => {
+  await withPublicationFixture(async ({ checkout, transaction, workspace }) => {
+    const source = path.join(checkout, "source.ts");
+    await writeFile(source, "export const state = 1;\n");
+    expect(await observeMutationIndex(workspace)).toEqual({ pending: false });
+    const build = () =>
+      withDeferredIndexPublication(workspace, async (finalize) => {
+        const store = await LanceIntelligenceStore.open(
+          workspace.storageDomain,
+        );
+        try {
+          return await freshness.refreshMutationIntelligence({
+            finalize,
+            store,
+            workspace,
+          });
+        } finally {
+          await store.shutdownCoordinator();
+        }
+      });
+    const { generationId: first } = await build();
+    if (!first) throw new Error("Initial generation did not publish");
+
+    await rm(transaction + ".refresh.json");
+    await writeFile(source, "export const state = 2;\n");
+    expect(await observeMutationIndex(workspace)).toEqual({
+      pending: true,
+      generationId: first,
+      requiresRefresh: true,
+    });
+    const read = mock(async () => "entered");
+    await expect(withFreshMutationRead(workspace, read)).rejects.toMatchObject(
+      pendingError,
+    );
+    expect(read).not.toHaveBeenCalled();
+
+    const { generationId: rebuilt } = await build();
+    if (!rebuilt) throw new Error("Refreshed generation did not publish");
+    expect(rebuilt).not.toBe(first);
+    expect(await withFreshMutationRead(workspace, async (id) => id)).toBe(
+      rebuilt,
+    );
+  });
 });

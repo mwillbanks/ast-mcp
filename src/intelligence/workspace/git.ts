@@ -2,6 +2,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { lstat, readlink, realpath } from "node:fs/promises";
 import path from "node:path";
 
+import { nestedWorktreeFilter } from "../../runtime/git-worktrees.ts";
 import { sha256 } from "../../runtime/hash.ts";
 import { pathWithin } from "../../runtime/path-utils.ts";
 import { terminateProcessTree } from "../../runtime/subprocess.ts";
@@ -66,6 +67,7 @@ function sanitizedGitEnvironment(): Record<string, string> {
       environment[name] = value;
   }
   environment.GIT_OPTIONAL_LOCKS = "0";
+  environment.LC_ALL = "C";
   return environment;
 }
 
@@ -196,11 +198,48 @@ function repositoryAnchor(
   return checkoutRoot;
 }
 
+function isMissingGitRef(result: GitResult): boolean {
+  return result.code === 1 && !result.stderr;
+}
+
+function readGitHeadValue(result: GitResult, directory: string, field: string) {
+  if (isMissingGitRef(result)) return null;
+  if (result.code !== 0)
+    throw new WorkspaceError(
+      "workspace_git_failure",
+      result.stderr || `Git failed with exit code ${result.code}`,
+      { directory, field, exitCode: result.code },
+    );
+  return Buffer.from(result.stdout).toString("utf8").trim() || null;
+}
+
+function nonGitWorkspace(directory: string): GitWorkspaceIdentity {
+  return {
+    branch: null,
+    checkoutRoot: directory,
+    commonGitDirectory: null,
+    gitDirectory: null,
+    headOid: null,
+    isGit: false,
+    isLinkedWorktree: false,
+    repositoryRoot: directory,
+  };
+}
+
 export async function discoverGitWorkspace(
   directory: string,
   { readHead = true }: { readHead?: boolean } = {},
 ): Promise<GitWorkspaceIdentity> {
-  const selected = await canonical(directory);
+  const selected = await realpath(directory).catch((error: unknown) => {
+    if (
+      error instanceof Error &&
+      "code" in error &&
+      (error.code === "ENOENT" || error.code === "ENOTDIR")
+    )
+      return null;
+    throw error;
+  });
+  if (!selected) return nonGitWorkspace(path.resolve(directory));
   const args = [
     "rev-parse",
     "--is-inside-work-tree",
@@ -214,18 +253,20 @@ export async function discoverGitWorkspace(
     .toString("utf8")
     .replace(/\r?\n$/u, "")
     .split(/\r?\n/u);
-  if (inside !== "true") {
-    return {
-      branch: null,
-      checkoutRoot: selected,
-      commonGitDirectory: null,
-      gitDirectory: null,
-      headOid: null,
-      isGit: false,
-      isLinkedWorktree: false,
-      repositoryRoot: selected,
-    };
-  }
+  const noRepository =
+    inside === "" &&
+    probe.code === 128 &&
+    (probe.stderr ===
+      "fatal: not a git repository (or any of the parent directories): .git" ||
+      /^fatal: not a git repository \(or any parent up to mount point [^\n]*\)\r?\nStopping at filesystem boundary \(GIT_DISCOVERY_ACROSS_FILESYSTEM not set\)\.$/u.test(
+        probe.stderr,
+      ));
+  const outsideWorkTree =
+    inside === "false" &&
+    (probe.code === 0 ||
+      (probe.code === 128 &&
+        probe.stderr === "fatal: this operation must be run in a work tree"));
+  if (noRepository || outsideWorkTree) return nonGitWorkspace(selected);
 
   if (probe.code !== 0)
     throw new WorkspaceError(
@@ -233,7 +274,11 @@ export async function discoverGitWorkspace(
       probe.stderr || `Git failed with exit code ${probe.code}`,
       { args, directory: selected, exitCode: probe.code },
     );
-  if (values.length !== 3) {
+  if (
+    inside !== "true" ||
+    values.length !== 3 ||
+    values.some((value) => !value)
+  ) {
     throw new WorkspaceError(
       "workspace_git_failure",
       "Git returned incomplete workspace identity",
@@ -245,30 +290,24 @@ export async function discoverGitWorkspace(
     canonical(values[1]!),
     canonical(values[2]!),
   ]);
-  let head: GitResult | undefined;
-  let branch: GitResult | undefined;
+  let headOid: string | null = null;
+  let branch: string | null = null;
   if (readHead) {
     const [headResult, branchResult] = await Promise.allSettled([
-      runGitRaw(checkoutRoot, ["rev-parse", "--verify", "HEAD"]),
+      runGitRaw(checkoutRoot, ["rev-parse", "--verify", "--quiet", "HEAD"]),
       runGitRaw(checkoutRoot, ["symbolic-ref", "--quiet", "--short", "HEAD"]),
     ]);
     if (headResult.status === "rejected") throw headResult.reason;
     if (branchResult.status === "rejected") throw branchResult.reason;
-    head = headResult.value;
-    branch = branchResult.value;
+    headOid = readGitHeadValue(headResult.value, checkoutRoot, "headOid");
+    branch = readGitHeadValue(branchResult.value, checkoutRoot, "branch");
   }
   return {
-    branch:
-      branch?.code === 0
-        ? Buffer.from(branch.stdout).toString("utf8").trim() || null
-        : null,
+    branch,
     checkoutRoot,
     commonGitDirectory,
     gitDirectory,
-    headOid:
-      head?.code === 0
-        ? Buffer.from(head.stdout).toString("utf8").trim() || null
-        : null,
+    headOid,
     isGit: true,
     isLinkedWorktree: gitDirectory !== commonGitDirectory,
     repositoryRoot: await canonical(
@@ -382,6 +421,16 @@ export async function gitIndexFingerprint(
   );
 }
 
+export class UnresolvedGitRevisionError extends WorkspaceError {
+  constructor(selector: RevisionSelector) {
+    super(
+      "workspace_revision_invalid",
+      `Unable to resolve ${selector.kind} revision`,
+      { selector },
+    );
+  }
+}
+
 export async function resolveRevision(
   git: GitWorkspaceIdentity,
   repositoryId: string,
@@ -400,18 +449,27 @@ export async function resolveRevision(
     selector.kind === "index" ? await gitIndexFingerprint(git) : git.headOid;
   const ref = await refForSelector(git, selector);
   if (ref) {
+    const commitRef = `${ref}^{commit}`;
     const result = await runGitRaw(git.checkoutRoot, [
       "rev-parse",
       "--verify",
-      `${ref}^{commit}`,
+      "--quiet",
+      commitRef,
     ]);
-    if (result.code !== 0) {
+    // Git reports a resolved tree or blob with this diagnostic even in quiet mode.
+    const wrongObjectType = ["blob", "tree"].some(
+      (type) =>
+        result.stderr ===
+        `error: ${commitRef}: expected commit type, but the object dereferences to ${type} type`,
+    );
+    if (isMissingGitRef(result) || (result.code === 1 && wrongObjectType))
+      throw new UnresolvedGitRevisionError(selector);
+    if (result.code !== 0)
       throw new WorkspaceError(
-        "workspace_revision_invalid",
-        `Unable to resolve ${selector.kind} revision`,
-        { selector, stderr: result.stderr },
+        "workspace_git_failure",
+        result.stderr || `Git failed with exit code ${result.code}`,
+        { selector, exitCode: result.code },
       );
-    }
     resolvedCommitOid =
       Buffer.from(result.stdout).toString("utf8").trim() || null;
   }
@@ -558,12 +616,19 @@ async function dirtyEntry(
     ? null
     : metadata?.isDirectory()
       ? await directoryStateDigest(absolute, code)
-      : sha256(
+      : await (
           metadata?.isSymbolicLink()
-            ? await readlink(absolute)
-            : await Bun.file(absolute).bytes(),
-        );
-  return { contentDigest, path: filePath, status };
+            ? readlink(absolute)
+            : Bun.file(absolute).bytes()
+        ).then(sha256, (error: NodeJS.ErrnoException) => {
+          if (error.code === "ENOENT" || error.code === "ENOTDIR") return null;
+          throw error;
+        });
+  return {
+    contentDigest,
+    path: filePath,
+    status: contentDigest === null ? "deleted" : status,
+  };
 }
 
 export async function gitDirtyOverlayId(
@@ -592,11 +657,14 @@ export async function gitDirtyOverlayId(
     git.checkoutRoot,
     excludedStorageRoot,
   );
+  const nested = await nestedWorktreeFilter(git.checkoutRoot);
+  const included = (filePath: string) =>
+    !insideManagedStorage(filePath) && !nested(filePath);
   const entries: DirtyEntry[] = [];
   for (const record of records) {
-    if (!insideManagedStorage(record.path))
+    if (included(record.path))
       entries.push(await dirtyEntry(git, record.path, record.code));
-    if (record.sourcePath && !insideManagedStorage(record.sourcePath)) {
+    if (record.sourcePath && included(record.sourcePath)) {
       const copied = record.code.includes("C");
       entries.push(
         await dirtyEntry(
@@ -638,11 +706,14 @@ export async function gitWorkingState(
     );
   }
   const isManaged = managedStorageFilter(git.checkoutRoot, excludedStorageRoot);
+  const nested = await nestedWorktreeFilter(git.checkoutRoot);
+  const included = (filePath: string) =>
+    !isManaged(filePath) && !nested(filePath);
   const records = parseGitPorcelainV1Z(result.stdout).filter(
     (record) =>
       !isTransactionLockArtifact(record.path) &&
-      (!isManaged(record.path) ||
-        (record.sourcePath !== undefined && !isManaged(record.sourcePath))),
+      (included(record.path) ||
+        (record.sourcePath !== undefined && included(record.sourcePath))),
   );
   return {
     deleted: records.some(

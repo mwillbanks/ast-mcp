@@ -46,6 +46,9 @@ Do not create a duplicate merely because the host name differs.
 
 Include these facts:
 
+- For concurrent-worktree failures, record whether agents used the same checkout, sibling worktrees, or nested worktrees. Use sanitized checkout labels. Record whether another checkout’s HEAD or file changes caused the failure.
+- For lease failures, record the typed error, a sanitized storage location, whether the database was linked, replaced, or moved, and whether restarting the affected server restored guarded writes.
+
 - Expected behavior and observed behavior.
 - Minimal reproduction and the failing tool or CLI arguments.
 - Sanitized error code, response outcome, and policy provenance.

@@ -60,13 +60,18 @@ test.skipIf(typeof Bun.ModuleGraph !== "function")(
             storageScope: "b".repeat(64),
           } as const;
           const ignored = mock(async () => "retry" as const);
+          const request = new AbortController();
           let signal: AbortSignal | undefined;
           let closed: Promise<void> | undefined;
           try {
             await service.run(config, resolution, workspace, async () => {
-              expect(await mutation.observeMutationIndex(workspace)).toEqual({
-                pending: false,
-              });
+              expect(
+                await mutation.observeMutationIndex(
+                  workspace,
+                  undefined,
+                  request.signal,
+                ),
+              ).toEqual({ pending: false });
               scheduleMutationRefresh(
                 "active",
                 marker,
@@ -77,7 +82,11 @@ test.skipIf(typeof Bun.ModuleGraph !== "function")(
                 },
               );
             });
-            expect(observe).toHaveBeenCalledWith(workspace, config);
+            expect(observe).toHaveBeenCalledWith(
+              workspace,
+              config,
+              request.signal,
+            );
             await time.advanceBy(75);
             expect(signal?.aborted).toBeFalse();
             scheduleMutationRefresh("pending", marker, ignored);
@@ -110,6 +119,27 @@ test.skipIf(typeof Bun.ModuleGraph !== "function")(
       graph.dispose();
       await rm(root, { force: true, recursive: true });
     }
+  },
+);
+
+test.skipIf(typeof Bun.ModuleGraph !== "function")(
+  "project graphs forward graph diff cancellation and target configuration",
+  async () => {
+    const child = Bun.spawn(
+      [
+        process.execPath,
+        path.resolve(
+          import.meta.dir,
+          "../fixtures/intelligence/graph-dispatch.ts",
+        ),
+      ],
+      { stderr: "pipe", stdout: "ignore", timeout: 5_000 },
+    );
+    const [exit, stderr] = await Promise.all([
+      child.exited,
+      new Response(child.stderr).text(),
+    ]);
+    expect(exit, stderr).toBe(0);
   },
 );
 

@@ -32,7 +32,7 @@ Call these tools directly with these arguments. Do not search for their schemas 
 
 - `workspace_open({ directory })` selects a checkout and returns a `workspaceId`. File tools need no `workspaceId` when every absolute path in a batch shares one innermost advertised root.
   If the host advertises several roots, send one batch per root and pass `workspaceId` with relative paths.
-  Each edit changes the id, so call `workspace_open` again before reusing it.
+  Reuse `workspaceId` as the selected checkout changes. Use `generationWorkspaceId` to identify the current content generation.
 - `file_read({ files: [{ filePath, mode: "text", lines: [start, end] }] })` reads a zero-based, end-exclusive slice. The default is the first 100 lines.
   Use `mode: "ast"` with `symbols` for named definitions. Read a whole file only when the task needs all of it.
 - `map({ paths, detail: "signatures" })`, `show({ paths, symbols })`, `search({ query, paths })`, and `callers({ target })` explore without whole-file reads.

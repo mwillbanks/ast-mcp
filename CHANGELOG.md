@@ -2,6 +2,8 @@
 
 ## NEXT_RELEASE
 
+- Keep workspace selections stable as the selected checkout changes. Isolate linked-worktree overlays and index generations, and bind evidence and preview receipts to content generations. Fixes #92. Available since NEXT_RELEASE.
+- Store macOS mutation leases and broker state in the private per-user temporary directory. Recover a broken lease connection once and return actionable typed errors. Fixes #91. Available since NEXT_RELEASE.
 - Bundle Bun 1.4.5 in compiled builds, remove the package Bun engine minimums, and refresh runtime and website dependencies. Available since NEXT_RELEASE.
 - Send telemetry to PostHog Capture V1 using the operational event allowlist and existing opt-out controls. Available since NEXT_RELEASE.
 - Require hosted performance benchmarks before publication. Include benchmark results in the GitHub release and documentation. Available since NEXT_RELEASE.

@@ -31,6 +31,7 @@ import { withFencedFileLocks } from "../../../src/intelligence/mutation/locks.ts
 import { mutationTransactionLockPath } from "../../../src/intelligence/mutation/service.ts";
 import {
   currentWorkspace,
+  currentWorkspaceWorktreeFilter,
   discoverGitWorkspace,
   legacyStorageDomain,
   WorkspaceRegistry,
@@ -217,6 +218,107 @@ test("simultaneous linked-worktree requests read and mutate only their checkout"
   expect(await readFile(mainPath, "utf8")).toBe("main-updated\n");
   expect(await readFile(linkedPath, "utf8")).toBe("linked-updated\n");
 });
+
+test.each([false, true])(
+  "isolates linked checkouts with a nested layout of %s",
+  async (nested) => {
+    const parent = await temporary("ast-mcp-worktree-generation-");
+    const main = path.join(parent, "main");
+    const linked = path.join(nested ? main : parent, "linked");
+    await mkdir(main);
+    await git(main, ["init", "-b", "main"]);
+    await writeFile(path.join(main, "same.txt"), "base\n");
+    await git(main, ["add", "same.txt"]);
+    await git(main, ["commit", "-m", "base"]);
+    await git(main, ["worktree", "add", "-b", "feature", linked]);
+
+    const registry = new WorkspaceRegistry();
+    const [first, second] = await Promise.all([
+      registry.open({ configurationGeneration: 1, directory: main }),
+      registry.open({ configurationGeneration: 1, directory: linked }),
+    ]);
+    expect(first.selectedRevision.resolvedCommitOid).toBe(
+      second.selectedRevision.resolvedCommitOid,
+    );
+    expect(first.workspaceId).not.toBe(second.workspaceId);
+    expect(first.dirtyOverlayId).toBeNull();
+    const filter = withWorkspaceContext(first, () => {
+      const pending = currentWorkspaceWorktreeFilter();
+      expect(currentWorkspaceWorktreeFilter()).toBe(pending);
+      return pending;
+    });
+    const nextFilter = withWorkspaceContext(
+      first,
+      currentWorkspaceWorktreeFilter,
+    );
+    expect(nextFilter).not.toBe(filter);
+    expect((await nextFilter)?.(await realpath(linked))).toBe(nested);
+    expect(
+      await registry.selectDirectory(
+        [main, linked],
+        [path.join(linked, "same.txt")],
+      ),
+    ).toBe(await realpath(linked));
+    if (nested) {
+      expect(
+        await registry.selectDirectory([main], [path.join(linked, "same.txt")]),
+      ).toBe(await realpath(linked));
+      await expect(
+        registry.selectDirectory(
+          [main],
+          [path.join(main, "same.txt"), path.join(linked, "same.txt")],
+        ),
+      ).rejects.toMatchObject({ code: "workspace_ambiguous" });
+      const execute = configuredExecution(serverForRoot(main));
+      const routed = await execute(
+        { file: path.join(linked, "same.txt") },
+        () => Promise.resolve(currentWorkspace()),
+        undefined,
+        "map",
+      );
+      expect(routed?.checkoutRoot).toBe(await realpath(linked));
+    } else {
+      await expect(
+        registry.selectDirectory([main], [path.join(linked, "same.txt")]),
+      ).rejects.toMatchObject({ code: "workspace_mismatch" });
+    }
+    await writeFile(path.join(linked, "same.txt"), "changed\n");
+    await writeFile(path.join(linked, "untracked.txt"), "linked only\n");
+    const edited = await registry.get(second.selectionWorkspaceId!);
+    expect(edited.dirtyOverlayId).not.toBeNull();
+    await git(linked, ["add", "same.txt"]);
+    await git(linked, ["commit", "-m", "linked commit"]);
+    await git(linked, ["switch", "-c", "another-branch"]);
+    const committed = await registry.get(second.selectionWorkspaceId!);
+    expect(committed.selectionWorkspaceId).toBe(second.selectionWorkspaceId);
+    expect(committed.selectedRevision.revisionId).not.toBe(
+      second.selectedRevision.revisionId,
+    );
+    expect(committed.git.branch).toBe("another-branch");
+    expect(
+      (await registry.status(first.selectionWorkspaceId!)).selected,
+    ).toMatchObject({
+      workspaceId: first.workspaceId,
+      configurationGeneration: first.configurationGeneration,
+      dirtyOverlayId: null,
+      workingState: { dirty: false },
+    });
+    await expect(
+      registry.validateRequestPaths(first, [path.join(linked, "same.txt")]),
+    ).rejects.toMatchObject({ code: "workspace_mismatch" });
+    if (nested)
+      await expect(
+        registry.validateRequestPaths(first, ["linked/same.txt"]),
+      ).rejects.toMatchObject({ code: "workspace_mismatch" });
+    await withConfig(hermeticConfig(main), () =>
+      withWorkspaceContext(first, async () => {
+        await expect(
+          resolveWritablePath(path.join(linked, "same.txt"), "read"),
+        ).rejects.toThrow();
+      }),
+    );
+  },
+);
 
 test("local execution preserves direct-test configuration compatibility", async () => {
   const root = await temporary("ast-mcp-workspace-local-execution-");
@@ -437,7 +539,7 @@ test("a different requested revision keeps its explicit checkout and storage", a
   expect(overridden?.workspaceId).not.toBe(workspace.workspaceId);
 });
 
-test("a repeated moving selector cannot retarget an explicit workspace", async () => {
+test("an explicit working selection follows HEAD during request dispatch", async () => {
   const root = await temporary("ast-mcp-workspace-moved-selector-");
   await git(root, ["init", "-b", "main"]);
   await git(root, ["commit", "--allow-empty", "-m", "original"]);
@@ -454,18 +556,18 @@ test("a repeated moving selector cannot retarget an explicit workspace", async (
     await git(root, ["commit", "--allow-empty", "-m", "new-head"]);
     return open(options);
   };
-  const operation = async () => {
-    throw new Error("The moved selector reached dispatch");
-  };
-  await expect(
-    execute(
-      { workspaceId: workspace.workspaceId, revision: { kind: "working" } },
-      operation,
-    ),
-  ).rejects.toMatchObject({
-    code: "workspace_mismatch",
-    suggestedNextCall: "workspace_open",
-  });
+  const updated = await execute(
+    {
+      workspaceId: workspace.selectionWorkspaceId!,
+      revision: { kind: "working" },
+    },
+    async () => currentWorkspace(),
+  );
+  expect(updated?.selectionWorkspaceId).toBe(workspace.selectionWorkspaceId);
+  expect(updated?.selectedRevision.resolvedCommitOid).toBe(
+    await git(root, ["rev-parse", "HEAD"]),
+  );
+  expect(updated?.workspaceId).not.toBe(workspace.workspaceId);
 });
 
 test("workspace_open without client roots uses explicit v2 host authorization", async () => {

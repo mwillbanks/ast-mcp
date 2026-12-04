@@ -6,6 +6,7 @@ import { currentConfig, withResolvedConfig } from "../config";
 import {
   assertWorkspaceWritable,
   currentWorkspace,
+  currentWorkspaceWorktreeFilter,
 } from "../intelligence/workspace/index.ts";
 import {
   assertPolicy,
@@ -325,6 +326,18 @@ async function resolvePath(
   const base = selected?.checkoutRoot ?? (roots[0] as string);
   assertPublicPath(path.resolve(base, filePath), roots);
   const resolved = await canonicalCandidate(filePath, base);
+  const nested = await currentWorkspaceWorktreeFilter();
+  const assertCheckout = (candidate: string) => {
+    if (nested?.(candidate))
+      throw Object.assign(
+        new Error("Path belongs to another linked checkout"),
+        {
+          code: "workspace_mismatch",
+          retryable: false,
+        },
+      );
+  };
+  assertCheckout(resolved);
   assertPublicPath(resolved, roots);
   assertWithinBoundary(
     resolved,
@@ -338,6 +351,7 @@ async function resolvePath(
   if (!metadata?.isSymbolicLink()) {
     if (process.platform !== "win32" || !metadata) return resolved;
     const canonical = await realpath(resolved);
+    assertCheckout(canonical);
     assertPublicPath(canonical, roots);
     assertWithinBoundary(
       canonical,
@@ -348,7 +362,7 @@ async function resolvePath(
     enforcePolicy(config, evaluatePolicy(config, canonical, operation));
     return canonical;
   }
-  return resolvedSymlinkTarget({
+  const target = await resolvedSymlinkTarget({
     allowAnyPath,
     boundary,
     config,
@@ -358,6 +372,8 @@ async function resolvePath(
     resolved,
     roots,
   });
+  assertCheckout(target);
+  return target;
 }
 
 export async function resolveWritablePath(

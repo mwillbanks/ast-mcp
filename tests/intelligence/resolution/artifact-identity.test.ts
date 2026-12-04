@@ -8,16 +8,10 @@ import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 
-import {
-  createRepositoryId,
-  createRevisionId,
-  createStorageDomainId,
-  createWorkspaceId,
-} from "../../../src/intelligence/contracts/index.ts";
 import { refreshMutationIntelligence } from "../../../src/intelligence/mutation/freshness.ts";
 import { LanceIntelligenceStore } from "../../../src/intelligence/storage/store.ts";
 import {
-  type WorkspaceHandle,
+  WorkspaceRegistry,
   withWorkspaceContext,
 } from "../../../src/intelligence/workspace/index.ts";
 
@@ -37,72 +31,25 @@ afterEach(async () => {
   );
 });
 
-function workspace(
-  checkoutRoot: string,
-  commonGitDirectory: string,
-  storagePath: string,
-  commitOid: string,
-): WorkspaceHandle {
-  const placement = { kind: "explicit" as const, path: storagePath };
-  const storageDomainId = createStorageDomainId({
-    engine: "lancedb",
-    placement,
-    pool: "shared",
-    storagePath,
-  });
-  const repositoryId = createRepositoryId({
-    canonicalGitCommonDirectory: commonGitDirectory,
-  });
-  const selector = { kind: "working" as const };
-  const revisionId = createRevisionId({
-    repositoryId,
-    resolvedCommitOid: commitOid,
-    selector,
-  });
-  const workspaceId = createWorkspaceId({
-    canonicalCheckoutRoot: checkoutRoot,
-    configurationGeneration: 1,
-    dirtyOverlayId: null,
-    repositoryId,
-    revisionId,
-    storageDomainId,
-  });
-  return {
-    canonicalRootAnchor: checkoutRoot,
-    checkoutRoot,
-    configurationGeneration: 1,
-    dirtyOverlayId: null,
-    git: {
-      branch: "main",
-      checkoutRoot,
-      commonGitDirectory,
-      gitDirectory: commonGitDirectory,
-      headOid: commitOid,
-      isGit: false,
-      isLinkedWorktree: false,
-      repositoryRoot: checkoutRoot,
+async function git(root: string, ...args: string[]): Promise<void> {
+  const child = Bun.spawn(["git", "-C", root, ...args], {
+    env: {
+      ...process.env,
+      GIT_AUTHOR_NAME: "Test",
+      GIT_AUTHOR_EMAIL: "test@example.com",
+      GIT_COMMITTER_NAME: "Test",
+      GIT_COMMITTER_EMAIL: "test@example.com",
+      GIT_AUTHOR_DATE: "2026-09-11T00:00:00Z",
+      GIT_COMMITTER_DATE: "2026-09-11T00:00:00Z",
     },
-    openedAt: "2026-09-11T00:00:00.000Z",
-    repositoryId,
-    repositoryRoot: checkoutRoot,
-    schemaVersion: "ast-mcp.intelligence.v1",
-    selectedRevision: {
-      readOnly: false,
-      resolvedCommitOid: commitOid,
-      revisionId,
-      selector,
-    },
-    storageDomain: {
-      domainId: storageDomainId,
-      engine: "lancedb",
-      placement,
-      pool: "shared",
-      schemaVersion: "ast-mcp.intelligence.v1",
-      storagePath,
-    },
-    workspaceId,
-    writeEligibility: { eligible: true },
-  };
+    stderr: "pipe",
+    stdout: "ignore",
+  });
+  const [code, stderr] = await Promise.all([
+    child.exited,
+    new Response(child.stderr).text(),
+  ]);
+  if (code !== 0) throw new Error(stderr);
 }
 
 test("keeps resolved artifacts immutable across repositories and revisions", async () => {
@@ -121,24 +68,20 @@ test("keeps resolved artifacts immutable across repositories and revisions", asy
     writeFile(path.join(secondRoot, "shared.ts"), "export const shared = 1;\n"),
   ]);
 
-  const firstRevision = workspace(
-    firstRoot,
-    firstGit,
-    storagePath,
-    "a".repeat(40),
-  );
-  const secondRepository = workspace(
-    secondRoot,
-    secondGit,
-    storagePath,
-    "a".repeat(40),
-  );
-  const secondRevision = workspace(
-    firstRoot,
-    firstGit,
-    storagePath,
-    "b".repeat(40),
-  );
+  for (const checkout of [firstRoot, secondRoot]) {
+    await git(checkout, "init", "-b", "main");
+    await git(checkout, "add", "shared.ts");
+    await git(checkout, "commit", "-m", "initial");
+  }
+  const registry = new WorkspaceRegistry();
+  const open = (directory: string) =>
+    registry.open({
+      configurationGeneration: 1,
+      directory,
+      storage: { kind: "explicit", path: storagePath },
+    });
+  const firstRevision = await open(firstRoot);
+  const secondRepository = await open(secondRoot);
   const store = await LanceIntelligenceStore.open(firstRevision.storageDomain);
   try {
     await withWorkspaceContext(firstRevision, () =>
@@ -160,6 +103,12 @@ test("keeps resolved artifacts immutable across repositories and revisions", asy
     await writeFile(
       path.join(firstRoot, "unrelated.ts"),
       "export const unrelated = 2;\n",
+    );
+    await git(firstRoot, "add", "unrelated.ts");
+    await git(firstRoot, "commit", "-m", "add unrelated source");
+    const secondRevision = await open(firstRoot);
+    expect(secondRevision.selectedRevision.revisionId).not.toBe(
+      firstRevision.selectedRevision.revisionId,
     );
     await withWorkspaceContext(secondRevision, () =>
       refreshMutationIntelligence({ store, workspace: secondRevision }),

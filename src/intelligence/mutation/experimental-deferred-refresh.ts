@@ -1,7 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { constants, type Stats } from "node:fs";
 import { lstat, open, rename, unlink } from "node:fs/promises";
+import { platform } from "node:os";
 import path from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 
 import { z } from "zod";
 
@@ -184,6 +186,25 @@ async function removeTemporary(file: string): Promise<void> {
   });
 }
 
+async function replaceMarker(temporary: string, file: string): Promise<void> {
+  // Windows can deny replacing the marker while a reader has it open.
+  for (const retryDelay of [10, 20, 40, undefined]) {
+    try {
+      await rename(temporary, file);
+      return;
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (
+        retryDelay === undefined ||
+        platform() !== "win32" ||
+        (code !== "EPERM" && code !== "EACCES")
+      )
+        throw error;
+      await delay(retryDelay);
+    }
+  }
+}
+
 /** Call with the checkout lease held. The marker survives an interrupted source write. */
 async function writeMarker(
   { directory, file }: MarkerLocation,
@@ -200,7 +221,7 @@ async function writeMarker(
     } finally {
       await handle.close();
     }
-    await rename(temporary, file);
+    await replaceMarker(temporary, file);
     await syncDirectory(directory);
     if (firstWrite) await syncDirectory(path.dirname(directory));
   } catch (error) {
@@ -311,10 +332,36 @@ export async function markRefreshReady(
 }
 
 /** Publish a clean epoch only after the matching refresh commits under the lease. */
+export function hasRefreshContentFingerprint(epoch: string): boolean {
+  return epoch[14] === "8";
+}
+
+export function refreshContentEpoch(
+  generationId: string,
+  contentFingerprint: string,
+): string {
+  // Keep the v1 marker wire shape. A UUIDv8 binds an immutable publication to
+  // its non-Git content, while pending and legacy epochs remain random UUIDv4.
+  const digest = sha256(
+    "ast-mcp.refresh-content-epoch.v1\0" +
+      generationId +
+      "\0" +
+      contentFingerprint,
+  );
+  return [
+    digest.slice(0, 8),
+    digest.slice(8, 12),
+    "8" + digest.slice(13, 16),
+    "8" + digest.slice(17, 20),
+    digest.slice(20, 32),
+  ].join("-");
+}
+
 export async function markRefreshPublished(
   transactionPath: string,
   expectedEpoch: string,
   publishedGenerationId: string,
+  contentFingerprint?: string,
 ): Promise<void> {
   const location = await markerLocation(transactionPath);
   const state = await readMarker(location);
@@ -330,7 +377,9 @@ export async function markRefreshPublished(
     location,
     encodeMarker({
       kind: "clean",
-      epoch: randomUUID(),
+      epoch: contentFingerprint
+        ? refreshContentEpoch(publishedGenerationId, contentFingerprint)
+        : randomUUID(),
       ...(state.journal && { journal: state.journal }),
       publishedGenerationId,
       scope: state.scope,

@@ -91,7 +91,7 @@ test("new worktrees have separate local storage and ignore reserved checkout sta
     );
     await mkdir(packs, { recursive: true });
     await writeFile(path.join(packs, "not-source.ts"), "export {};");
-    const clean = await registry.status(secondary.workspaceId);
+    const clean = await registry.status(secondary.selectionWorkspaceId!);
     expect(clean.selected?.workingState.dirty).toBe(false);
     await writeFile(
       path.join(secondary.checkoutRoot, "source.ts"),
@@ -99,8 +99,10 @@ test("new worktrees have separate local storage and ignore reserved checkout sta
     );
     await expect(registry.get(secondary.workspaceId)).rejects.toMatchObject({
       code: "workspace_mismatch",
-      details: { drift: ["dirtyOverlayId"] },
     });
+    const dirty = await registry.get(secondary.selectionWorkspaceId!);
+    expect(dirty.dirtyOverlayId).not.toBeNull();
+    expect(dirty.workspaceId).not.toBe(secondary.workspaceId);
   });
 });
 
@@ -459,24 +461,53 @@ test("an explicit legacy working workspace can read a commit in its preferred do
       expect(commit?.writeEligibility.eligible).toBe(false);
       expect(commit?.storageDomain).toEqual(initial.storageDomain);
 
+      await writeFile(
+        path.join(linked, "value.ts"),
+        "export const value = 2;\n",
+      );
+      const edited = await execute(
+        { workspaceId: working.selectionWorkspaceId },
+        selected,
+        undefined,
+        "map",
+      );
+      if (!edited)
+        throw new Error("Fixture did not select the edited workspace");
+      expect(edited.storageDomain).toEqual(legacy);
+      expect(edited.workspaceId).not.toBe(workspaceId);
+      const preferredWorkspaceId = createWorkspaceId({
+        canonicalCheckoutRoot: edited.checkoutRoot,
+        configurationGeneration: edited.configurationGeneration,
+        dirtyOverlayId: edited.dirtyOverlayId,
+        repositoryId: edited.repositoryId,
+        revisionId: edited.selectedRevision.revisionId,
+        storageDomainId: initial.storageDomain.domainId,
+      });
+
       const preferredStore = await LanceIntelligenceStore.open(
         initial.storageDomain,
       );
       try {
         await preferredStore.publish({
           manifestArtifactId: createIdentity("revision-manifest", {
-            workspaceId: initial.workspaceId,
+            workspaceId: preferredWorkspaceId,
           }),
-          revisionId: initial.selectedRevision.revisionId,
-          workspaceId: initial.workspaceId,
+          revisionId: edited.selectedRevision.revisionId,
+          workspaceId: preferredWorkspaceId,
         });
       } finally {
         await preferredStore.shutdownCoordinator();
       }
       await expect(
-        execute({ workspaceId }, selected, undefined, "map"),
+        execute(
+          { workspaceId: working.selectionWorkspaceId },
+          selected,
+          undefined,
+          "map",
+        ),
       ).rejects.toMatchObject({
         code: "workspace_mismatch",
+        details: { drift: ["storageDomainId"] },
       });
     } finally {
       await legacyStore.shutdownCoordinator();

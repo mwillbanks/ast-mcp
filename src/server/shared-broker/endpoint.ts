@@ -4,6 +4,7 @@ import { closeSync, constants, openSync, type Stats } from "node:fs";
 import { lstat, mkdir, open, realpath, rename, unlink } from "node:fs/promises";
 import path from "node:path";
 
+import { localCoordinationRoot } from "../../runtime/local-coordination-root.ts";
 import {
   macPathHasNoAcl,
   macVolumeEnforcesOwnership,
@@ -66,7 +67,7 @@ export async function brokerDirectory(
   installationKey: string,
 ): Promise<string> {
   const hash = createHash("sha256").update(installationKey).digest("hex");
-  const parent = await realpath("/tmp");
+  const parent = await realpath(await localCoordinationRoot());
   const info = await lstat(parent);
   const sharedWritable = (info.mode & 0o022) !== 0;
   if (

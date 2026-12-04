@@ -167,9 +167,12 @@ export async function exerciseModernWorkspaceHttp(
   expect(await readFile(path.join(fixture, "modern.txt"), "utf8")).toBe(
     "updated\n",
   );
-  const drifted = await call(second, "workspace_status", { workspaceId });
-  expect(drifted.isError).toBeTrue();
-  expect(JSON.stringify(drifted)).toContain("workspace");
+  const edited = await call(second, "workspace_status", { workspaceId });
+  expect(edited.isError, JSON.stringify(edited)).not.toBeTrue();
+  const before = opened.structuredContent.data.workspace;
+  const after = edited.structuredContent.data.workspaces[0];
+  expect(after.workspaceId).toBe(before.workspaceId);
+  expect(after.generationWorkspaceId).not.toBe(before.generationWorkspaceId);
   expect((await second("skills/list")).result.skills[0].uri).toBe(SKILL_URI);
 }
 

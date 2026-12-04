@@ -198,7 +198,7 @@ type StatusResult = {
       generation: number;
       projectRoot: string;
       sources: { project?: string };
-      selectedWorkspace: { workspaceId: string };
+      selectedWorkspace: { workspaceId: string; generationWorkspaceId: string };
     };
     error?: { code: string };
   };
@@ -286,6 +286,10 @@ for (const selection of [
         );
         expect(
           status.structuredContent?.data?.selectedWorkspace.workspaceId,
+        ).toBe(workspace.selectionWorkspaceId ?? workspace.workspaceId);
+        expect(
+          status.structuredContent?.data?.selectedWorkspace
+            .generationWorkspaceId,
         ).toBe(workspace.workspaceId);
         process.env.AST_MCP_EMBEDDING_MODEL = "changed/model";
         const stale = await workspaceConfigurationStatus(

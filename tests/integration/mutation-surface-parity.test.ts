@@ -97,7 +97,8 @@ test.each([25, 26, 50])(
       await git(root, "init", "-b", "main");
       await git(root, "add", ".");
       await git(root, "commit", "-m", "fixture");
-      const workspace = await new WorkspaceRegistry().open({
+      const registry = new WorkspaceRegistry();
+      const workspace = await registry.open({
         configurationGeneration: 1,
         directory: root,
         storage: { kind: "explicit", path: storagePath },
@@ -140,10 +141,19 @@ test.each([25, 26, 50])(
           .map((item) => path.basename(item.destination))
           .sort(),
       );
-      const moved = await store.latestGeneration(workspace.workspaceId);
+      const currentWorkspace = () =>
+        registry.get(workspace.selectionWorkspaceId!);
+      const movedWorkspace = await currentWorkspace();
+      expect(movedWorkspace.selectionWorkspaceId).toBe(
+        workspace.selectionWorkspaceId,
+      );
+      expect(movedWorkspace.workspaceId).not.toBe(workspace.workspaceId);
+      const moved = await store.latestGeneration(movedWorkspace.workspaceId);
+      expect(moved).not.toBeNull();
       expect(moved?.generationId).not.toBe(initial.generationId);
       async function members() {
-        const generation = await store!.latestGeneration(workspace.workspaceId);
+        const current = await currentWorkspace();
+        const generation = await store!.latestGeneration(current.workspaceId);
         expect(generation).not.toBeNull();
         const manifest = (await store!.rows("revision_manifests")).find(
           (row) => row.artifact_id === generation!.manifestArtifactId,

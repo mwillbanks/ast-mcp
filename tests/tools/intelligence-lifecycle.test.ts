@@ -9,6 +9,8 @@ import {
 } from "../../src/intelligence/workspace/context.ts";
 import type { ConfiguredExecution } from "../../src/tools/configured.ts";
 import registerIntelligenceTools, {
+  GenerateInputSchema,
+  GraphDiffInputSchema,
   type IntelligenceToolService,
 } from "../../src/tools/intelligence.ts";
 
@@ -71,51 +73,43 @@ test("generation and graph diff handlers preserve dependency failures", async ()
   const workspace = {
     workspaceId: "workspace:v1:" + "a".repeat(64),
   } as WorkspaceHandle;
-  for (const registryAvailable of [false, true]) {
-    const handlers = new Map<string, Handler>();
-    const server = {
-      registerTool(name: string, _definition: unknown, handler: Handler) {
-        handlers.set(name, handler);
+  const handlers = new Map<string, Handler>();
+  const server = {
+    registerTool(name: string, _definition: unknown, handler: Handler) {
+      handlers.set(name, handler);
+    },
+  } as unknown as McpServer;
+  const execute: ConfiguredExecution = async (_input, operation) =>
+    withWorkspaceContext(workspace, operation);
+  const service = new Proxy(
+    {},
+    {
+      get: () => async () => {
+        throw new Error("provider unavailable");
       },
-    } as unknown as McpServer;
-    const execute = Object.assign(
-      async <T>(_input: unknown, operation: () => Promise<T>) =>
-        withWorkspaceContext(workspace, operation),
-      registryAvailable
-        ? { workspaceRegistry: { get: async () => workspace } }
-        : {},
-    ) as ConfiguredExecution;
-    const service = new Proxy(
-      {},
-      {
-        get: () => async () => {
-          throw new Error("provider unavailable");
-        },
-      },
-    ) as IntelligenceToolService;
-    registerIntelligenceTools(server, execute, service);
-    const diff = await handlers.get("graph_diff")!(
-      {
-        base: { workspaceId: workspace.workspaceId },
-        target: { workspaceId: workspace.workspaceId },
-      },
-      {},
-    );
-    expect(diff.isError).toBe(true);
-    expect(diff.structuredContent).toMatchObject({
-      ok: false,
-      error: {
-        message: registryAvailable
-          ? "provider unavailable"
-          : "Workspace registry is unavailable",
-      },
-    });
-    const generated = await handlers.get("generate")!(
-      { workspaceId: workspace.workspaceId },
-      {},
-    );
-    expect(generated.isError).toBe(true);
-    expect(generated.structuredContent).toMatchObject({
+    },
+  ) as IntelligenceToolService;
+  registerIntelligenceTools(server, execute, service);
+  const selection = {
+    generationId: "generation:v1:" + "b".repeat(64),
+    workspaceId: workspace.workspaceId,
+  };
+  const diff = await handlers.get("graph_diff")!(
+    GraphDiffInputSchema.parse({ base: selection, target: selection }),
+    {},
+  );
+  const generated = await handlers.get("generate")!(
+    GenerateInputSchema.parse({
+      allowedCorpusArtifactIds: [],
+      evidence: [],
+      prompt: "Explain the selected evidence.",
+      workspaceId: workspace.workspaceId,
+    }),
+    {},
+  );
+  for (const result of [diff, generated]) {
+    expect(result.isError).toBe(true);
+    expect(result.structuredContent).toMatchObject({
       ok: false,
       error: { message: "provider unavailable" },
     });

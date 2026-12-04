@@ -1,6 +1,8 @@
 import { lstat, readdir, realpath, stat } from "node:fs/promises";
 import path from "node:path";
 
+import { pathWithin } from "./path-utils.ts";
+
 const cache = new Map<string, { fingerprint: string; paths: string[] }>();
 
 export function clearGitWorktreeCache(): void {
@@ -182,4 +184,15 @@ export async function linkedWorktrees(root: string): Promise<string[]> {
   ]);
   cache.set(commonDir, { fingerprint, paths });
   return paths;
+}
+
+/** Match another registered checkout nested inside the selected checkout. */
+export async function nestedWorktreeFilter(checkoutRoot: string) {
+  const nested = (await linkedWorktrees(checkoutRoot)).filter(
+    (root) => root !== checkoutRoot && pathWithin(checkoutRoot, root),
+  );
+  return (candidate: string) => {
+    const absolute = path.resolve(checkoutRoot, candidate);
+    return nested.some((root) => pathWithin(root, absolute));
+  };
 }

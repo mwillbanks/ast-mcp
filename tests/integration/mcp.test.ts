@@ -442,6 +442,14 @@ model = "fixture/model"
       name: "index",
     });
     expect(indexed.isError).not.toBeTrue();
+    const retrieved = await client.callTool({
+      arguments: { query: "sample", semantic: false, workspaceId },
+      name: "retrieve",
+    });
+    expect(retrieved.isError).not.toBeTrue();
+    const scope = (
+      retrieved.structuredContent as { data: { scope: Record<string, string> } }
+    ).data.scope;
     const generationArguments = {
       allowedCorpusArtifactIds: ["artifact-1"],
       evidence: [
@@ -455,6 +463,7 @@ model = "fixture/model"
             start: { column: 0, line: 0 },
             startByte: 0,
           },
+          scope,
           text: "Supported",
         },
       ],
@@ -472,25 +481,7 @@ model = "fixture/model"
     expect(samplingCalls).toBe(0);
 
     const generated = await client.callTool({
-      arguments: {
-        allowedCorpusArtifactIds: ["artifact-1"],
-        evidence: [
-          {
-            artifactId: "artifact-1",
-            entityId: "entity-1",
-            path: "sample.ts",
-            range: {
-              end: { column: 9, line: 0 },
-              endByte: 9,
-              start: { column: 0, line: 0 },
-              startByte: 0,
-            },
-            text: "Supported",
-          },
-        ],
-        prompt: "Answer from evidence",
-        workspaceId,
-      },
+      arguments: generationArguments,
       name: "generate",
     });
     expect(generated.isError).not.toBeTrue();
