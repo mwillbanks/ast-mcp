@@ -1,17 +1,17 @@
 # Changelog
 
-## NEXT_RELEASE
+## 0.9.2
 
-- Keep workspace selections stable as the selected checkout changes. Isolate linked-worktree overlays and index generations, and bind evidence and preview receipts to content generations. Fixes #92. Available since NEXT_RELEASE.
-- Store macOS mutation leases and broker state in the private per-user temporary directory. Recover a broken lease connection once and return actionable typed errors. Fixes #91. Available since NEXT_RELEASE.
-- Bundle Bun 1.4.5 in compiled builds, remove the package Bun engine minimums, and refresh runtime and website dependencies. Available since NEXT_RELEASE.
-- Send telemetry to PostHog Capture V1 using the operational event allowlist and existing opt-out controls. Available since NEXT_RELEASE.
-- Require hosted performance benchmarks before publication. Include benchmark results in the GitHub release and documentation. Available since NEXT_RELEASE.
-- Highlight the selected tool or subsection when opening a documentation link to a heading. Available since NEXT_RELEASE.
-- Cut the context agents spend on each tool call. Clients on MCP 2025-06-18 or later receive structured content only, without a duplicate text copy. Older clients receive text only, and `tools/list` omits `outputSchema` for them. Error results keep both payloads. Available since NEXT_RELEASE.
-- Return compact `file_patch` results. Every result, including a receipt commit, reports `changedLines` with exact `added`, `removed`, and `startLine` counts. The unified diff is returned only when an entry sets `diff: true`. Available since NEXT_RELEASE.
-- Shrink the managed agent bootstrap. Agents load the skill once and do not reload it after context compaction while the block stays visible. Each reference loads only when its trigger occurs, and call shapes remove schema lookups. Available since NEXT_RELEASE.
-- Verify receipt commits against the source hash recorded at preview. Available since NEXT_RELEASE.
+- Keep workspace selections stable as the selected checkout changes. Isolate linked-worktree overlays and index generations, and bind evidence and preview receipts to content generations. Fixes #92. Available since 0.9.2.
+- Store macOS mutation leases and broker state in the private per-user temporary directory. Recover a broken lease connection once and return actionable typed errors. Fixes #91. Available since 0.9.2.
+- Bundle Bun 1.4.5 in compiled builds, remove the package Bun engine minimums, and refresh runtime and website dependencies. Available since 0.9.2.
+- Send telemetry to PostHog Capture V1 using the operational event allowlist and existing opt-out controls. Available since 0.9.2.
+- Require hosted performance benchmarks before publication. Include benchmark results in the GitHub release and documentation. Available since 0.9.2.
+- Highlight the selected tool or subsection when opening a documentation link to a heading. Available since 0.9.2.
+- Cut the context agents spend on each tool call. Clients on MCP 2025-06-18 or later receive structured content only, without a duplicate text copy. Older clients receive text only, and `tools/list` omits `outputSchema` for them. Error results keep both payloads. Available since 0.9.2.
+- Return compact `file_patch` results. Every result, including a receipt commit, reports `changedLines` with exact `added`, `removed`, and `startLine` counts. The unified diff is returned only when an entry sets `diff: true`. Available since 0.9.2.
+- Shrink the managed agent bootstrap. Agents load the skill once and do not reload it after context compaction while the block stays visible. Each reference loads only when its trigger occurs, and call shapes remove schema lookups. Available since 0.9.2.
+- Verify receipt commits against the source hash recorded at preview. Available since 0.9.2.
 
 ## 0.9.1
 
