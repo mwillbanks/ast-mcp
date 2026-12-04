@@ -58,6 +58,7 @@ import {
   discoverGitWorkspace,
   gitDirtyOverlayId,
   resolveRevision,
+  withWorkspaceGitContext,
 } from "../intelligence/workspace/git.ts";
 import type { ConfiguredExecution } from "./configured.ts";
 import { IntelligenceOutputSchemas } from "./intelligence-output.ts";
@@ -362,19 +363,24 @@ function indexRefreshPending() {
 
 async function workingContent(
   workspace: WorkspaceHandle,
+  signal?: AbortSignal,
 ): Promise<string | null> {
   if (workspace.selectedRevision.selector.kind !== "working") return null;
-  const git = await discoverGitWorkspace(workspace.checkoutRoot);
-  const revision = await resolveRevision(git, workspace.repositoryId, {
-    kind: "working",
+  return withWorkspaceGitContext({ signal }, async () => {
+    signal?.throwIfAborted();
+    const git = await discoverGitWorkspace(workspace.checkoutRoot);
+    const revision = await resolveRevision(git, workspace.repositoryId, {
+      kind: "working",
+    });
+    const overlay = await gitDirtyOverlayId(
+      git,
+      workspace.repositoryId,
+      revision.revisionId,
+      workspace.storageDomain.storagePath,
+    );
+    signal?.throwIfAborted();
+    return JSON.stringify([revision.revisionId, overlay]);
   });
-  const overlay = await gitDirtyOverlayId(
-    git,
-    workspace.repositoryId,
-    revision.revisionId,
-    workspace.storageDomain.storagePath,
-  );
-  return JSON.stringify([revision.revisionId, overlay]);
 }
 
 async function withIndexRead<T extends object>(
@@ -383,7 +389,7 @@ async function withIndexRead<T extends object>(
   operation: (generationId?: string, remainingMs?: number) => Promise<T>,
 ): Promise<T> {
   signal?.throwIfAborted();
-  const content = await workingContent(workspace);
+  const content = await workingContent(workspace, signal);
   const selectedContent =
     workspace.selectedRevision.selector.kind === "working"
       ? JSON.stringify([
@@ -414,7 +420,7 @@ async function withIndexRead<T extends object>(
     throw indexRefreshPending();
   if (workspace.selectedRevision.selector.kind !== "working") return result;
   const after = await observeMutationIndex(workspace, undefined, signal);
-  const contentChanged = content !== (await workingContent(workspace));
+  const contentChanged = content !== (await workingContent(workspace, signal));
   if (
     !before.pending &&
     !after.pending &&

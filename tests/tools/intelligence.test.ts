@@ -22,6 +22,7 @@ import {
   type WorkspaceHandle,
   withWorkspaceContext,
 } from "../../src/intelligence/workspace/context.ts";
+import * as git from "../../src/intelligence/workspace/git.ts";
 import { WorkspaceRegistry } from "../../src/intelligence/workspace/registry.ts";
 import type { ConfiguredExecution } from "../../src/tools/configured.ts";
 import {
@@ -593,6 +594,38 @@ test.each([false, true])(
     }
   },
 );
+
+test("working index reads cancel Git freshness probes", async () => {
+  const working: WorkspaceHandle = {
+    ...workspace,
+    selectedRevision: {
+      ...workspace.selectedRevision,
+      selector: { kind: "working" },
+    },
+  };
+  const controller = new AbortController();
+  const cancelled = new Error("Cancelled during Git discovery");
+  const discover = spyOn(git, "discoverGitWorkspace").mockImplementation(
+    async (directory) => {
+      controller.abort(cancelled);
+      await git.runGitRaw(directory, ["status"], undefined, (signal) => {
+        expect(signal?.reason).toBe(cancelled);
+        signal?.throwIfAborted();
+      });
+      throw new Error("Cancelled Git discovery continued");
+    },
+  );
+  const service = createIntelligenceToolService();
+  try {
+    await expect(
+      service.indexStatus(working, undefined, controller.signal),
+    ).rejects.toBe(cancelled);
+    expect(discover).toHaveBeenCalledTimes(1);
+  } finally {
+    discover.mockRestore();
+    await service.close?.();
+  }
+});
 
 test("strict index status does not wait when source changes require explicit refresh", async () => {
   const time = createMockTime();

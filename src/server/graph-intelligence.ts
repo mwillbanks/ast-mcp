@@ -19,7 +19,8 @@ export async function createGraphIntelligence(
       return withResolvedConfig(config, () =>
         withWorkspaceContext(workspace, () =>
           withMutationIndexObserver(
-            (selected) => observe(selected, config),
+            (selected, resolvedConfig, signal) =>
+              observe(selected, resolvedConfig ?? config, signal),
             () => operation(service),
           ),
         ),

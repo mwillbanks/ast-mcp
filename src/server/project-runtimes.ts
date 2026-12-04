@@ -21,6 +21,7 @@ export interface GraphIntelligence {
 export type SharedMutationIndexObserver = (
   workspace: WorkspaceHandle,
   config: ResolvedConfig,
+  signal?: AbortSignal,
 ) => Promise<MutationIndexObservation>;
 
 export type GraphEntry = {
@@ -142,8 +143,10 @@ export class ProjectRuntimes {
       this.#use(workspace, (service) =>
         service.generate(input, workspace, dependencies, signal),
       ),
-    graphDiff: (input, base, target) =>
-      this.#use(base, (service) => service.graphDiff(input, base, target)),
+    graphDiff: (input, base, target, signal, targetConfig) =>
+      this.#use(base, (service) =>
+        service.graphDiff(input, base, target, signal, targetConfig),
+      ),
     graphExplain: (input, workspace, signal) =>
       this.#use(workspace, (service) =>
         service.graphExplain(input, workspace, signal),

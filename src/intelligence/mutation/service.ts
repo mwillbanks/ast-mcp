@@ -67,6 +67,7 @@ import {
 import {
   RefreshContentChanged,
   nonGitSourceFingerprint,
+  type IntelligenceRefreshDependencies,
   type MutationRefreshFinalizer,
   refreshMutationIntelligence,
 } from "./freshness.ts";
@@ -90,6 +91,34 @@ import type {
   MutationLifecycle,
   MutationRefreshResult,
 } from "./types.ts";
+
+async function withRefreshDispatcher<T>(
+  parsers: ParserWorkerPool,
+  operation: (
+    sources: Pick<
+      IntelligenceRefreshDependencies,
+      "analyze" | "parse" | "supports"
+    >,
+  ) => Promise<T>,
+): Promise<T> {
+  try {
+    const { IntelligenceSourceDispatcher } =
+      await import("../lifecycle/dispatcher.ts");
+    const parse = parsers.parse.bind(parsers);
+    const dispatcher = new IntelligenceSourceDispatcher({ parse });
+    try {
+      return await operation({
+        analyze: dispatcher.analyze.bind(dispatcher),
+        parse,
+        supports: dispatcher.supports.bind(dispatcher),
+      });
+    } finally {
+      await dispatcher.close();
+    }
+  } finally {
+    await parsers.close();
+  }
+}
 
 function errorCode(error: unknown): string {
   if (error && typeof error === "object" && "code" in error)
@@ -984,16 +1013,18 @@ export class LanceMutationLifecycle implements MutationLifecycle {
       ? AbortSignal.any([this.options.signal, timeout.signal])
       : timeout.signal;
     try {
-      const refresh = (store: LanceIntelligenceStore) =>
-        this.refresh({
-          parse: (request, options) => parsers.parse(request, options),
-          signal,
-          store,
-          workspace: this.workspace,
-        });
-      const result = await (this.store
-        ? refresh(this.store)
-        : withMutationStore(this.workspace, refresh));
+      const result = await withRefreshDispatcher(parsers, (sources) => {
+        const refresh = (store: LanceIntelligenceStore) =>
+          this.refresh({
+            ...sources,
+            signal,
+            store,
+            workspace: this.workspace,
+          });
+        return this.store
+          ? refresh(this.store)
+          : withMutationStore(this.workspace, refresh);
+      });
       signal.throwIfAborted();
       return result;
     } catch (error) {
@@ -1002,7 +1033,6 @@ export class LanceMutationLifecycle implements MutationLifecycle {
         : error;
     } finally {
       clearTimeout(timer);
-      await parsers.close();
     }
   }
 
@@ -1259,7 +1289,7 @@ async function withStagedRefresh(
   )
     throw refreshPendingError();
 
-  return operation(async (publish) => {
+  return operation(async (publish, nonGitFingerprint) => {
     // Hash working content outside the lease. The epoch fences managed
     // writes; external tools can still edit after this check.
     const afterContent = await readContent();
@@ -1291,7 +1321,11 @@ async function withStagedRefresh(
         options.signal?.throwIfAborted();
         claim.fence();
         await fence();
-        if (beforeContent !== afterContent) {
+        if (
+          beforeContent !== afterContent ||
+          (nonGitFingerprint !== undefined &&
+            nonGitFingerprint !== afterContent)
+        ) {
           // Advance the current epoch so the coalescer retries external edits.
           await markRefreshReady(transactionPath, pending.epoch);
           throw refreshPendingError();
@@ -1545,8 +1579,8 @@ function enqueueRefresh(
                 checkoutRoot: workspace.checkoutRoot,
               },
             });
-            try {
-              await withStagedRefresh(
+            await withRefreshDispatcher(parsers, (sources) =>
+              withStagedRefresh(
                 workspace,
                 transactionPath,
                 pending,
@@ -1556,19 +1590,16 @@ function enqueueRefresh(
                 (finalize) =>
                   withMutationStore(workspace, (store) =>
                     refreshMutationIntelligence({
+                      ...sources,
                       assertCurrent,
                       finalize,
-                      parse: (request, parserOptions) =>
-                        parsers.parse(request, parserOptions),
                       signal: options.signal,
                       store,
                       workspace,
                     }),
                   ),
-              );
-            } finally {
-              await parsers.close();
-            }
+              ),
+            );
           },
         );
       } catch (error) {
@@ -1632,6 +1663,8 @@ export interface MutationIndexObservation {
 
 type IndexReadRoute = (
   workspace: WorkspaceHandle,
+  resolvedConfig?: ResolvedConfig,
+  signal?: AbortSignal,
 ) => Promise<MutationIndexObservation>;
 const indexReadRoute = new AsyncLocalStorage<IndexReadRoute>();
 
@@ -1648,7 +1681,7 @@ export async function observeMutationIndex(
   signal?: AbortSignal,
 ): Promise<MutationIndexObservation> {
   const observer = indexReadRoute.getStore();
-  if (observer) return observer(workspace);
+  if (observer) return observer(workspace, resolvedConfig, signal);
   if (workspace.selectedRevision.selector.kind !== "working")
     return { pending: false };
   const transactionPath = await mutationTransactionLockPath(
@@ -1833,8 +1866,8 @@ export async function withDeferredIndexPublication(
       claim,
       config,
       (finalize) =>
-        operation(async (publish) => {
-          const publication = await finalize(publish);
+        operation(async (publish, nonGitFingerprint) => {
+          const publication = await finalize(publish, nonGitFingerprint);
           generationId = publication.generationId;
           return publication;
         }),

@@ -1002,12 +1002,16 @@ test("refresh cancels Git commands during the initial workspace probe", async ()
   });
 });
 
-test("a scheduled refresh retries pre-staging drift and publishes through the checkout fence", async () => {
+test("a scheduled refresh retries drift and publishes adapter-only sources", async () => {
   await withPublicationFixture(
     async ({ checkout, transaction, workspace, scheduled }) => {
       await writeFile(
         path.join(checkout, "source.ts"),
         "export const state = 1;\n",
+      );
+      await writeFile(
+        path.join(checkout, "view.vue"),
+        "<script>export const state = 1;</script>\n",
       );
       const initial = publication(workspace, "initial");
       await withDeferredIndexPublication(workspace, (finalize) =>
@@ -1046,8 +1050,57 @@ test("a scheduled refresh retries pre-staging drift and publishes through the ch
       expect(published?.epoch).not.toBe(pending.epoch);
       expect(published?.publishedGenerationId).toBeString();
       expect(published?.publishedGenerationId).not.toBe(initial.generationId);
+      const store = await LanceIntelligenceStore.open(workspace.storageDomain);
+      try {
+        const generation = await store.latestGeneration(workspace.workspaceId);
+        if (!generation) throw new Error("Missing deferred generation");
+        const [manifest] = await store.rows(
+          "revision_manifests",
+          `artifact_id = '${generation.manifestArtifactId}'`,
+        );
+        expect(
+          JSON.parse(String(manifest?.payload_json)).entries,
+        ).toContainEqual(expect.objectContaining({ path: "view.vue" }));
+      } finally {
+        await store.shutdownCoordinator();
+      }
     },
   );
+});
+
+test("non-Git refresh rejects source bytes replaced and restored during parsing", async () => {
+  await withPublicationFixture(async ({ checkout, transaction, workspace }) => {
+    const source = path.join(checkout, "source.ts");
+    const original = "export const state = 1;\n";
+    await writeFile(source, original);
+    const store = await LanceIntelligenceStore.open(workspace.storageDomain);
+    try {
+      await expect(
+        withDeferredIndexPublication(workspace, (finalize) =>
+          freshness.refreshMutationIntelligence({
+            finalize,
+            readSource: async (file) => {
+              if (file !== source) return readFile(file, "utf8");
+              await writeFile(file, "export const state = 2;\n");
+              const transient = await readFile(file, "utf8");
+              await writeFile(file, original);
+              return transient;
+            },
+            store,
+            workspace,
+          }),
+        ),
+      ).rejects.toMatchObject(pendingError);
+      expect(await readFile(source, "utf8")).toBe(original);
+      expect(await store.latestGeneration(workspace.workspaceId)).toBeNull();
+      expect(await markers.readRefreshState(transaction)).toMatchObject({
+        kind: "pending",
+        inFlight: false,
+      });
+    } finally {
+      await store.shutdownCoordinator();
+    }
+  });
 });
 
 test("non-Git publication needs a refresh after losing its runtime marker", async () => {

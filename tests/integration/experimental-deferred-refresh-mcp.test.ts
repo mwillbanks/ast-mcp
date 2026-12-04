@@ -98,24 +98,25 @@ async function runFixture(root: string, mode: FixtureMode): Promise<void> {
     const releaseStaged = Promise.withResolvers<void>();
     releases.push(releaseParse.resolve, releaseStaged.resolve);
     refreshSpy.mockImplementationOnce((input) => {
-      const { finalize, parse } = input;
+      const { analyze, finalize } = input;
       if (!finalize) throw new Error("Index refresh omitted publication fence");
-      if (pauseParse && !parse) throw new Error("Index refresh omitted parser");
+      if (pauseParse && !analyze)
+        throw new Error("Index refresh omitted source analysis");
       return refresh({
         ...input,
-        ...(pauseParse && parse
+        ...(pauseParse && analyze
           ? {
-              parse: async (...args: Parameters<typeof parse>) => {
+              analyze: async (...args: Parameters<typeof analyze>) => {
                 parsing.resolve();
                 await releaseParse.promise;
-                return parse(...args);
+                return analyze(...args);
               },
             }
           : {}),
-        async finalize(publish) {
+        async finalize(publish, nonGitFingerprint) {
           staged.resolve();
           await releaseStaged.promise;
-          return finalize(publish);
+          return finalize(publish, nonGitFingerprint);
         },
       });
     });

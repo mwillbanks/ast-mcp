@@ -2,7 +2,7 @@ import { readdir, realpath } from "node:fs/promises";
 import path from "node:path";
 
 import { nestedWorktreeFilter } from "../../runtime/git-worktrees.ts";
-import { sha256File } from "../../runtime/hash.ts";
+import { sha256 as sha256Content, sha256File } from "../../runtime/hash.ts";
 import { isTransactionLockArtifact } from "../../runtime/transaction-lock.ts";
 import {
   createIdentity,
@@ -149,20 +149,36 @@ async function repositoryFiles(
   return files;
 }
 
+type SourceDigests = [relativePath: string, digest: string][];
+
+function sourceInventoryFingerprint(sources: SourceDigests): string {
+  return sha256(
+    JSON.stringify(
+      sources.sort(([left], [right]) => {
+        const a = left.replaceAll("/", path.sep);
+        const b = right.replaceAll("/", path.sep);
+        return a < b ? -1 : a > b ? 1 : 0;
+      }),
+    ),
+  );
+}
+
 export async function nonGitSourceFingerprint(
   workspace: WorkspaceHandle,
   signal?: AbortSignal,
+  supports?: (filePath: string) => boolean,
 ): Promise<string> {
-  const { supportsIntelligenceSource } =
-    await import("../lifecycle/dispatcher.ts");
+  const supportsSource =
+    supports ??
+    (await import("../lifecycle/dispatcher.ts")).supportsIntelligenceSource;
   const files = await repositoryFiles(
     workspace.checkoutRoot,
     workspace.storageDomain.storagePath,
     signal,
   );
-  const sources: [string, string][] = [];
-  for (const file of files.sort()) {
-    if (!supportsIntelligenceSource(file)) continue;
+  const sources: SourceDigests = [];
+  for (const file of files) {
+    if (!supportsSource(file)) continue;
     try {
       sources.push([
         repositoryRelativePath(workspace, file),
@@ -175,7 +191,7 @@ export async function nonGitSourceFingerprint(
     }
   }
   throwIfRefreshAborted(signal);
-  return sha256(JSON.stringify(sources));
+  return sourceInventoryFingerprint(sources);
 }
 
 function uniqueRows(
@@ -434,6 +450,7 @@ async function selectedRevisionSources(
 
 export type MutationRefreshFinalizer = (
   publish: () => Promise<PublicationGeneration>,
+  nonGitFingerprint?: string,
 ) => Promise<PublicationGeneration>;
 
 export interface IntelligenceRefreshDependencies {
@@ -556,10 +573,35 @@ export async function refreshMutationIntelligence(
       }
   > = [];
 
+  const supportsSource =
+    input.supports ??
+    (input.analyze
+      ? () => true
+      : (file: string) =>
+          Boolean(languageFor(file) || documentFormatFor(file)));
+  const sourceDigests: SourceDigests | undefined =
+    workspace.selectedRevision.selector.kind === "working" &&
+    !workspace.git.isGit
+      ? []
+      : undefined;
+  const selectedRead = sourceDigests
+    ? async (file: string) => {
+        const content = input.readSource
+          ? await input.readSource(file)
+          : await Bun.file(file).bytes();
+        sourceDigests.push([
+          repositoryRelativePath(workspace, file),
+          sha256Content(content),
+        ]);
+        return typeof content === "string"
+          ? content
+          : new TextDecoder().decode(content);
+      }
+    : input.readSource;
   const selection = await selectedRevisionSources(
     workspace,
     input.signal,
-    input.readSource,
+    selectedRead,
   );
   skippedFiles.push(...selection.skipped);
   for (const revisionSource of selection.sources) {
@@ -568,11 +610,7 @@ export async function refreshMutationIntelligence(
     const relative = revisionSource.relativePath;
     const knownLanguageId = languageFor(canonicalPath);
     const knownFormat = documentFormatFor(canonicalPath);
-    if (
-      input.supports
-        ? !input.supports(canonicalPath)
-        : !input.analyze && !knownLanguageId && !knownFormat
-    ) {
+    if (!supportsSource(canonicalPath)) {
       skippedFiles.push(relative);
       continue;
     }
@@ -805,6 +843,19 @@ export async function refreshMutationIntelligence(
     });
   }
 
+  const nonGitFingerprint = sourceDigests
+    ? sourceInventoryFingerprint(sourceDigests)
+    : undefined;
+  const assertPublicationCurrent = async () => {
+    await assertWorkspaceCurrent();
+    if (
+      !input.finalize &&
+      nonGitFingerprint !== undefined &&
+      nonGitFingerprint !==
+        (await nonGitSourceFingerprint(workspace, input.signal, supportsSource))
+    )
+      throw new RefreshContentChanged();
+  };
   throwIfRefreshAborted(input.signal);
   await assertWorkspaceCurrent();
   const dirtyOverlayId = workspace.dirtyOverlayId;
@@ -1004,11 +1055,11 @@ export async function refreshMutationIntelligence(
   throwIfRefreshAborted(input.signal);
   if (reusable) {
     const reuse = async () => {
-      await assertWorkspaceCurrent();
+      await assertPublicationCurrent();
       return reusable;
     };
     const publication = input.finalize
-      ? await input.finalize(reuse)
+      ? await input.finalize(reuse, nonGitFingerprint)
       : await reuse();
     return {
       dirtyOverlayId,
@@ -1107,11 +1158,11 @@ export async function refreshMutationIntelligence(
     }
     throwIfRefreshAborted(input.signal);
     const publish = async () => {
-      await assertWorkspaceCurrent();
+      await assertPublicationCurrent();
       return store.finalizePublication(reservation);
     };
     const publication = await (input.finalize
-      ? input.finalize(publish)
+      ? input.finalize(publish, nonGitFingerprint)
       : publish());
     return {
       dirtyOverlayId,
