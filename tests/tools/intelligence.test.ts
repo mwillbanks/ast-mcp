@@ -59,6 +59,31 @@ const nodeA = identity("graph-node", "e");
 const nodeB = identity("graph-node", "f");
 const generation = identity("generation", "1");
 
+function publicationFixture(
+  manifest: RevisionManifestArtifactInput,
+  storageDomainId: string,
+  workspaceId: string,
+): PublicationGeneration {
+  const coordinates = {
+    manifestArtifactId: revisionManifestArtifactIdentity(manifest),
+    revisionId: manifest.revisionId,
+    storageDomainId,
+    tableVersions: COMPLETE_GENERATION_TABLES.map((table) => ({
+      table,
+      version: 1,
+    })),
+    workspaceId,
+  };
+  return {
+    ...coordinates,
+    generationId: createPublicationGenerationId(coordinates),
+    immutable: true,
+    publishedAt: "2026-01-01T00:00:00.000Z",
+    schemaVersion: INTELLIGENCE_SCHEMA_VERSION,
+    state: "published",
+  };
+}
+
 describe("owned intelligence tool schemas", () => {
   test("require explicit workspace scope and apply bounded defaults", () => {
     expect(
@@ -345,6 +370,117 @@ test.each([100, 1])(
   },
 );
 
+test("non-strict graph reads retain the observed generation when refresh completes", async () => {
+  const working: WorkspaceHandle = {
+    ...workspace,
+    dirtyOverlayId: identity("dirty-overlay", "2"),
+    selectedRevision: {
+      ...workspace.selectedRevision,
+      selector: { kind: "working" },
+    },
+    selectionWorkspaceId: identity("workspace", "2"),
+  };
+  const retained = publicationFixture(
+    {
+      dirtyOverlayId: null,
+      entries: [],
+      repositoryId: working.repositoryId,
+      revisionId: working.selectedRevision.revisionId,
+    },
+    working.storageDomain.domainId,
+    identity("workspace", "1"),
+  );
+  const entered = Promise.withResolvers<void>();
+  const released = Promise.withResolvers<void>();
+  let observation = {
+    epoch: "pending",
+    pending: true,
+    generationId: retained.generationId,
+  };
+  const time = createMockTime();
+  const discover = spyOn(git, "discoverGitWorkspace").mockResolvedValue(
+    working.git,
+  );
+  const revision = spyOn(git, "resolveRevision").mockResolvedValue(
+    working.selectedRevision,
+  );
+  const overlay = spyOn(git, "gitDirtyOverlayId").mockResolvedValue(
+    working.dirtyOverlayId,
+  );
+  const observe = spyOn(mutation, "observeMutationIndex").mockImplementation(
+    async () => observation,
+  );
+  const close = spyOn({ async close() {} }, "close");
+  const open = spyOn(LanceIntelligenceStore, "open").mockResolvedValue({
+    async rows(_table: string, predicate: string) {
+      expect(predicate).toContain(retained.generationId);
+      entered.resolve();
+      await released.promise;
+      return [{ payload_json: JSON.stringify(retained) }];
+    },
+    async pinGeneration(generation: PublicationGeneration) {
+      expect(generation.generationId).toBe(retained.generationId);
+      return { close };
+    },
+    async shutdownCoordinator() {},
+  } as never);
+  const load = spyOn(LanceGraphRepository.prototype, "load").mockImplementation(
+    async (_reader, scope) => ({
+      edges: [],
+      evidence: [],
+      memberships: [],
+      nodes: [],
+      occurrences: [],
+      scope,
+    }),
+  );
+  const service = createIntelligenceToolService();
+  const query = service.graphQuery(
+    GraphQueryInputSchema.parse({
+      operation: "components",
+      startNodeIds: [nodeA],
+      workspaceId: working.selectionWorkspaceId,
+    }),
+    working,
+  );
+  try {
+    await Promise.race([
+      entered.promise,
+      query.then(() => {
+        throw new Error("Graph read did not fetch the retained publication");
+      }),
+    ]);
+    observation = {
+      epoch: "clean",
+      pending: false,
+      generationId: identity("generation", "2"),
+    };
+    released.resolve();
+    await expect(query).resolves.toMatchObject({
+      freshness: { generationWorkspaceId: retained.workspaceId, stale: true },
+      generation: retained.generationId,
+      workspace: working.selectionWorkspaceId,
+    });
+    expect(open).toHaveBeenCalledWith(working.storageDomain, {
+      access: "read-pinned",
+    });
+    expect(observe).toHaveBeenCalledTimes(2);
+    expect(close).toHaveBeenCalledTimes(1);
+    expect(time.pending()).toBe(0);
+  } finally {
+    released.resolve();
+    await query.catch(() => {});
+    load.mockRestore();
+    open.mockRestore();
+    observe.mockRestore();
+    overlay.mockRestore();
+    revision.mockRestore();
+    discover.mockRestore();
+    await service.close?.();
+    time.dispose();
+  }
+});
+
 test("graph diff authorizes historical publications by checkout and configuration", async () => {
   const time = createMockTime();
   const oldRevision = identity("revision", "1");
@@ -358,10 +494,6 @@ test("graph diff authorizes historical publications by checkout and configuratio
     },
     selectionWorkspaceId: identity("workspace", "2"),
   };
-  const tableVersions = COMPLETE_GENERATION_TABLES.map((table) => ({
-    table,
-    version: 1,
-  }));
   const manifest = (
     revisionId: string,
     dirtyOverlayId: string | null,
@@ -386,23 +518,11 @@ test("graph diff authorizes historical publications by checkout and configuratio
       revisionId,
       storageDomainId,
     });
-    const coordinates = {
-      manifestArtifactId: revisionManifestArtifactIdentity(
-        manifest(revisionId, dirtyOverlayId),
-      ),
-      revisionId,
+    return publicationFixture(
+      manifest(revisionId, dirtyOverlayId),
       storageDomainId,
-      tableVersions,
       workspaceId,
-    };
-    return {
-      ...coordinates,
-      generationId: createPublicationGenerationId(coordinates),
-      immutable: true,
-      publishedAt: "2026-01-01T00:00:00.000Z",
-      schemaVersion: INTELLIGENCE_SCHEMA_VERSION,
-      state: "published",
-    };
+    );
   };
   const current = publication(selected.selectedRevision.revisionId, null);
   selected.workspaceId = current.workspaceId;

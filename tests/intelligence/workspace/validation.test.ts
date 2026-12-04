@@ -1,6 +1,6 @@
 import { beforeEach, afterEach, expect, test } from "bun:test";
 
-import { createMockTime } from "../../support/mock-time.ts";
+import { createMockTime, deferred } from "../../support/mock-time.ts";
 beforeEach(() => {
   createMockTime();
 });
@@ -9,6 +9,7 @@ import {
   mkdtemp,
   rename,
   rm,
+  stat,
   symlink,
   writeFile,
 } from "node:fs/promises";
@@ -110,3 +111,194 @@ test.skipIf(process.platform === "win32")(
     expect(await overlay()).not.toBe(working);
   },
 );
+
+test("registry remembers current generation aliases returned by get and list", async () => {
+  const root = await temporary();
+  expect((await runGitRaw(root, ["init"])).code).toBe(0);
+  const file = path.join(root, "source.ts");
+  await writeFile(file, "export const value = 0;\n");
+  const registry = new WorkspaceRegistry();
+  const initial = await registry.open({
+    configurationGeneration: 1,
+    directory: root,
+  });
+  await writeFile(file, "export const value = 1;\n");
+  const current = await registry.get(initial.selectionWorkspaceId!);
+  expect(current.workspaceId).not.toBe(initial.workspaceId);
+  await expect(
+    registry.get(current.workspaceId, { configurationGeneration: 2 }),
+  ).rejects.toMatchObject({ code: "workspace_mismatch" });
+  expect(await registry.get(current.workspaceId)).toBe(current);
+  expect(registry.openingDirectory(current.workspaceId)).toBe(root);
+  expect(registry.openingDirectory(initial.workspaceId)).toBe(root);
+  await expect(registry.get(initial.workspaceId)).rejects.toMatchObject({
+    code: "workspace_mismatch",
+  });
+  await writeFile(file, "export const value = 2;\n");
+  const [listed] = await registry.list();
+  expect(listed!.workspaceId).not.toBe(current.workspaceId);
+  expect(await registry.get(listed!.workspaceId)).toBe(listed!);
+  expect(registry.openingDirectory(listed!.workspaceId)).toBe(root);
+  await expect(registry.get(initial.workspaceId)).rejects.toMatchObject({
+    code: "workspace_mismatch",
+  });
+  await expect(registry.get(current.workspaceId)).rejects.toMatchObject({
+    code: "workspace_not_found",
+  });
+});
+
+test.each([
+  ["index", false],
+  ["commit", false],
+  ["index", true],
+  ["commit", true],
+] as const)(
+  "status excludes a %s selection after Git metadata disappears with parent Git %s",
+  async (kind, parentGit) => {
+    const parent = await temporary();
+    const checkout = path.join(parent, "checkout");
+    const healthy = path.join(parent, "healthy");
+    await Promise.all([mkdir(checkout), mkdir(healthy)]);
+    if (parentGit) expect((await runGitRaw(parent, ["init"])).code).toBe(0);
+    expect((await runGitRaw(healthy, ["init"])).code).toBe(0);
+    expect((await runGitRaw(checkout, ["init"])).code).toBe(0);
+    await writeFile(
+      path.join(checkout, "source.ts"),
+      "export const value = 1;\n",
+    );
+    expect((await runGitRaw(checkout, ["add", "source.ts"])).code).toBe(0);
+    expect(
+      (
+        await runGitRaw(checkout, [
+          "-c",
+          "user.name=Fixture",
+          "-c",
+          "user.email=fixture@example.com",
+          "commit",
+          "-m",
+          "fixture",
+        ])
+      ).code,
+    ).toBe(0);
+    const registry = new WorkspaceRegistry();
+    const stale = await registry.open({
+      configurationGeneration: 1,
+      directory: checkout,
+      revision:
+        kind === "index"
+          ? { kind }
+          : {
+              kind,
+              oid: new TextDecoder()
+                .decode(
+                  (await runGitRaw(checkout, ["rev-parse", "HEAD"])).stdout,
+                )
+                .trim(),
+            },
+    });
+    const other = await registry.open({
+      configurationGeneration: 1,
+      directory: healthy,
+    });
+    await rename(
+      path.join(checkout, ".git"),
+      path.join(parent, "retained-git"),
+    );
+    await expect(
+      registry.get(stale.selectionWorkspaceId!),
+    ).rejects.toMatchObject({ code: "workspace_mismatch" });
+    expect(
+      (await registry.list()).map((workspace) => workspace.workspaceId),
+    ).toEqual([other.workspaceId]);
+    expect(
+      (await registry.status()).workspaces.map(
+        (workspace) => workspace.workspaceId,
+      ),
+    ).toEqual([other.workspaceId]);
+    await expect(
+      registry.status(stale.selectionWorkspaceId!),
+    ).rejects.toMatchObject({ code: "workspace_mismatch" });
+  },
+);
+
+test("queued revalidation retains the latest generation after an old alias fails", async () => {
+  const root = await temporary();
+  expect((await runGitRaw(root, ["init"])).code).toBe(0);
+  const file = path.join(root, "source.ts");
+  await writeFile(file, "export const value = 0;\n");
+  const entered = [deferred<void>(), deferred<void>()];
+  const release = [deferred<void>(), deferred<void>()];
+  let revalidating = false;
+  let calls = 0;
+  const registry = new WorkspaceRegistry(async (target, options) => {
+    if (revalidating && calls < 2) {
+      const phase = calls++;
+      entered[phase]!.resolve();
+      await release[phase]!.promise;
+    }
+    return stat(target, options);
+  });
+  const initial = await registry.open({
+    configurationGeneration: 1,
+    directory: root,
+  });
+  revalidating = true;
+  const first = registry.get(initial.selectionWorkspaceId!);
+  await entered[0]!.promise;
+  await writeFile(file, "export const value = 1;\n");
+  const oldAlias = registry.get(initial.workspaceId).then(
+    () => undefined,
+    (error: unknown) => error,
+  );
+  release[0]!.resolve();
+  const intermediate = await first;
+  await entered[1]!.promise;
+  expect(registry.openingDirectory(intermediate.workspaceId)).toBe(root);
+  await writeFile(file, "export const value = 2;\n");
+  release[1]!.resolve();
+  expect(await oldAlias).toMatchObject({ code: "workspace_mismatch" });
+  const current = await registry.get(initial.selectionWorkspaceId!);
+  expect(current.workspaceId).not.toBe(intermediate.workspaceId);
+  expect(await registry.get(current.workspaceId)).toBe(current);
+  expect(registry.openingDirectory(intermediate.workspaceId)).toBeUndefined();
+});
+
+test("a late revalidation cannot overwrite a reopened selection", async () => {
+  const root = await temporary();
+  expect((await runGitRaw(root, ["init"])).code).toBe(0);
+  const file = path.join(root, "source.ts");
+  await writeFile(file, "export const value = 0;\n");
+  const entered = deferred<void>();
+  const release = deferred<void>();
+  let pause = false;
+  const registry = new WorkspaceRegistry(async (target, options) => {
+    if (pause) {
+      pause = false;
+      entered.resolve();
+      await release.promise;
+    }
+    return stat(target, options);
+  });
+  const initial = await registry.open({
+    configurationGeneration: 1,
+    directory: root,
+  });
+  pause = true;
+  const pending = registry.get(initial.selectionWorkspaceId!);
+  await entered.promise;
+  await writeFile(file, "export const value = 1;\n");
+  const reopened = await registry.open({
+    configurationGeneration: 1,
+    directory: root,
+  });
+  expect(reopened.selectionWorkspaceId).toBe(initial.selectionWorkspaceId);
+  await writeFile(file, "export const value = 2;\n");
+  release.resolve();
+  const late = await pending;
+  expect(late.workspaceId).not.toBe(reopened.workspaceId);
+  expect(registry.openingDirectory(reopened.workspaceId)).toBe(root);
+  expect(registry.openingDirectory(late.workspaceId)).toBeUndefined();
+  const current = await registry.get(reopened.selectionWorkspaceId!);
+  expect(current.workspaceId).toBe(late.workspaceId);
+  expect(await registry.get(current.workspaceId)).toBe(current);
+});

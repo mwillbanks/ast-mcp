@@ -70,6 +70,7 @@ interface WorkspaceRecord {
   checkoutDevice: bigint;
   checkoutInode: bigint;
   openingDirectory: string;
+  openingWorkspaceId: string;
   workspace: WorkspaceHandle;
 }
 
@@ -155,6 +156,7 @@ function matchedRoots(roots: string[], requestPaths: string[]): string[] {
 
 export class WorkspaceRegistry {
   readonly #workspaces = new Map<string, WorkspaceRecord>();
+  readonly #revalidations = new WeakMap<WorkspaceRecord, Promise<void>>();
 
   constructor(
     private readonly statCheckout: (
@@ -206,7 +208,9 @@ export class WorkspaceRegistry {
     const record =
       this.#workspaces.get(workspaceId) ??
       [...this.#workspaces.values()].find(
-        (entry) => entry.workspace.workspaceId === workspaceId,
+        (entry) =>
+          entry.workspace.workspaceId === workspaceId ||
+          entry.openingWorkspaceId === workspaceId,
       );
     if (!record) {
       throw new WorkspaceError(
@@ -240,7 +244,9 @@ export class WorkspaceRegistry {
     return (
       this.#workspaces.get(workspaceId) ??
       [...this.#workspaces.values()].find(
-        (entry) => entry.workspace.workspaceId === workspaceId,
+        (entry) =>
+          entry.workspace.workspaceId === workspaceId ||
+          entry.openingWorkspaceId === workspaceId,
       )
     )?.openingDirectory;
   }
@@ -264,9 +270,30 @@ export class WorkspaceRegistry {
     return results.filter((workspace) => workspace !== undefined);
   }
 
-  async #revalidate(
+  #revalidate(
     record: WorkspaceRecord,
     expectations: WorkspaceExpectations = {},
+  ): Promise<WorkspaceHandle> {
+    const previous = this.#revalidations.get(record) ?? Promise.resolve();
+    const pending = previous.then(async () => {
+      const current = await this.#readCurrent(record, expectations);
+      record.workspace = current;
+      return current;
+    });
+    const settled = pending.then(
+      () => undefined,
+      () => undefined,
+    );
+    this.#revalidations.set(record, settled);
+    return pending.finally(() => {
+      if (this.#revalidations.get(record) === settled)
+        this.#revalidations.delete(record);
+    });
+  }
+
+  async #readCurrent(
+    record: WorkspaceRecord,
+    expectations: WorkspaceExpectations,
   ): Promise<WorkspaceHandle> {
     const workspace = record.workspace;
     const canonical = await existingRealpath(workspace.checkoutRoot);
@@ -300,6 +327,23 @@ export class WorkspaceRegistry {
     const git = await discoverGitWorkspace(canonical, {
       readHead: workspace.selectedRevision.selector.kind === "working",
     });
+    const gitDrift = (
+      [
+        "checkoutRoot",
+        "commonGitDirectory",
+        "gitDirectory",
+        "isGit",
+        "repositoryRoot",
+      ] as const
+    ).filter((coordinate) => git[coordinate] !== workspace.git[coordinate]);
+    if (gitDrift.length)
+      throw new WorkspaceError(
+        "workspace_mismatch",
+        "The selected workspace Git identity changed after it was opened",
+        { drift: gitDrift, workspaceId: workspace.workspaceId },
+        true,
+        "workspace_open",
+      );
     const repositoryId = createRepositoryId({
       canonicalGitCommonDirectory: git.commonGitDirectory ?? git.repositoryRoot,
     });
@@ -324,16 +368,11 @@ export class WorkspaceRegistry {
         canonical !== workspace.checkoutRoot ||
         metadata.dev !== record.checkoutDevice ||
         metadata.ino !== record.checkoutInode,
-      checkoutRoot: git.checkoutRoot !== workspace.checkoutRoot,
-      commonGitDirectory:
-        git.commonGitDirectory !== workspace.git.commonGitDirectory,
       configurationGeneration:
         expectations.configurationGeneration !== undefined &&
         expectations.configurationGeneration !==
           workspace.configurationGeneration,
-      gitDirectory: git.gitDirectory !== workspace.git.gitDirectory,
       repositoryId: repositoryId !== workspace.repositoryId,
-      repositoryRoot: git.repositoryRoot !== workspace.repositoryRoot,
       revisionId:
         (!working &&
           revision.revisionId !== workspace.selectedRevision.revisionId) ||
@@ -595,6 +634,7 @@ export class WorkspaceRegistry {
       checkoutInode: metadata.ino,
       openingDirectory:
         directory === git.checkoutRoot ? openingDirectory : git.checkoutRoot,
+      openingWorkspaceId: workspace.workspaceId,
       workspace,
     });
     return workspace;

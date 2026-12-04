@@ -43,6 +43,7 @@ import type {
 } from "../intelligence/lifecycle/service.ts";
 import {
   assertPublishedMutationGeneration,
+  type MutationIndexObservation,
   observeMutationIndex,
   withDeferredIndexPublication,
   withFreshMutationRead,
@@ -386,7 +387,10 @@ async function workingContent(
 async function withIndexRead<T extends object>(
   workspace: WorkspaceHandle,
   { strictRead, timeoutMs, signal }: IndexReadOptions,
-  operation: (generationId?: string, remainingMs?: number) => Promise<T>,
+  operation: (
+    observation: MutationIndexObservation,
+    remainingMs?: number,
+  ) => Promise<T>,
 ): Promise<T> {
   signal?.throwIfAborted();
   const content = await workingContent(workspace, signal);
@@ -414,7 +418,7 @@ async function withIndexRead<T extends object>(
       : Math.floor(deadline - performance.now());
   if (remaining !== undefined && remaining <= 0) throw indexRefreshPending();
   signal?.throwIfAborted();
-  const result = await operation(before.generationId, remaining);
+  const result = await operation(before, remaining);
   signal?.throwIfAborted();
   if (deadline !== undefined && performance.now() >= deadline)
     throw indexRefreshPending();
@@ -465,7 +469,7 @@ function withGraphRead<T extends object>(
       timeoutMs: input.budget.maxMilliseconds,
       signal,
     },
-    (expected, remaining) =>
+    (observation, remaining) =>
       withStore(
         workspace,
         async (store) => {
@@ -478,12 +482,12 @@ function withGraphRead<T extends object>(
             store,
             workspace,
             scopedGraphLoad(budget, execution, selectScope(budget)),
-            expected,
+            observation,
             signal,
           );
           return operation(execution, snapshot, budget);
         },
-        expected ? "read-pinned" : "read-write",
+        observation.generationId ? "read-pinned" : "read-write",
       ),
   );
 }
@@ -563,24 +567,27 @@ async function readPublication(
 async function readIndexGeneration(
   store: LanceIntelligenceStore,
   workspace: WorkspaceHandle,
-  generationId: string | undefined,
+  { generationId, pending }: MutationIndexObservation,
   timeoutMs = 5_000,
   signal?: AbortSignal,
 ): Promise<PublicationGeneration | null> {
   const generation = generationId
     ? await readPublication(store, generationId, timeoutMs)
     : await store.latestGeneration(workspace.workspaceId, { timeoutMs });
+  signal?.throwIfAborted();
   if (
     generationId &&
     (generation?.revisionId !== workspace.selectedRevision.revisionId ||
       generation.storageDomainId !== workspace.storageDomain.domainId)
   )
     return null;
-  if (generation && generation.workspaceId !== workspace.workspaceId) {
-    const observed = await observeMutationIndex(workspace, undefined, signal);
-    if (!observed.pending || observed.generationId !== generation.generationId)
-      return null;
-  }
+  // A pending observation authorizes only the generation it retained.
+  if (
+    generation &&
+    generation.workspaceId !== workspace.workspaceId &&
+    (!pending || generation.generationId !== generationId)
+  )
+    return null;
   return generation;
 }
 
@@ -599,17 +606,20 @@ async function loadLatest(
   store: LanceIntelligenceStore,
   workspace: WorkspaceHandle,
   options: GraphLoadOptions,
-  expected?: string,
+  observation: MutationIndexObservation,
   signal?: AbortSignal,
 ): Promise<GraphSnapshot> {
   const generation = await readIndexGeneration(
     store,
     workspace,
-    expected,
+    observation,
     remainingGraphLoadMilliseconds(options),
     signal,
   );
-  assertPublishedMutationGeneration(expected, generation?.generationId);
+  assertPublishedMutationGeneration(
+    observation.generationId,
+    generation?.generationId,
+  );
   if (!generation) throw generationUnavailable();
   return loadGraphGeneration(store, workspace, generation, options);
 }
@@ -773,10 +783,11 @@ async function readIndexStatus(
   return withIndexRead(
     workspace,
     { strictRead: input?.strictRead, timeoutMs, signal },
-    (expected, remaining) =>
+    (observation, remaining) =>
       withStore(
         workspace,
         async (store) => {
+          const expected = observation.generationId;
           const started = performance.now();
           const budget = remaining ?? timeoutMs;
           const latest =
@@ -784,7 +795,7 @@ async function readIndexStatus(
               ? await readIndexGeneration(
                   store,
                   workspace,
-                  expected,
+                  observation,
                   budget,
                   signal,
                 )
@@ -816,7 +827,7 @@ async function readIndexStatus(
             },
           };
         },
-        expected ? "read-pinned" : "read-only",
+        observation.generationId ? "read-pinned" : "read-only",
       ),
   );
 }
@@ -850,7 +861,8 @@ export function createIntelligenceToolService(
           timeoutMs: input.budget?.timeoutMs ?? 10_000,
           signal,
         },
-        async (expected, remaining) => {
+        async (observation, remaining) => {
+          const expected = observation.generationId;
           const config = await currentConfig();
           const configured = config.intelligence.generation;
           const provider =
@@ -870,7 +882,7 @@ export function createIntelligenceToolService(
               readIndexGeneration(
                 store,
                 workspace,
-                expected,
+                observation,
                 remaining,
                 signal,
               ),
@@ -1319,19 +1331,19 @@ export function createIntelligenceToolService(
           timeoutMs: input.budget?.timeoutMs ?? 5_000,
           signal,
         },
-        (expected, remaining) =>
+        (observation, remaining) =>
           withStore(
             workspace,
             async (store) => {
               const generation = await readIndexGeneration(
                 store,
                 workspace,
-                expected,
+                observation,
                 remaining,
                 signal,
               );
               assertPublishedMutationGeneration(
-                expected,
+                observation.generationId,
                 generation?.generationId,
               );
               if (!generation) throw new Error("generation_unavailable");
@@ -1398,7 +1410,7 @@ export function createIntelligenceToolService(
                 await reader.close();
               }
             },
-            expected
+            observation.generationId
               ? "read-pinned"
               : workspace.selectedRevision.selector.kind === "commit"
                 ? "historical"
