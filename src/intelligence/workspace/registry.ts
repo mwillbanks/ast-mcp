@@ -26,6 +26,7 @@ import {
   gitDirtyOverlayId,
   gitWorkingState,
   resolveRevision,
+  UnresolvedGitRevisionError,
 } from "./git.ts";
 import {
   findExistingNestedStorageDomain,
@@ -351,7 +352,21 @@ export class WorkspaceRegistry {
       git,
       repositoryId,
       workspace.selectedRevision.selector,
-    );
+    ).catch((error: unknown) => {
+      if (error instanceof UnresolvedGitRevisionError)
+        throw new WorkspaceError(
+          "workspace_mismatch",
+          "The selected workspace revision is no longer available",
+          {
+            drift: ["revisionId"],
+            selector: workspace.selectedRevision.selector,
+            workspaceId: workspace.workspaceId,
+          },
+          true,
+          "workspace_open",
+        );
+      throw error;
+    });
     const storageDomain = workspace.storageDomain;
     const working = revision.selector.kind === "working";
     const dirtyOverlayId =

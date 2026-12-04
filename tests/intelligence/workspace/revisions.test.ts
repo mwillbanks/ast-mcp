@@ -550,3 +550,121 @@ test("porcelain rename and copy records retain destination and source paths", as
   );
   expect(fromA).not.toBe(fromB);
 });
+
+test.each([
+  ["branch", "delete"],
+  ["branch", "rename"],
+  ["tag", "delete"],
+  ["tag", "rename"],
+] as const)(
+  "saved %s selection becomes stale after %s without hiding healthy handles",
+  async (kind, action) => {
+    const { base, root } = await repository();
+    const registry = new WorkspaceRegistry();
+    const selector = { kind, name: kind === "branch" ? "feature" : "v1" };
+    const stale = await registry.open({
+      configurationGeneration: 1,
+      directory: root,
+      revision: selector,
+    });
+    const healthy = await Promise.all(
+      [
+        { kind: "working" } as const,
+        { kind: "index" } as const,
+        { kind: "commit", oid: base } as const,
+      ].map((revision) =>
+        registry.open({
+          configurationGeneration: 1,
+          directory: root,
+          revision,
+        }),
+      ),
+    );
+    if (kind === "branch") {
+      await git(
+        root,
+        action === "delete"
+          ? ["branch", "-D", "feature"]
+          : ["branch", "-m", "feature", "renamed"],
+      );
+    } else {
+      if (action === "rename") await git(root, ["tag", "renamed", "v1"]);
+      await git(root, ["tag", "-d", "v1"]);
+    }
+    await expect(
+      registry.get(stale.selectionWorkspaceId!),
+    ).rejects.toMatchObject({
+      code: "workspace_mismatch",
+      details: { drift: ["revisionId"], selector },
+    });
+    const listed = await registry.list();
+    expect(listed.map((workspace) => workspace.workspaceId).sort()).toEqual(
+      healthy.map((workspace) => workspace.workspaceId).sort(),
+    );
+    const status = await registry.status();
+    expect(
+      status.workspaces.map((workspace) => workspace.workspaceId).sort(),
+    ).toEqual(healthy.map((workspace) => workspace.workspaceId).sort());
+    await expect(
+      registry.status(stale.selectionWorkspaceId!),
+    ).rejects.toMatchObject({ code: "workspace_mismatch" });
+    await expect(
+      registry.open({
+        configurationGeneration: 1,
+        directory: root,
+        revision: selector,
+      }),
+    ).rejects.toMatchObject({ code: "workspace_revision_invalid" });
+  },
+);
+
+test("a saved index operational failure remains visible to status", async () => {
+  const { root } = await repository();
+  const registry = new WorkspaceRegistry();
+  const index = await registry.open({
+    configurationGeneration: 1,
+    directory: root,
+    revision: { kind: "index" },
+  });
+  await writeFile(path.join(root, ".git", "index"), "corrupted fixture index");
+  await expect(registry.get(index.selectionWorkspaceId!)).rejects.toMatchObject(
+    { code: "workspace_git_failure" },
+  );
+  await expect(registry.list()).rejects.toMatchObject({
+    code: "workspace_git_failure",
+  });
+  await expect(registry.status()).rejects.toMatchObject({
+    code: "workspace_git_failure",
+  });
+});
+
+test("a saved commit whose object disappears becomes stale", async () => {
+  const { root } = await repository();
+  const oid = await git(root, ["rev-parse", "feature"]);
+  const registry = new WorkspaceRegistry();
+  const stale = await registry.open({
+    configurationGeneration: 1,
+    directory: root,
+    revision: { kind: "commit", oid },
+  });
+  const healthy = await registry.open({
+    configurationGeneration: 1,
+    directory: root,
+  });
+  await rm(path.join(root, ".git", "objects", oid.slice(0, 2), oid.slice(2)));
+  await expect(registry.get(stale.selectionWorkspaceId!)).rejects.toMatchObject(
+    { code: "workspace_mismatch" },
+  );
+  expect(
+    (await registry.status()).workspaces.map(
+      (workspace) => workspace.workspaceId,
+    ),
+  ).toEqual([healthy.workspaceId]);
+  await expect(
+    registry.open({
+      configurationGeneration: 1,
+      directory: root,
+      revision: { kind: "commit", oid },
+    }),
+  ).rejects.toMatchObject({ code: "workspace_revision_invalid" });
+});

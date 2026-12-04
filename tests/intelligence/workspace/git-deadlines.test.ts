@@ -16,6 +16,7 @@ import {
   discoverGitWorkspace,
   gitDirtyOverlayId,
   gitWorkingState,
+  resolveRevision,
   runGitRaw,
   withWorkspaceGitContext,
 } from "../../../src/intelligence/workspace/git.ts";
@@ -114,6 +115,62 @@ function gitProbeResult(
     stderr: new Response(stderr).body!,
   } as never;
 }
+
+test.each([
+  { exitCode: 1, stderr: "", code: "workspace_revision_invalid" },
+  {
+    exitCode: 1,
+    stderr: "error: cannot read object",
+    code: "workspace_git_failure",
+  },
+  {
+    exitCode: 128,
+    stderr: "fatal: Git revision lookup failed",
+    code: "workspace_git_failure",
+  },
+])(
+  "Git revision lookup reports $code for exit $exitCode and stderr '$stderr'",
+  async ({ exitCode, stderr, code }) => {
+    const root = process.cwd();
+    const gitDirectory = path.join(root, ".git");
+    const oid = "a".repeat(40);
+    const spawn = spyOn(Bun, "spawn").mockReturnValueOnce(
+      gitProbeResult(exitCode, "", stderr),
+    );
+    try {
+      await expect(
+        resolveRevision(
+          {
+            branch: "main",
+            checkoutRoot: root,
+            commonGitDirectory: gitDirectory,
+            gitDirectory,
+            headOid: null,
+            isGit: true,
+            isLinkedWorktree: false,
+            repositoryRoot: root,
+          },
+          "repository:v1:" + "a".repeat(64),
+          { kind: "commit", oid },
+        ),
+      ).rejects.toMatchObject({ code });
+      expect(spawn).toHaveBeenCalledWith(
+        [
+          "git",
+          "-C",
+          root,
+          "rev-parse",
+          "--verify",
+          "--quiet",
+          oid + "^{commit}",
+        ],
+        expect.anything(),
+      );
+    } finally {
+      spawn.mockRestore();
+    }
+  },
+);
 
 test("workspace discovery accepts a complete CRLF Git identity", async () => {
   const root = await realpath(process.cwd());
@@ -214,29 +271,61 @@ test("historical revalidation can discover checkout identity without reading HEA
   }
 });
 
-test("workspace discovery treats a failed probe without output as non-Git", async () => {
-  const root = await realpath(process.cwd());
-  const spawn = spyOn(Bun, "spawn").mockReturnValueOnce(
-    gitProbeResult(128, "", "fatal: not a git repository"),
-  );
-  try {
-    expect(await discoverGitWorkspace(root)).toEqual({
-      branch: null,
-      checkoutRoot: root,
-      commonGitDirectory: null,
-      gitDirectory: null,
-      headOid: null,
-      isGit: false,
-      isLinkedWorktree: false,
-      repositoryRoot: root,
-    });
-    expect(spawn).toHaveBeenCalledTimes(1);
-  } finally {
-    spawn.mockRestore();
-  }
-});
+test.each([
+  {
+    stdout: "",
+    stderr:
+      "fatal: not a git repository (or any of the parent directories): .git",
+  },
+  {
+    stdout: "",
+    stderr:
+      "fatal: not a git repository (or any parent up to mount point /checkout)\nStopping at filesystem boundary (GIT_DISCOVERY_ACROSS_FILESYSTEM not set).",
+  },
+  {
+    stdout: "false\n",
+    stderr: "fatal: this operation must be run in a work tree",
+  },
+])(
+  "workspace discovery accepts Git's non-worktree diagnostic $stderr",
+  async ({ stdout, stderr }) => {
+    const root = await realpath(process.cwd());
+    const spawn = spyOn(Bun, "spawn").mockReturnValueOnce(
+      gitProbeResult(128, stdout, stderr),
+    );
+    try {
+      expect(await discoverGitWorkspace(root)).toEqual({
+        branch: null,
+        checkoutRoot: root,
+        commonGitDirectory: null,
+        gitDirectory: null,
+        headOid: null,
+        isGit: false,
+        isLinkedWorktree: false,
+        repositoryRoot: root,
+      });
+      expect(spawn).toHaveBeenCalledTimes(1);
+    } finally {
+      spawn.mockRestore();
+    }
+  },
+);
 
 test.each([
+  {
+    exitCode: 128,
+    stdout: "",
+    stderr: "fatal: detected dubious ownership in repository at '/checkout'",
+    message: "fatal: detected dubious ownership in repository at '/checkout'",
+    details: { exitCode: 128 },
+  },
+  {
+    exitCode: 128,
+    stdout: "",
+    stderr: "fatal: not a git repository: /checkout/broken-gitdir",
+    message: "fatal: not a git repository: /checkout/broken-gitdir",
+    details: { exitCode: 128 },
+  },
   {
     exitCode: 128,
     stdout: "true\n",
@@ -271,6 +360,47 @@ test.each([
         details,
       });
       expect(spawn).toHaveBeenCalledTimes(1);
+    } finally {
+      spawn.mockRestore();
+    }
+  },
+);
+
+test.each([
+  {
+    headCode: 128,
+    headError: "fatal: cannot read HEAD",
+    branchCode: 0,
+    branchError: "",
+    field: "headOid",
+  },
+  {
+    headCode: 0,
+    headError: "",
+    branchCode: 1,
+    branchError: "error: cannot read branch",
+    field: "branch",
+  },
+])(
+  "workspace discovery propagates Git errors when reading $field",
+  async ({ headCode, headError, branchCode, branchError, field }) => {
+    const root = await realpath(process.cwd());
+    const gitDirectory = path.join(root, ".fixture-git");
+    const spawn = spyOn(Bun, "spawn")
+      .mockReturnValueOnce(
+        gitProbeResult(
+          0,
+          ["true", root, gitDirectory, gitDirectory].join("\n"),
+        ),
+      )
+      .mockReturnValueOnce(gitProbeResult(headCode, "", headError))
+      .mockReturnValueOnce(gitProbeResult(branchCode, "", branchError));
+    try {
+      await expect(discoverGitWorkspace(root)).rejects.toMatchObject({
+        code: "workspace_git_failure",
+        message: headError || branchError,
+        details: { field },
+      });
     } finally {
       spawn.mockRestore();
     }
