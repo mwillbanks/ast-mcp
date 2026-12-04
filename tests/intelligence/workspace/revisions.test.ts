@@ -638,6 +638,30 @@ test("a saved index operational failure remains visible to status", async () => 
   });
 });
 
+test("tree and blob selectors reject non-commit objects and stale retargeted tags", async () => {
+  const { root } = await repository();
+  const registry = new WorkspaceRegistry();
+  const options = { configurationGeneration: 1, directory: root };
+  const tag = { kind: "tag" as const, name: "v1" };
+  const saved = await registry.open({ ...options, revision: tag });
+  for (const target of ["HEAD^{tree}", "HEAD:value.txt"]) {
+    const oid = await git(root, ["rev-parse", target]);
+    await expect(
+      registry.open({ ...options, revision: { kind: "commit", oid } }),
+    ).rejects.toMatchObject({ code: "workspace_revision_invalid" });
+
+    await git(root, ["tag", "-f", "v1", oid]);
+    await expect(
+      registry.get(saved.selectionWorkspaceId!),
+    ).rejects.toMatchObject({
+      code: "workspace_mismatch",
+    });
+    await expect(
+      registry.open({ ...options, revision: tag }),
+    ).rejects.toMatchObject({ code: "workspace_revision_invalid" });
+  }
+});
+
 test("a saved commit whose object disappears becomes stale", async () => {
   const { root } = await repository();
   const oid = await git(root, ["rev-parse", "feature"]);

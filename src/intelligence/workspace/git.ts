@@ -449,13 +449,21 @@ export async function resolveRevision(
     selector.kind === "index" ? await gitIndexFingerprint(git) : git.headOid;
   const ref = await refForSelector(git, selector);
   if (ref) {
+    const commitRef = `${ref}^{commit}`;
     const result = await runGitRaw(git.checkoutRoot, [
       "rev-parse",
       "--verify",
       "--quiet",
-      `${ref}^{commit}`,
+      commitRef,
     ]);
-    if (isMissingGitRef(result)) throw new UnresolvedGitRevisionError(selector);
+    // Git reports a resolved tree or blob with this diagnostic even in quiet mode.
+    const wrongObjectType = ["blob", "tree"].some(
+      (type) =>
+        result.stderr ===
+        `error: ${commitRef}: expected commit type, but the object dereferences to ${type} type`,
+    );
+    if (isMissingGitRef(result) || (result.code === 1 && wrongObjectType))
+      throw new UnresolvedGitRevisionError(selector);
     if (result.code !== 0)
       throw new WorkspaceError(
         "workspace_git_failure",
