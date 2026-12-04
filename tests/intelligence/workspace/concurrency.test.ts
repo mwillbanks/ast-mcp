@@ -31,6 +31,7 @@ import { withFencedFileLocks } from "../../../src/intelligence/mutation/locks.ts
 import { mutationTransactionLockPath } from "../../../src/intelligence/mutation/service.ts";
 import {
   currentWorkspace,
+  currentWorkspaceWorktreeFilter,
   discoverGitWorkspace,
   legacyStorageDomain,
   WorkspaceRegistry,
@@ -241,6 +242,17 @@ test.each([false, true])(
     );
     expect(first.workspaceId).not.toBe(second.workspaceId);
     expect(first.dirtyOverlayId).toBeNull();
+    const filter = withWorkspaceContext(first, () => {
+      const pending = currentWorkspaceWorktreeFilter();
+      expect(currentWorkspaceWorktreeFilter()).toBe(pending);
+      return pending;
+    });
+    const nextFilter = withWorkspaceContext(
+      first,
+      currentWorkspaceWorktreeFilter,
+    );
+    expect(nextFilter).not.toBe(filter);
+    expect((await nextFilter)?.(await realpath(linked))).toBe(nested);
     expect(
       await registry.selectDirectory(
         [main, linked],

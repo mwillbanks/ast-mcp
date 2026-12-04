@@ -6,8 +6,8 @@ import { currentConfig, withResolvedConfig } from "../config";
 import {
   assertWorkspaceWritable,
   currentWorkspace,
+  currentWorkspaceWorktreeFilter,
 } from "../intelligence/workspace/index.ts";
-import { nestedWorktreeFilter } from "./git-worktrees.ts";
 import {
   assertPolicy,
   evaluatePolicy,
@@ -326,9 +326,7 @@ async function resolvePath(
   const base = selected?.checkoutRoot ?? (roots[0] as string);
   assertPublicPath(path.resolve(base, filePath), roots);
   const resolved = await canonicalCandidate(filePath, base);
-  const nested = selected
-    ? await nestedWorktreeFilter(selected.checkoutRoot)
-    : undefined;
+  const nested = await currentWorkspaceWorktreeFilter();
   const assertCheckout = (candidate: string) => {
     if (nested?.(candidate))
       throw Object.assign(

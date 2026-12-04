@@ -1,5 +1,6 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 
+import { nestedWorktreeFilter } from "../../runtime/git-worktrees.ts";
 import type { WorkspaceContext } from "../contracts/index.ts";
 import { WorkspaceError } from "./errors.ts";
 import type { GitWorkspaceIdentity } from "./git.ts";
@@ -19,17 +20,28 @@ export function publicWorkspace<T extends WorkspaceHandle>(workspace: T) {
   };
 }
 
-const activeWorkspace = new AsyncLocalStorage<WorkspaceHandle>();
+const activeWorkspace = new AsyncLocalStorage<{
+  workspace: WorkspaceHandle;
+  nestedFilter?: ReturnType<typeof nestedWorktreeFilter>;
+}>();
 
 export function currentWorkspace(): WorkspaceHandle | undefined {
-  return activeWorkspace.getStore();
+  return activeWorkspace.getStore()?.workspace;
+}
+
+export function currentWorkspaceWorktreeFilter() {
+  const active = activeWorkspace.getStore();
+  if (active)
+    return (active.nestedFilter ??= nestedWorktreeFilter(
+      active.workspace.checkoutRoot,
+    ));
 }
 
 export function withWorkspaceContext<T>(
   workspace: WorkspaceHandle,
   operation: () => T,
 ): T {
-  return activeWorkspace.run(workspace, operation);
+  return activeWorkspace.run({ workspace }, operation);
 }
 
 export function assertWorkspaceWritable(): void {

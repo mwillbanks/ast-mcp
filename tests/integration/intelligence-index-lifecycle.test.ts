@@ -320,7 +320,12 @@ test("MCP isolates nested worktree publications in one storage domain", async ()
     });
     if (result.isError) throw new Error(JSON.stringify(result));
     return data<{
-      workspace: { workspaceId: string; generationWorkspaceId: string };
+      workspace: {
+        dirtyOverlayId: string | null;
+        generationWorkspaceId: string;
+        selectedRevision: { revisionId: string };
+        workspaceId: string;
+      };
     }>(result).workspace;
   };
   const refresh = async (client: Client, workspaceId: string) => {
@@ -405,6 +410,42 @@ test("MCP isolates nested worktree publications in one storage domain", async ()
     const refreshed = await refresh(childClient, child.workspaceId);
     expect(refreshed.generation).not.toBe(childIndex.generation);
 
+    const compareFromChild = (generationId: string) =>
+      childClient.callTool({
+        name: "graph_diff",
+        arguments: {
+          base: { generationId, workspaceId: child.workspaceId },
+          target: {
+            generationId: refreshed.generation,
+            workspaceId: child.workspaceId,
+          },
+        },
+      });
+    const diff = await compareFromChild(childIndex.generation);
+    expect(diff.isError).not.toBeTrue();
+    expect(data(diff)).toMatchObject({
+      base: {
+        freshness: {
+          dirtyOverlayId: child.dirtyOverlayId,
+          generationWorkspaceId: child.generationWorkspaceId,
+          revisionId: child.selectedRevision.revisionId,
+        },
+        generation: childIndex.generation,
+        revision: child.selectedRevision.revisionId,
+        workspace: child.workspaceId,
+      },
+      target: {
+        generation: refreshed.generation,
+        workspace: child.workspaceId,
+      },
+    });
+
+    const crossCheckoutDiff = await compareFromChild(parentIndex.generation);
+    expect(crossCheckoutDiff.isError).toBeTrue();
+    expect(crossCheckoutDiff.structuredContent).toMatchObject({
+      error: { code: "generation_unavailable" },
+    });
+
     const parentResult = await retrieve(
       parentClient,
       parent.workspaceId,
@@ -431,7 +472,6 @@ test("MCP isolates nested worktree publications in one storage domain", async ()
     for (const scope of [
       data<{ scope: object }>(parentResult).scope,
       data<{ scope: object }>(originalChildResult).scope,
-      undefined,
     ]) {
       const result = await childClient.callTool({
         name: "generate",

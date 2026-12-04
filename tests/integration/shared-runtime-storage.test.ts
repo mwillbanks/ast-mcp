@@ -471,18 +471,18 @@ test("an explicit legacy working workspace can read a commit in its preferred do
         undefined,
         "map",
       );
-      expect(edited?.storageDomain).toEqual(legacy);
-      expect(edited?.workspaceId).not.toBe(workspaceId);
-      await writeFile(
-        path.join(linked, "value.ts"),
-        "export const value = 1;\n",
-      );
-      await execute(
-        { workspaceId: working.selectionWorkspaceId },
-        selected,
-        undefined,
-        "map",
-      );
+      if (!edited)
+        throw new Error("Fixture did not select the edited workspace");
+      expect(edited.storageDomain).toEqual(legacy);
+      expect(edited.workspaceId).not.toBe(workspaceId);
+      const preferredWorkspaceId = createWorkspaceId({
+        canonicalCheckoutRoot: edited.checkoutRoot,
+        configurationGeneration: edited.configurationGeneration,
+        dirtyOverlayId: edited.dirtyOverlayId,
+        repositoryId: edited.repositoryId,
+        revisionId: edited.selectedRevision.revisionId,
+        storageDomainId: initial.storageDomain.domainId,
+      });
 
       const preferredStore = await LanceIntelligenceStore.open(
         initial.storageDomain,
@@ -490,18 +490,24 @@ test("an explicit legacy working workspace can read a commit in its preferred do
       try {
         await preferredStore.publish({
           manifestArtifactId: createIdentity("revision-manifest", {
-            workspaceId: initial.workspaceId,
+            workspaceId: preferredWorkspaceId,
           }),
-          revisionId: initial.selectedRevision.revisionId,
-          workspaceId: initial.workspaceId,
+          revisionId: edited.selectedRevision.revisionId,
+          workspaceId: preferredWorkspaceId,
         });
       } finally {
         await preferredStore.shutdownCoordinator();
       }
       await expect(
-        execute({ workspaceId }, selected, undefined, "map"),
+        execute(
+          { workspaceId: working.selectionWorkspaceId },
+          selected,
+          undefined,
+          "map",
+        ),
       ).rejects.toMatchObject({
         code: "workspace_mismatch",
+        details: { drift: ["storageDomainId"] },
       });
     } finally {
       await legacyStore.shutdownCoordinator();

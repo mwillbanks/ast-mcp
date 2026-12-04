@@ -568,11 +568,13 @@ test.skipIf(unsupported)(
           code: "SQLITE_IOERR_VNODE",
         });
       });
-      const independent = await fixture.acquire("independent", {
-        tryOnly: true,
-      });
+      const [independent, concurrent] = await Promise.all([
+        fixture.acquire("independent", { tryOnly: true }),
+        fixture.acquire("concurrent", { tryOnly: true }),
+      ]);
       expect(close).toHaveBeenCalledTimes(1);
       await independent.release();
+      await concurrent.release();
       await owner.fence();
       await expect(
         fixture.acquire("owner", { tryOnly: true }),

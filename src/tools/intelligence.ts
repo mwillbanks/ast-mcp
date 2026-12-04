@@ -3,15 +3,19 @@ import { setTimeout as sleep } from "node:timers/promises";
 import type { McpServer } from "@modelcontextprotocol/server";
 import * as z from "zod/v4";
 
-import { currentConfig } from "../config/index.ts";
+import { currentConfig, type ResolvedConfig } from "../config/index.ts";
 import { toolFailure, toolSuccess } from "../helpers/mcp-schema.ts";
 import {
+  createWorkspaceId,
   GenerationIdSchema,
   GraphEdgeKindSchema,
   GraphNodeIdSchema,
   type PublicationGeneration,
   PublicationGenerationSchema,
   ResolutionStatusSchema,
+  type RevisionManifestArtifactInput,
+  revisionManifestArtifactIdentity,
+  RevisionManifestArtifactInputSchema,
   WorkspaceIdSchema,
 } from "../intelligence/contracts/index.ts";
 import {
@@ -43,10 +47,7 @@ import {
   withDeferredIndexPublication,
   withFreshMutationRead,
 } from "../intelligence/mutation/service.ts";
-import {
-  RetrievalBudgetSchema,
-  RetrievalScopeSchema,
-} from "../intelligence/retrieval/types.ts";
+import { RetrievalBudgetSchema } from "../intelligence/retrieval/types.ts";
 import { LanceIntelligenceStore } from "../intelligence/storage/store.ts";
 import {
   currentWorkspace,
@@ -211,7 +212,6 @@ const PublicEvidenceSchema = GenerationEvidenceSchema.extend({
       }),
     })
     .strict(),
-  scope: RetrievalScopeSchema.optional(),
 });
 
 export const GenerateInputSchema = IndexReadInputSchema.extend({
@@ -235,6 +235,8 @@ export interface IntelligenceToolService {
     input: GraphDiffInput,
     base: WorkspaceHandle,
     target: WorkspaceHandle,
+    signal?: AbortSignal,
+    targetConfig?: Readonly<ResolvedConfig>,
   ): Promise<unknown>;
   graphExplain(
     input: GraphExplainInput,
@@ -351,9 +353,10 @@ interface IndexReadOptions {
 }
 
 function indexRefreshPending() {
-  return Object.assign(new Error("Intelligence index refresh is pending"), {
+  return Object.assign(new Error("Intelligence index requires a refresh"), {
     code: "intelligence_refresh_pending",
     retryable: true,
+    suggestedNextCall: "index with action=refresh",
   });
 }
 
@@ -390,12 +393,13 @@ async function withIndexRead<T extends object>(
       : null;
   if (content !== selectedContent) throw indexRefreshPending();
   const deadline = strictRead ? performance.now() + timeoutMs : undefined;
-  let before = await observeMutationIndex(workspace);
+  let before = await observeMutationIndex(workspace, undefined, signal);
   while (strictRead && before.pending) {
+    if (before.requiresRefresh) throw indexRefreshPending();
     const remaining = (deadline ?? 0) - performance.now();
     if (remaining <= 0) throw indexRefreshPending();
     await sleep(Math.min(25, remaining), undefined, { signal });
-    before = await observeMutationIndex(workspace);
+    before = await observeMutationIndex(workspace, undefined, signal);
   }
   if (before.pending && !before.generationId) throw indexRefreshPending();
   const remaining =
@@ -409,7 +413,7 @@ async function withIndexRead<T extends object>(
   if (deadline !== undefined && performance.now() >= deadline)
     throw indexRefreshPending();
   if (workspace.selectedRevision.selector.kind !== "working") return result;
-  const after = await observeMutationIndex(workspace);
+  const after = await observeMutationIndex(workspace, undefined, signal);
   const contentChanged = content !== (await workingContent(workspace));
   if (
     !before.pending &&
@@ -467,9 +471,9 @@ function withGraphRead<T extends object>(
           const snapshot = await loadLatest(
             store,
             workspace,
-            undefined,
             scopedGraphLoad(budget, execution, selectScope(budget)),
             expected,
+            signal,
           );
           return operation(execution, snapshot, budget);
         },
@@ -533,77 +537,134 @@ async function pinGraphGeneration(
   }
 }
 
+async function readPublication(
+  store: LanceIntelligenceStore,
+  generationId: string,
+  timeoutMs: number,
+): Promise<PublicationGeneration | null> {
+  const [publication] = await store.rows(
+    "publications",
+    `generation_id = '${generationId.replaceAll("'", "''")}'`,
+    { limit: 1, timeoutMs },
+  );
+  if (!publication) return null;
+  const generation = PublicationGenerationSchema.parse(
+    JSON.parse(String(publication.payload_json)),
+  );
+  return generation.generationId === generationId ? generation : null;
+}
+
 async function readIndexGeneration(
   store: LanceIntelligenceStore,
   workspace: WorkspaceHandle,
   generationId: string | undefined,
   timeoutMs = 5_000,
+  signal?: AbortSignal,
 ): Promise<PublicationGeneration | null> {
-  const publication = generationId
-    ? (
-        await store.rows(
-          "publications",
-          `generation_id = '${generationId.replaceAll("\\'", "\\'\\'")}'`,
-          {
-            limit: 1,
-            timeoutMs,
-          },
-        )
-      )[0]
-    : undefined;
   const generation = generationId
-    ? publication
-      ? PublicationGenerationSchema.parse(
-          JSON.parse(String(publication.payload_json)),
-        )
-      : null
+    ? await readPublication(store, generationId, timeoutMs)
     : await store.latestGeneration(workspace.workspaceId, { timeoutMs });
   if (
     generationId &&
-    (generation?.generationId !== generationId ||
-      generation.revisionId !== workspace.selectedRevision.revisionId ||
+    (generation?.revisionId !== workspace.selectedRevision.revisionId ||
       generation.storageDomainId !== workspace.storageDomain.domainId)
   )
     return null;
   if (generation && generation.workspaceId !== workspace.workspaceId) {
-    const observed = await observeMutationIndex(workspace);
+    const observed = await observeMutationIndex(workspace, undefined, signal);
     if (!observed.pending || observed.generationId !== generation.generationId)
       return null;
   }
   return generation;
 }
 
+function generationUnavailable() {
+  return Object.assign(
+    new Error("Requested generation is unavailable for this workspace"),
+    {
+      code: "generation_unavailable",
+      retryable: true,
+      suggestedNextCall: "index_status",
+    },
+  );
+}
+
 async function loadLatest(
   store: LanceIntelligenceStore,
   workspace: WorkspaceHandle,
-  generationId?: string,
-  options?: GraphLoadOptions,
+  options: GraphLoadOptions,
   expected?: string,
+  signal?: AbortSignal,
 ): Promise<GraphSnapshot> {
   const generation = await readIndexGeneration(
     store,
     workspace,
-    expected ?? generationId,
+    expected,
     remainingGraphLoadMilliseconds(options),
+    signal,
   );
   assertPublishedMutationGeneration(expected, generation?.generationId);
-  // Reopened working handles can pin only the generation retained for their scope.
-  const authorized =
-    generation &&
-    (generation.workspaceId === workspace.workspaceId ||
-      expected !== undefined ||
-      (generationId !== undefined &&
-        (await observeMutationIndex(workspace)).generationId === generationId));
-  if (!generation || !authorized)
-    throw Object.assign(
-      new Error("Requested generation is unavailable for this workspace"),
-      {
-        code: "generation_unavailable",
-        retryable: true,
-        suggestedNextCall: "index_status",
-      },
+  if (!generation) throw generationUnavailable();
+  return loadGraphGeneration(store, workspace, generation, options);
+}
+
+async function authorizeGraphPublication(
+  store: LanceIntelligenceStore,
+  workspace: WorkspaceHandle,
+  generation: PublicationGeneration,
+  options: GraphLoadOptions,
+): Promise<WorkspaceHandle["dirtyOverlayId"]> {
+  if (generation.storageDomainId !== workspace.storageDomain.domainId)
+    throw generationUnavailable();
+  if (
+    generation.workspaceId === workspace.workspaceId &&
+    generation.revisionId === workspace.selectedRevision.revisionId
+  )
+    return workspace.dirtyOverlayId;
+  if (workspace.selectedRevision.selector.kind !== "working")
+    throw generationUnavailable();
+
+  // The immutable manifest supplies the historical overlay for the checkout identity.
+  const [manifest] = await store.rows(
+    "revision_manifests",
+    `artifact_id = '${generation.manifestArtifactId}' AND repository_id = '${workspace.repositoryId}' AND revision_id = '${generation.revisionId}'`,
+    { limit: 1, timeoutMs: remainingGraphLoadMilliseconds(options) },
+  );
+  if (!manifest || typeof manifest.payload_json !== "string")
+    throw generationUnavailable();
+  let input: RevisionManifestArtifactInput;
+  try {
+    input = RevisionManifestArtifactInputSchema.parse(
+      JSON.parse(manifest.payload_json),
     );
-  remainingGraphLoadMilliseconds(options);
+  } catch {
+    throw generationUnavailable();
+  }
+  if (
+    input.repositoryId !== workspace.repositoryId ||
+    input.revisionId !== generation.revisionId ||
+    input.dirtyOverlayId !== manifest.dirty_overlay_id ||
+    revisionManifestArtifactIdentity(input) !== generation.manifestArtifactId ||
+    generation.workspaceId !==
+      createWorkspaceId({
+        canonicalCheckoutRoot: workspace.checkoutRoot,
+        configurationGeneration: workspace.configurationGeneration,
+        dirtyOverlayId: input.dirtyOverlayId,
+        repositoryId: workspace.repositoryId,
+        revisionId: generation.revisionId,
+        storageDomainId: generation.storageDomainId,
+      })
+  )
+    throw generationUnavailable();
+  return input.dirtyOverlayId;
+}
+
+async function loadGraphGeneration(
+  store: LanceIntelligenceStore,
+  workspace: WorkspaceHandle,
+  generation: PublicationGeneration,
+  options: GraphLoadOptions,
+): Promise<GraphSnapshot> {
   const reader = await pinGraphGeneration(store, generation, options);
   try {
     remainingGraphLoadMilliseconds(options);
@@ -612,10 +673,17 @@ async function loadLatest(
       {
         generationId: generation.generationId,
         repositoryId: workspace.repositoryId,
-        revisionId: workspace.selectedRevision.revisionId,
+        revisionId: generation.revisionId,
         workspaceId: generation.workspaceId,
       },
-      { ...workspace, workspaceId: generation.workspaceId },
+      {
+        ...workspace,
+        selectedRevision: {
+          ...workspace.selectedRevision,
+          revisionId: generation.revisionId,
+        },
+        workspaceId: generation.workspaceId,
+      },
       options,
     );
   } finally {
@@ -707,7 +775,13 @@ async function readIndexStatus(
           const budget = remaining ?? timeoutMs;
           const latest =
             budget > 0
-              ? await readIndexGeneration(store, workspace, expected, budget)
+              ? await readIndexGeneration(
+                  store,
+                  workspace,
+                  expected,
+                  budget,
+                  signal,
+                )
               : null;
           if (budget > 0)
             assertPublishedMutationGeneration(expected, latest?.generationId);
@@ -787,7 +861,13 @@ export function createIntelligenceToolService(
           const latest = await withStore(
             workspace,
             (store) =>
-              readIndexGeneration(store, workspace, expected, remaining),
+              readIndexGeneration(
+                store,
+                workspace,
+                expected,
+                remaining,
+                signal,
+              ),
             expected ? "read-pinned" : "read-write",
           );
           assertPublishedMutationGeneration(expected, latest?.generationId);
@@ -813,12 +893,6 @@ export function createIntelligenceToolService(
                     }),
                   }),
               enabled: configured.enabled,
-              evidence: input.evidence.every((item) => item.scope)
-                ? input.evidence.map((item) => ({
-                    ...item,
-                    scope: item.scope!,
-                  }))
-                : [],
               provider,
               scope,
               signal,
@@ -828,7 +902,7 @@ export function createIntelligenceToolService(
         },
       );
     },
-    async graphDiff(input, base, target) {
+    async graphDiff(input, base, target, signal, targetConfig) {
       const crossRepository = base.repositoryId !== target.repositoryId;
       const federationEnabled = (await currentConfig()).intelligence.federation
         .enabled;
@@ -844,40 +918,69 @@ export function createIntelligenceToolService(
       const budget = input.budget as GraphAlgorithmBudget;
       const execution = graphExecution(budget);
       const loadOptions = scopedGraphLoad(budget, execution, {});
-      const load = (workspace: WorkspaceHandle, generationId?: string) =>
-        withWorkspaceContext(workspace, () =>
-          withIndexRead(
+      const load = (
+        workspace: WorkspaceHandle,
+        generationId: string,
+        config?: Readonly<ResolvedConfig>,
+      ) =>
+        withWorkspaceContext(workspace, async () => {
+          const before = await observeMutationIndex(workspace, config, signal);
+          const { snapshot, dirtyOverlayId } = await withStore(
             workspace,
-            { timeoutMs: budget.maxMilliseconds },
-            (expected) =>
-              withStore(
+            async (store) => {
+              const generation = await readPublication(
+                store,
+                generationId,
+                remainingGraphLoadMilliseconds(loadOptions) ??
+                  budget.maxMilliseconds,
+              );
+              signal?.throwIfAborted();
+              if (!generation) throw generationUnavailable();
+              const dirtyOverlayId = await authorizeGraphPublication(
+                store,
                 workspace,
-                async (store) => {
-                  const snapshot = await loadLatest(
-                    store,
-                    workspace,
-                    generationId,
-                    loadOptions,
-                  );
-                  return {
-                    snapshot,
-                    ...commonResult(
-                      workspace,
-                      snapshot.scope.generationId,
-                      snapshot.scope.workspaceId,
-                    ),
-                  };
-                },
-                expected ? "read-pinned" : "read-write",
-              ),
-          ),
-        );
+                generation,
+                loadOptions,
+              );
+              signal?.throwIfAborted();
+              const snapshot = await loadGraphGeneration(
+                store,
+                workspace,
+                generation,
+                loadOptions,
+              );
+              return { snapshot, dirtyOverlayId };
+            },
+            "historical",
+          );
+          const after = await observeMutationIndex(workspace, config, signal);
+          const result = commonResult(
+            {
+              ...workspace,
+              dirtyOverlayId,
+              selectedRevision: {
+                ...workspace.selectedRevision,
+                revisionId: snapshot.scope.revisionId,
+              },
+            },
+            snapshot.scope.generationId,
+            snapshot.scope.workspaceId,
+          );
+          return {
+            ...result,
+            snapshot,
+            freshness:
+              before.pending || after.pending || before.epoch !== after.epoch
+                ? { ...result.freshness, stale: true }
+                : result.freshness,
+          };
+        });
       const [
         { snapshot: from, ...baseResult },
         { snapshot: to, ...targetResult },
       ] = await Promise.all([
         load(base, input.base.generationId),
-        load(target, input.target.generationId),
+        load(target, input.target.generationId, targetConfig),
       ]);
       const comparableTarget =
         base.repositoryId === target.repositoryId
@@ -1219,6 +1322,7 @@ export function createIntelligenceToolService(
                 workspace,
                 expected,
                 remaining,
+                signal,
               );
               assertPublishedMutationGeneration(
                 expected,
@@ -1428,16 +1532,31 @@ export default function registerIntelligenceTools(
     },
     async (input, context) => {
       try {
-        if (!execute.workspaceRegistry)
-          throw new Error("Workspace registry is unavailable");
-        const [base, target] = await Promise.all([
-          execute.workspaceRegistry.get(input.base.workspaceId),
-          execute.workspaceRegistry.get(input.target.workspaceId),
-        ]);
+        const target =
+          input.target.workspaceId === input.base.workspaceId
+            ? undefined
+            : await execute(
+                input.target,
+                async () => ({
+                  workspace: workspaceFor(input.target.workspaceId),
+                  config: await currentConfig(),
+                }),
+                context,
+                "graph_diff",
+              );
         return toolSuccess(
           await execute(
-            { workspaceId: base.selectionWorkspaceId ?? base.workspaceId },
-            () => service.graphDiff(input, base, target),
+            input.base,
+            (signal) => {
+              const base = workspaceFor(input.base.workspaceId);
+              return service.graphDiff(
+                input,
+                base,
+                target?.workspace ?? base,
+                signal,
+                target?.config,
+              );
+            },
             context,
             "graph_diff",
           ),

@@ -6,6 +6,16 @@ import path from "node:path";
 import type { McpServer } from "@modelcontextprotocol/server";
 
 import * as config from "../../src/config/index.ts";
+import {
+  COMPLETE_GENERATION_TABLES,
+  createPublicationGenerationId,
+  createWorkspaceId,
+  INTELLIGENCE_SCHEMA_VERSION,
+  type PublicationGeneration,
+  type RevisionManifestArtifactInput,
+  revisionManifestArtifactIdentity,
+} from "../../src/intelligence/contracts/index.ts";
+import { LanceGraphRepository } from "../../src/intelligence/graph/index.ts";
 import * as mutation from "../../src/intelligence/mutation/service.ts";
 import { LanceIntelligenceStore } from "../../src/intelligence/storage/store.ts";
 import {
@@ -251,12 +261,7 @@ test("generation preserves evidence scope and rejects unscoped or foreign eviden
     });
     const { scope: omittedScope, ...unscoped } = evidence;
     void omittedScope;
-    await expect(
-      service.generate(input([unscoped]), workspace, dependencies),
-    ).resolves.toMatchObject({
-      status: "rejected",
-      reason: "generation_evidence_rejected",
-    });
+    expect(() => input([unscoped])).toThrow();
     expect(requests).toHaveLength(1);
     expect(time.pending()).toBe(0);
   } finally {
@@ -339,6 +344,197 @@ test.each([100, 1])(
   },
 );
 
+test("graph diff authorizes historical publications by checkout and configuration", async () => {
+  const time = createMockTime();
+  const oldRevision = identity("revision", "1");
+  const oldOverlay = identity("dirty-overlay", "1");
+  const selected: WorkspaceHandle = {
+    ...workspace,
+    configurationGeneration: 2,
+    selectedRevision: {
+      ...workspace.selectedRevision,
+      selector: { kind: "working" },
+    },
+    selectionWorkspaceId: identity("workspace", "2"),
+  };
+  const tableVersions = COMPLETE_GENERATION_TABLES.map((table) => ({
+    table,
+    version: 1,
+  }));
+  const manifest = (
+    revisionId: string,
+    dirtyOverlayId: string | null,
+  ): RevisionManifestArtifactInput => ({
+    dirtyOverlayId,
+    entries: [],
+    repositoryId: selected.repositoryId,
+    revisionId,
+  });
+  const publication = (
+    revisionId: string,
+    dirtyOverlayId: string | null,
+    checkoutRoot = selected.checkoutRoot,
+    configurationGeneration = selected.configurationGeneration,
+  ): PublicationGeneration => {
+    const storageDomainId = selected.storageDomain.domainId;
+    const workspaceId = createWorkspaceId({
+      canonicalCheckoutRoot: checkoutRoot,
+      configurationGeneration,
+      dirtyOverlayId,
+      repositoryId: selected.repositoryId,
+      revisionId,
+      storageDomainId,
+    });
+    const coordinates = {
+      manifestArtifactId: revisionManifestArtifactIdentity(
+        manifest(revisionId, dirtyOverlayId),
+      ),
+      revisionId,
+      storageDomainId,
+      tableVersions,
+      workspaceId,
+    };
+    return {
+      ...coordinates,
+      generationId: createPublicationGenerationId(coordinates),
+      immutable: true,
+      publishedAt: "2026-01-01T00:00:00.000Z",
+      schemaVersion: INTELLIGENCE_SCHEMA_VERSION,
+      state: "published",
+    };
+  };
+  const current = publication(selected.selectedRevision.revisionId, null);
+  selected.workspaceId = current.workspaceId;
+  const historical = publication(oldRevision, oldOverlay);
+  const priorConfig = publication(
+    oldRevision,
+    oldOverlay,
+    selected.checkoutRoot,
+    1,
+  );
+  const foreign = publication(oldRevision, oldOverlay, "/worktrees/other");
+  const published = [current, historical, priorConfig, foreign];
+  const closed: string[] = [];
+  let manifestPayload: string | undefined = JSON.stringify(
+    manifest(oldRevision, oldOverlay),
+  );
+  const configuration = spyOn(config, "currentConfig").mockResolvedValue({
+    intelligence: { federation: { enabled: false } },
+  } as never);
+  const observe = spyOn(mutation, "observeMutationIndex").mockResolvedValue({
+    pending: true,
+  });
+  const open = spyOn(
+    LanceIntelligenceStore,
+    "openHistoricalRead",
+  ).mockResolvedValue({
+    async rows(table: string, predicate: string) {
+      if (table === "revision_manifests")
+        return manifestPayload === undefined
+          ? []
+          : [{ dirty_overlay_id: oldOverlay, payload_json: manifestPayload }];
+      const record = published.find((item) =>
+        predicate.includes(item.generationId),
+      );
+      return record ? [{ payload_json: JSON.stringify(record) }] : [];
+    },
+    async pinGeneration(record: PublicationGeneration) {
+      return {
+        async close() {
+          closed.push(record.generationId);
+        },
+      };
+    },
+    async shutdownCoordinator() {},
+  } as never);
+  const load = spyOn(LanceGraphRepository.prototype, "load").mockImplementation(
+    async (_reader, scope) => ({
+      edges: [],
+      evidence: [],
+      memberships: [],
+      nodes: [],
+      occurrences: [],
+      scope,
+    }),
+  );
+  const service = createIntelligenceToolService();
+  const compare = (baseGenerationId: string, base = selected) =>
+    service.graphDiff(
+      GraphDiffInputSchema.parse({
+        base: {
+          generationId: baseGenerationId,
+          workspaceId: base.selectionWorkspaceId,
+        },
+        target: {
+          generationId: current.generationId,
+          workspaceId: selected.selectionWorkspaceId,
+        },
+      }),
+      base,
+      selected,
+    );
+  try {
+    await expect(compare(historical.generationId)).resolves.toMatchObject({
+      base: {
+        freshness: {
+          dirtyOverlayId: oldOverlay,
+          generationWorkspaceId: historical.workspaceId,
+          stale: true,
+        },
+        generation: historical.generationId,
+        revision: historical.revisionId,
+        workspace: selected.selectionWorkspaceId,
+      },
+      target: { generation: current.generationId },
+    });
+    expect(closed).toContain(historical.generationId);
+    expect(closed).toContain(current.generationId);
+    expect(time.pending()).toBe(0);
+    for (const generationId of [
+      priorConfig.generationId,
+      foreign.generationId,
+      identity("generation", "2"),
+    ]) {
+      await expect(compare(generationId)).rejects.toMatchObject({
+        code: "generation_unavailable",
+      });
+    }
+    await expect(
+      compare(historical.generationId, {
+        ...selected,
+        selectedRevision: workspace.selectedRevision,
+      }),
+    ).rejects.toMatchObject({ code: "generation_unavailable" });
+    const altered = JSON.stringify({
+      ...manifest(oldRevision, oldOverlay),
+      entries: [
+        {
+          path: "unexpected.ts",
+          resolvedRelationshipsArtifactId: null,
+          sourceArtifactId: identity("source", "1"),
+          syntaxFactsArtifactId: identity("syntax-facts", "1"),
+        },
+      ],
+    });
+    for (const payload of [altered, "invalid JSON", undefined]) {
+      manifestPayload = payload;
+      await expect(compare(historical.generationId)).rejects.toMatchObject({
+        code: "generation_unavailable",
+      });
+    }
+    expect(closed.filter((item) => item === historical.generationId)).toEqual([
+      historical.generationId,
+    ]);
+  } finally {
+    load.mockRestore();
+    open.mockRestore();
+    observe.mockRestore();
+    configuration.mockRestore();
+    await service.close?.();
+    time.dispose();
+  }
+});
+
 test.each([false, true])(
   "index status checks the publication epoch after reading with strictRead=%s",
   async (strictRead) => {
@@ -397,6 +593,35 @@ test.each([false, true])(
     }
   },
 );
+
+test("strict index status does not wait when source changes require explicit refresh", async () => {
+  const time = createMockTime();
+  const observe = spyOn(mutation, "observeMutationIndex").mockResolvedValue({
+    generationId: generation,
+    pending: true,
+    requiresRefresh: true,
+  });
+  const open = spyOn(LanceIntelligenceStore, "open");
+  const service = createIntelligenceToolService();
+  try {
+    await expect(
+      service.indexStatus(workspace, {
+        strictRead: true,
+        workspaceId: workspace.workspaceId,
+      }),
+    ).rejects.toMatchObject({
+      code: "intelligence_refresh_pending",
+      suggestedNextCall: "index with action=refresh",
+    });
+    expect(open).not.toHaveBeenCalled();
+    expect(time.pending()).toBe(0);
+  } finally {
+    open.mockRestore();
+    observe.mockRestore();
+    await service.close?.();
+    time.dispose();
+  }
+});
 
 test("index status reports a pending refresh when no generation can be retained", async () => {
   const observe = spyOn(mutation, "observeMutationIndex").mockResolvedValue({
@@ -511,6 +736,21 @@ test("registration binds every operation to the selected workspace", async () =>
     ).outputSchema;
     expect(outputSchema.safeParse({ data: {}, ok: true }).success).toBeFalse();
   }
+
+  const diffMismatch = await handlers.get("graph_diff")?.(
+    {
+      base: { generationId: generation, workspaceId: workspace.workspaceId },
+      target: {
+        generationId: generation,
+        workspaceId: identity("workspace", "9"),
+      },
+    },
+    {},
+  );
+  expect(diffMismatch?.isError).toBeTrue();
+  expect(diffMismatch?.structuredContent).toMatchObject({
+    error: { code: "workspace_mismatch" },
+  });
 
   const mismatch = await handlers.get("index_status")?.(
     { workspaceId: identity("workspace", "9") },

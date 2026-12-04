@@ -2810,7 +2810,14 @@
                 "type": "string"
               }
             },
-            "required": ["artifactId", "entityId", "path", "range", "text"],
+            "required": [
+              "artifactId",
+              "entityId",
+              "path",
+              "range",
+              "scope",
+              "text"
+            ],
             "type": "object"
           },
           "type": "array"

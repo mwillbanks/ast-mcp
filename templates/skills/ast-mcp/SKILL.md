@@ -42,7 +42,7 @@ Keep Codex-specific recovery separate from Claude, Claude Desktop, Grok, Copilot
 
 ## Linked worktrees and concurrent edits
 
-Treat each linked checkout as its own workspace. Edits and HEAD changes in one checkout do not invalidate another checkout selection or its content generation. When one linked checkout contains another, exclude the inner checkout from the parent overlay, live source scans, and index builds. Resolve absolute paths against the selected checkout and reject explicit paths that cross its boundary.
+Treat each linked checkout as its own workspace. Edits and HEAD changes in one checkout do not invalidate another checkout selection or its content generation. When one linked checkout contains another, exclude the inner checkout from the parent overlay, live source scans, and index builds. Resolve relative paths from the selected checkout and canonicalize absolute paths before checking checkout boundaries.
 
 Bind index publications and evidence to their checkout and content generation. Use `generationWorkspaceId` to identify the generation behind returned evidence. Refresh before requesting current evidence. Preview receipts still require the original target hash and content generation.
 

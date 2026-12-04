@@ -2,6 +2,7 @@ import { readdir, realpath } from "node:fs/promises";
 import path from "node:path";
 
 import { nestedWorktreeFilter } from "../../runtime/git-worktrees.ts";
+import { sha256File } from "../../runtime/hash.ts";
 import { isTransactionLockArtifact } from "../../runtime/transaction-lock.ts";
 import {
   createIdentity,
@@ -49,6 +50,7 @@ import {
   readGitRevisionFile,
   resolveRevision,
   runGitRaw,
+  withWorkspaceGitContext,
 } from "../workspace/git.ts";
 import { managedStorageFilter } from "../workspace/storage.ts";
 import type { MutationRefreshResult } from "./types.ts";
@@ -145,6 +147,35 @@ async function repositoryFiles(
   };
   await visit(root);
   return files;
+}
+
+export async function nonGitSourceFingerprint(
+  workspace: WorkspaceHandle,
+  signal?: AbortSignal,
+): Promise<string> {
+  const { supportsIntelligenceSource } =
+    await import("../lifecycle/dispatcher.ts");
+  const files = await repositoryFiles(
+    workspace.checkoutRoot,
+    workspace.storageDomain.storagePath,
+    signal,
+  );
+  const sources: [string, string][] = [];
+  for (const file of files.sort()) {
+    if (!supportsIntelligenceSource(file)) continue;
+    try {
+      sources.push([
+        repositoryRelativePath(workspace, file),
+        await sha256File(file, signal),
+      ]);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT")
+        throw new RefreshContentChanged();
+      throw error;
+    }
+  }
+  throwIfRefreshAborted(signal);
+  return sha256(JSON.stringify(sources));
 }
 
 function uniqueRows(
@@ -464,6 +495,15 @@ async function publicationWorkspace(
   };
 }
 
+export class RefreshContentChanged extends Error {
+  readonly code = "intelligence_refresh_pending";
+  readonly retryable = true;
+
+  constructor() {
+    super("Working content changed during index refresh");
+  }
+}
+
 export async function refreshMutationIntelligence(
   input: {
     now?: () => Date;
@@ -473,16 +513,17 @@ export async function refreshMutationIntelligence(
 ): Promise<MutationRefreshResult> {
   const { store } = input;
   throwIfRefreshAborted(input.signal);
-  const workspace = await publicationWorkspace(input.workspace);
+  const currentPublication = (workspace: WorkspaceHandle) =>
+    withWorkspaceGitContext({ signal: input.signal }, () =>
+      publicationWorkspace(workspace),
+    );
+  const workspace = await currentPublication(input.workspace);
   const assertWorkspaceCurrent = async () => {
-    if (
-      (await publicationWorkspace(workspace)).workspaceId !==
-      workspace.workspaceId
-    )
-      throw Object.assign(
-        new Error("Working content changed during index refresh"),
-        { code: "intelligence_refresh_pending", retryable: true },
-      );
+    throwIfRefreshAborted(input.signal);
+    const current = await currentPublication(workspace);
+    throwIfRefreshAborted(input.signal);
+    if (current.workspaceId !== workspace.workspaceId)
+      throw new RefreshContentChanged();
   };
   const indexedAt = (input.now ?? (() => new Date()))().toISOString();
   if (!workspace.writeEligibility.eligible && !input.allowReadOnlySource)

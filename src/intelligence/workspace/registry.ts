@@ -2,10 +2,7 @@ import type { BigIntStats } from "node:fs";
 import { realpath, stat } from "node:fs/promises";
 import path from "node:path";
 
-import {
-  linkedWorktrees,
-  nestedWorktreeFilter,
-} from "../../runtime/git-worktrees.ts";
+import { linkedWorktrees } from "../../runtime/git-worktrees.ts";
 import { sha256 } from "../../runtime/hash.ts";
 import { canonicalizePathSync, pathWithin } from "../../runtime/path-utils.ts";
 import {
@@ -655,27 +652,25 @@ export class WorkspaceRegistry {
     allowExternal = false,
   ): Promise<void> {
     if (requestPaths.length === 0) return;
-    const nested = await nestedWorktreeFilter(workspace.checkoutRoot);
-    const otherCheckouts = allowExternal
-      ? (await linkedWorktrees(workspace.checkoutRoot)).filter(
-          (root) => root !== workspace.checkoutRoot,
-        )
-      : [];
-    const otherCheckout = (candidate: string) =>
-      !pathWithin(workspace.checkoutRoot, candidate) &&
-      otherCheckouts.some((root) => pathWithin(root, candidate));
+    const { checkoutRoot } = workspace;
+    const otherCheckouts = (await linkedWorktrees(checkoutRoot)).filter(
+      (root) => root !== checkoutRoot,
+    );
+    const otherCheckout = (candidate: string) => {
+      const withinCheckout = pathWithin(checkoutRoot, candidate);
+      return otherCheckouts.some(
+        (root) =>
+          (!withinCheckout || pathWithin(checkoutRoot, root)) &&
+          pathWithin(root, candidate),
+      );
+    };
     const mismatches = requestPaths.filter((item) => {
-      const absolute = path.resolve(workspace.checkoutRoot, item);
+      const absolute = path.resolve(checkoutRoot, item);
       const canonical = canonicalizePathSync(absolute);
       return (
-        nested(absolute) ||
-        nested(canonical) ||
         otherCheckout(absolute) ||
         otherCheckout(canonical) ||
-        (!allowExternal &&
-          path.isAbsolute(item) &&
-          !pathWithin(workspace.checkoutRoot, absolute) &&
-          !pathWithin(workspace.checkoutRoot, canonical))
+        (!allowExternal && !pathWithin(checkoutRoot, canonical))
       );
     });
     if (mismatches.length) {

@@ -504,9 +504,8 @@ export function createTemporaryMutationCoordinator(
       try {
         store = await getCoordinator();
         assertTransactionLockBudget(deadline, signal);
-        // Another request may have retired a shared connection before this continuation.
-        if (store !== current) store = await getCoordinator();
-        assertTransactionLockBudget(deadline, signal);
+        // Another request may have retired this shared connection during the await.
+        if (store !== current) continue;
         return operation(store);
       } catch (error) {
         if (!storageFailure(error)) throw error;

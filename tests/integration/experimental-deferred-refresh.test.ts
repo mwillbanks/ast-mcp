@@ -1,7 +1,10 @@
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import { randomBytes, randomUUID } from "node:crypto";
 import { lstat, mkdir, rm, symlink, writeFile } from "node:fs/promises";
+import * as fs from "node:fs/promises";
+import * as os from "node:os";
 import path from "node:path";
+import * as timers from "node:timers/promises";
 
 import {
   markRefreshPending,
@@ -94,6 +97,63 @@ test("deferred refresh marker persists a path union and fences superseded epochs
   } finally {
     await fixture.close();
     clock.dispose();
+  }
+});
+
+test("Windows retries sharing violations and preserves the old refresh marker on failure", async () => {
+  const fixture = await markerFixture();
+  const { transactionPath } = fixture;
+  const rename = fs.rename;
+  try {
+    const original = await markRefreshPending(
+      transactionPath,
+      ["src/old.ts"],
+      scope,
+      storageScope,
+    );
+    const sharingViolation = Object.assign(new Error("File in use"), {
+      code: "EPERM",
+    });
+    const replacement = spyOn(fs, "rename");
+    const platform = spyOn(os, "platform").mockReturnValue("win32");
+    const delay = spyOn(timers, "setTimeout").mockResolvedValue(undefined);
+    try {
+      replacement.mockRejectedValue(sharingViolation);
+      await expect(
+        markRefreshPending(
+          transactionPath,
+          ["src/new.ts"],
+          scope,
+          storageScope,
+        ),
+      ).rejects.toBe(sharingViolation);
+      expect(replacement).toHaveBeenCalledTimes(4);
+      expect(delay.mock.calls.map(([milliseconds]) => milliseconds)).toEqual([
+        10, 20, 40,
+      ]);
+      expect(await readRefreshState(transactionPath)).toEqual(original);
+      await expect(lstat(fixture.file + ".tmp")).rejects.toMatchObject({
+        code: "ENOENT",
+      });
+
+      replacement.mockClear();
+      replacement.mockImplementation(rename);
+      replacement.mockRejectedValueOnce(sharingViolation);
+      const updated = await markRefreshPending(
+        transactionPath,
+        ["src/new.ts"],
+        scope,
+        storageScope,
+      );
+      expect(replacement).toHaveBeenCalledTimes(2);
+      expect(await readRefreshState(transactionPath)).toEqual(updated);
+    } finally {
+      delay.mockRestore();
+      platform.mockRestore();
+      replacement.mockRestore();
+    }
+  } finally {
+    await fixture.close();
   }
 });
 

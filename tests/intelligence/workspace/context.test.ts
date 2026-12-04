@@ -158,6 +158,18 @@ test("registry rejects ambiguous and mismatched root selection", async () => {
   await expect(
     registry.validateRequestPaths(workspace, [path.join(second, "same.ts")]),
   ).rejects.toMatchObject({ code: "workspace_mismatch" });
+  const relativeOutside = path.join("..", "second", "same.ts");
+  await expect(
+    registry.validateRequestPaths(workspace, [relativeOutside]),
+  ).rejects.toMatchObject({ code: "workspace_mismatch" });
+  await expect(
+    registry.validateRequestPaths(workspace, [relativeOutside], true),
+  ).resolves.toBeUndefined();
+  const linkType = process.platform === "win32" ? "junction" : "dir";
+  await symlink(second, path.join(first, "outside"), linkType);
+  await expect(
+    registry.validateRequestPaths(workspace, [path.join("outside", "same.ts")]),
+  ).rejects.toMatchObject({ code: "workspace_mismatch" });
   expect(registry.request(undefined)).toEqual({});
   expect(
     registry.request({
