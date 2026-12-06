@@ -85,6 +85,20 @@ describe("embedding malformed input and cancellation contracts", () => {
     await provider.close();
   });
 
+  test("loads configured local transformer artifacts without remote fallback", async () => {
+    const provider = new TransformersEmbeddingProvider(
+      { artifacts: {}, dimensions: 2, localPath: "/fixture" },
+      true,
+      async (_task, model, options) => {
+        expect(model).toBe("/fixture");
+        expect(options.local_files_only).toBe(true);
+        return async () => ({ data: [1, 0] });
+      },
+    );
+    expect(await provider.embed(["query"])).toEqual([[1, 0]]);
+    await provider.close();
+  });
+
   test("rejects malformed static tensor headers, shapes, and byte ranges", async () => {
     const config = EmbeddingModelConfigSchema.parse({
       artifacts: {},

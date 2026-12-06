@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 
 import platforms from "../../bin/npm-platforms.json";
+import { bundleOnnx } from "./bundle-onnx";
 
 const root = path.resolve(import.meta.dir, "../..");
 type Target = keyof typeof platforms;
@@ -90,6 +91,7 @@ async function rootArchive(stage: string, destination: string) {
       ]),
     ),
   };
+  await bundleOnnx(path.dirname(manifestFile), manifest);
   await Bun.write(manifestFile, JSON.stringify(manifest, null, 2) + "\n");
   await packageArchive(stage, destination, false);
 }

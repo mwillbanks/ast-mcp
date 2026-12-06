@@ -5,7 +5,6 @@ Thanks for helping improve ast-mcp. Changes should preserve its core promise: re
 ## Prerequisites
 
 - Bun 1.4.5, as specified in `package.json`
-- Node.js 22.19 or newer when running MCP Inspector commands
 - native intelligence dependencies installed by `bun install`
 - a checkout with no unrelated changes in files you plan to edit
 
@@ -23,8 +22,12 @@ Use the local entry points while developing:
 ```bash
 bun run dev
 bun run dev:http
-bun run inspect
 ```
+
+Run `bun test tests/integration/mcp.test.ts` for stdio checks and `bun test tests/integration/package-consumers.test.ts` for packaged stdio and HTTP checks.
+Run `bun run audit:deps` to audit the package and website lockfiles.
+
+Use `bun run scripts/build/pack-npm.ts root <output.tgz>` to build the release archive with bundled ONNX Runtime. Its Linux x64 install verifies the CUDA 12 archive before extracting libraries. Set `ONNXRUNTIME_NODE_INSTALL=skip` for CPU-only npm installs. Bun consumers with Node.js on `PATH` can run `bun pm trust @mwillbanks/ast-mcp` to enable the packaged CUDA installer.
 
 Tests mirror source domains beneath `tests/`; use `tests/integration/` for cross-domain behavior and `tests/tooling/` for repository tooling. Keep shared fixtures and helpers under `tests/fixtures/` and `tests/support/`. Application modules live under `src/config`, `src/cli`, `src/installer`, `src/http`, `src/server`, `src/hooks`, and `src/skills`, alongside `src/intelligence`, `src/runtime`, `src/patch`, and `src/tools`. Operational scripts are grouped under `scripts/build`, `scripts/release`, `scripts/validation`, `scripts/testing`, and `scripts/benchmark`; host-smoke implementation belongs under `scripts/testing`. Keep stdio output protocol-safe: server diagnostics belong on stderr, never stdout.
 

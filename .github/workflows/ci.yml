@@ -24,6 +24,28 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  dependency-audit:
+    name: Dependency audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha || inputs.expected_sha || github.sha }}
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@v2
+        id: setup
+        with:
+          bun-version-file: package.json
+      - name: Audit package dependencies
+        run: bun audit
+      - name: Audit website dependencies
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        working-directory: website
+        run: bun audit
+
   changes:
     name: Detect changes
     runs-on: ubuntu-latest
@@ -170,7 +192,7 @@ jobs:
         shell: bash
         run: |
           mkdir -p "$RUNNER_TEMP/package-artifact"
-          bun pm pack --filename "$RUNNER_TEMP/package-artifact/ast-mcp.tgz"
+          bun scripts/build/pack-npm.ts root "$RUNNER_TEMP/package-artifact/ast-mcp.tgz"
           bun -e 'const path = process.env.RUNNER_TEMP + "/package-artifact/ast-mcp.tgz"; await Bun.write(path + ".sha256", new Bun.CryptoHasher("sha256").update(await Bun.file(path).arrayBuffer()).digest("hex") + "\n")'
       - uses: actions/upload-artifact@v7
         with:
@@ -369,6 +391,7 @@ jobs:
         package-consumers,
         package-native,
         website,
+        dependency-audit,
       ]
     if: always()
     runs-on: ubuntu-latest
@@ -392,6 +415,7 @@ jobs:
               }
             }
             if (results.changes?.result !== "success") failures.push("changes: expected success; actual " + (results.changes?.result ?? "missing"));
+            if (results["dependency-audit"]?.result !== "success") failures.push("dependency-audit: expected success; actual " + (results["dependency-audit"]?.result ?? "missing"));
             const packageExpected = outputs.package === "true" ? "success" : "skipped";
             for (const key of ["package-static", "package-coverage", "package-platform-tests"]) {
               if (results[key]?.result !== packageExpected) failures.push(key + ": expected " + packageExpected + "; actual " + (results[key]?.result ?? "missing"));

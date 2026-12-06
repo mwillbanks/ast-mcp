@@ -606,6 +606,7 @@ describe("retrieval embedding provider", () => {
     expect(transformerFactoryOptions).toEqual({
       device: "cpu",
       dtype: "q8",
+      local_files_only: true,
       revision: DEFAULT_EMBEDDING_MODEL.revision,
     });
     expect(transformerInferenceOptions).toEqual({

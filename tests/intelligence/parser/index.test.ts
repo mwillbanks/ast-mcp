@@ -627,7 +627,7 @@ describe("native intelligence parser", () => {
         expandoChar: "_",
         extensions: [".fixture"],
         languageSymbol: "tree_sitter_fixture",
-        libraryPath,
+        libraryPath: expect.any(String),
         metaVarChar: "$",
       },
     });

@@ -182,6 +182,7 @@ export class InlineTransformersProvider implements EmbeddingProvider {
           {
             device: this.config.device,
             dtype: this.config.dtype,
+            local_files_only: Boolean(this.config.localPath),
             revision: this.config.revision,
           },
         );
