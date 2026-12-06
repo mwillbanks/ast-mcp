@@ -1,11 +1,11 @@
 # Changelog
 
-## NEXT_RELEASE
+## 0.9.3
 
-- Scan package and website installs with Socket and audit both dependency lockfiles in CI. Available since NEXT_RELEASE.
-- Remove the local MCP Inspector shortcuts. Removed since NEXT_RELEASE.
-- Bundle ONNX Runtime 1.31.1 and verify Linux x64 CUDA downloads against a pinned SHA-512 checksum. Available since NEXT_RELEASE.
-- Load dynamic native grammars from verified private copies and restrict configured local Transformer models to local files. Available since NEXT_RELEASE.
+- Scan package and website installs with Socket and audit both dependency lockfiles in CI. Available since 0.9.3.
+- Remove the local MCP Inspector shortcuts. Removed since 0.9.3.
+- Bundle ONNX Runtime 1.31.1 and verify Linux x64 CUDA downloads against a pinned SHA-512 checksum. Available since 0.9.3.
+- Load dynamic native grammars from verified private copies and restrict configured local Transformer models to local files. Available since 0.9.3.
 
 ## 0.9.2
 

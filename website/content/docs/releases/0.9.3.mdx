@@ -1,0 +1,14 @@
+---
+title: 0.9.3
+description: Scan dependency installs and audit both Bun lockfiles.
+---
+
+## Dependency security
+
+Socket scans packages during Bun installs in the repository and website. The `bun run audit:deps` command checks both lockfiles for advisories. CI also audits both lockfiles. Available since 0.9.3.
+
+The local MCP Inspector shortcuts `bun run inspect` and `bun run inspect:http` are removed. Use the stdio and HTTP integration tests to check local server behavior. Removed since 0.9.3.
+
+The npm package bundles ONNX Runtime 1.31.1. Linux x64 CUDA installs verify the archive against a pinned SHA-512 checksum before extracting any libraries. Available since 0.9.3.
+
+Dynamic native grammars load from verified private copies. Configured local Transformer models use local files only. Available since 0.9.3.
