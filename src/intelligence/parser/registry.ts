@@ -9,6 +9,7 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
+import { open } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, isAbsolute, join, resolve } from "node:path";
 
@@ -542,18 +543,34 @@ export class LanguageRegistry {
 export async function validateGrammarAsset(
   asset: DynamicGrammarAsset,
 ): Promise<void> {
-  readVerifiedGrammarAsset(asset);
+  validateGrammarLibraryPath(asset.libraryPath);
+  const handle = await open(
+    asset.libraryPath,
+    constants.O_RDONLY | constants.O_NONBLOCK,
+  );
+  try {
+    if (!(await handle.stat()).isFile()) {
+      throw new TypeError("Dynamic grammar asset is not a file");
+    }
+    verifyGrammarBytes(await handle.readFile(), asset.sha256);
+  } finally {
+    await handle.close();
+  }
 }
 
-function readVerifiedGrammarAsset(asset: DynamicGrammarAsset): Buffer {
-  if (!isAbsolute(asset.libraryPath)) {
+function validateGrammarLibraryPath(libraryPath: string): void {
+  if (!isAbsolute(libraryPath)) {
     throw new TypeError("Dynamic grammar library path must be absolute");
   }
-  if (!/\.(?:dylib|dll|node|so)$/i.test(asset.libraryPath)) {
+  if (!/\.(?:dylib|dll|node|so)$/i.test(libraryPath)) {
     throw new TypeError(
       "Dynamic grammar asset must use a native library filename",
     );
   }
+}
+
+function readVerifiedGrammarAsset(asset: DynamicGrammarAsset): Buffer {
+  validateGrammarLibraryPath(asset.libraryPath);
   const descriptor = openSync(
     asset.libraryPath,
     constants.O_RDONLY | constants.O_NONBLOCK,
@@ -567,6 +584,11 @@ function readVerifiedGrammarAsset(asset: DynamicGrammarAsset): Buffer {
   } finally {
     closeSync(descriptor);
   }
+  verifyGrammarBytes(bytes, asset.sha256);
+  return bytes;
+}
+
+function verifyGrammarBytes(bytes: Buffer, expectedSha256: string): void {
   const header = bytes.subarray(0, 4);
   const magic = header.length === 4 ? header.readUInt32BE(0) : 0;
   const recognized =
@@ -584,10 +606,9 @@ function readVerifiedGrammarAsset(asset: DynamicGrammarAsset): Buffer {
     );
   }
   const digest = createHash("sha256").update(bytes).digest("hex");
-  if (digest !== asset.sha256) {
+  if (digest !== expectedSha256) {
     throw new TypeError("Dynamic grammar asset fingerprint mismatch");
   }
-  return bytes;
 }
 
 export let defaultLanguageRegistry = new LanguageRegistry();

@@ -5,12 +5,12 @@ const { join } = require("node:path");
 const { Readable, Transform } = require("node:stream");
 const { pipeline } = require("node:stream/promises");
 
-const release = {
+const release = Object.freeze({
   url: "https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime.gpu.linux/1.31.1/microsoft.ml.onnxruntime.gpu.linux.1.31.1.nupkg",
   size: 244926281,
   sha512:
     "iB4gKnPUwfeJN01l5Yeuz40Uy1IM/8v1pj/DTrvslbqYNsMEBhw4Mp8LcJgDAGo7zkLlkSFqgJCV9zWXkMgdjQ==",
-};
+});
 const libraries = [
   "libonnxruntime_providers_cuda.so",
   "libonnxruntime_providers_shared.so",
@@ -78,4 +78,4 @@ async function install(
   }
 }
 
-module.exports = { install, verifyDownload };
+module.exports = { install, release, verifyDownload };

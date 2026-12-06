@@ -147,21 +147,9 @@ When uncertain whether a finding is in scope, report it privately rather than di
 
 Socket checks packages during Bun installs. CI runs `bun audit` against the package and website lockfiles. Dependabot monitors GitHub Actions and both Bun projects.
 
-Scanner findings may be temporarily ignored only when there is a documented technical justification, such as:
+CI audits both lockfiles without exclusions. Report incorrect Socket findings to Socket with the affected artifact and evidence. Record any temporary scanner exception with its advisory identifier, justification, and expiration date.
 
-- the affected dependency is development-only;
-- the vulnerable code path is not imported, invoked, or exposed by ast-mcp;
-- the advisory does not apply to the project's runtime or configuration;
-- the result is a false positive; or
-- an upstream correction is pending and a verified mitigation is in place.
-
-Ignored findings are recorded in [`osv-scanner.toml`](./osv-scanner.toml) with:
-
-- the advisory identifier;
-- an expiration date; and
-- the reason the finding is not currently applicable.
-
-Suppressions are not intended to conceal exploitable vulnerabilities. Expiration dates ensure ignored findings are reconsidered rather than suppressed indefinitely.
+Dynamic native grammars load from verified copies in a private temporary directory. On Linux, set `TMPDIR` to a directory on an executable filesystem if the default mount uses `noexec`.
 
 ### MCP OAuth advisory
 

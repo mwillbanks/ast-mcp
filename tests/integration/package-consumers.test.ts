@@ -402,7 +402,7 @@ async function exerciseConsumer(installer: string) {
     archive = path.resolve(archive);
     const archivedPaths = await command(["tar", "-tzf", archive], repository);
     const bundledPackages = new Set(
-      archivedPaths.split("\n").flatMap((entry) => {
+      archivedPaths.split(/\r?\n/u).flatMap((entry) => {
         const [, modules, bundled] = entry.split("/");
         return modules === "node_modules" && bundled ? [bundled] : [];
       }),

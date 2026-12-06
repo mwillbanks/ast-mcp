@@ -24,7 +24,7 @@ bun run dev
 bun run dev:http
 ```
 
-Run `bun test tests/integration/mcp.test.ts` for stdio checks and `bun test tests/integration/package-consumers.test.ts` for packaged stdio and HTTP checks.
+Run `bun test tests/integration/mcp.test.ts` for stdio checks. Packaged stdio and HTTP checks use both Bun and npm by default. Install Node.js and npm for `bun test tests/integration/package-consumers.test.ts`, or set `AST_MCP_CONSUMER_INSTALLER=bun` to run only the Bun checks.
 Run `bun run audit:deps` to audit the package and website lockfiles.
 
 Use `bun run scripts/build/pack-npm.ts root <output.tgz>` to build the release archive with bundled ONNX Runtime. Its Linux x64 install verifies the CUDA 12 archive before extracting libraries. Set `ONNXRUNTIME_NODE_INSTALL=skip` for CPU-only npm installs. Bun consumers with Node.js on `PATH` can run `bun pm trust @mwillbanks/ast-mcp` to enable the packaged CUDA installer.

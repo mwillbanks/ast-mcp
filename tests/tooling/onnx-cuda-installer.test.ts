@@ -10,7 +10,7 @@ type Download = { size: number; sha512: string };
 type Archive = Download & { url: string };
 type System = Pick<NodeJS.Process, "platform" | "arch" | "env">;
 
-const { install, verifyDownload } =
+const { install, release, verifyDownload } =
   require("../../scripts/build/install-onnx-cuda.cjs") as {
     install(
       destination: string,
@@ -18,12 +18,22 @@ const { install, verifyDownload } =
       system: System,
       expected: Archive,
     ): Promise<void>;
+    release: Readonly<Archive>;
     verifyDownload(
       response: Response,
       archive: string,
       expected: Download,
     ): Promise<void>;
   };
+
+test("pins the verified Microsoft ONNX Runtime 1.31.1 CUDA archive", () => {
+  expect(release).toEqual({
+    url: "https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime.gpu.linux/1.31.1/microsoft.ml.onnxruntime.gpu.linux.1.31.1.nupkg",
+    size: 244926281,
+    sha512:
+      "iB4gKnPUwfeJN01l5Yeuz40Uy1IM/8v1pj/DTrvslbqYNsMEBhw4Mp8LcJgDAGo7zkLlkSFqgJCV9zWXkMgdjQ==",
+  });
+});
 
 test("requires the pinned CUDA checksum and size before extraction", async () => {
   const directory = await mkdtemp(path.join(tmpdir(), "ast-mcp-cuda-test-"));
