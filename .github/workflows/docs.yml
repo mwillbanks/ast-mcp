@@ -25,7 +25,9 @@ jobs:
       - name: Add verified benchmark reports to published release pages
         env:
           GH_TOKEN: ${{ github.token }}
-        run: bun scripts/release/hydrate-release-benchmarks.ts
+        run: |
+          bun scripts/release/hydrate-release-benchmarks.ts
+          bun fmt website/content/docs/releases
       - name: Install dependencies
         run: bun ci --cwd website
       - name: Lint documentation
