@@ -74,6 +74,16 @@ ignoreDependencies = [
   "@lancedb/lancedb-win32-arm64-msvc",
   "@lancedb/lancedb-win32-x64-msvc",
   "svelte",
+  # Bun loads the scanner from bunfig.toml.
+  "@socketsecurity/bun-security-scanner",
+  # Builds embed these packages into the CLI and its workers.
+  "@huggingface/transformers",
+  "@modelcontextprotocol/client",
+  "@posthog/mcp",
+  # Transformers loads Sharp indirectly. The release packer copies ONNX Runtime
+  # into the archive, and its native bindings resolve onnxruntime-common.
+  "sharp",
+  "onnxruntime-node",
   "onnxruntime-common",
   "tree-sitter-systemverilog",
   "tree-sitter-wasm",

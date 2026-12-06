@@ -6,6 +6,7 @@ beforeEach(() => {
 });
 import path from "node:path";
 
+import type { registerDynamicLanguage } from "@ast-grep/napi";
 import napiPackage from "@ast-grep/napi/package.json" with { type: "json" };
 
 import {
@@ -586,7 +587,7 @@ describe("native intelligence parser", () => {
       duplicateRegistry.addDynamic(descriptor, implementation),
     ).rejects.toThrow("already registered");
 
-    const registrations: unknown[] = [];
+    const registrations: Parameters<typeof registerDynamicLanguage>[0][] = [];
     const dynamicRegistry = new LanguageRegistry((registration) => {
       registrations.push(registration);
     });
@@ -622,14 +623,15 @@ describe("native intelligence parser", () => {
         "FixtureLanguage",
       ].sort(),
     );
-    expect(registrations[0]).toMatchObject({
-      FixtureLanguage: {
-        expandoChar: "_",
-        extensions: [".fixture"],
-        languageSymbol: "tree_sitter_fixture",
-        libraryPath,
-        metaVarChar: "$",
-      },
+    const stagedPath = registrations[0]!.FixtureLanguage!.libraryPath;
+    expect(stagedPath).not.toBe(libraryPath);
+    expect(path.basename(stagedPath)).toBe(path.basename(libraryPath));
+    expect(registrations[0]?.FixtureLanguage).toEqual({
+      expandoChar: "_",
+      extensions: [".fixture"],
+      languageSymbol: "tree_sitter_fixture",
+      libraryPath: stagedPath,
+      metaVarChar: "$",
     });
     const manifest = dynamicRegistry.dynamicManifest();
     expect(Object.isFrozen(manifest)).toBe(true);

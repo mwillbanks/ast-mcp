@@ -234,6 +234,30 @@ try {
     env,
   );
   const localModules = path.join(local, "node_modules");
+  if (registry) {
+    const rootManifestPath = path.join(
+      localModules,
+      packageName,
+      "package.json",
+    );
+    const rootManifest = await Bun.file(rootManifestPath).json();
+    assert(rootManifest.bundleDependencies?.includes("onnxruntime-node"));
+    assert.equal(
+      rootManifest.scripts?.postinstall,
+      "node ./node_modules/onnxruntime-node/script/install.cjs",
+    );
+    const bundledOnnx = path.join(
+      path.dirname(rootManifestPath),
+      "node_modules",
+      "onnxruntime-node",
+    );
+    const onnx = await Bun.file(path.join(bundledOnnx, "package.json")).json();
+    assert.equal(onnx.version, rootManifest.dependencies["onnxruntime-node"]);
+    assert.equal(onnx.scripts, undefined);
+    for (const script of ["install.cjs", "onnx-cuda.cjs"]) {
+      assert(await Bun.file(path.join(bundledOnnx, "script", script)).exists());
+    }
+  }
   const shim = windows ? "ast-mcp.cmd" : "ast-mcp";
   const globalBin = windows ? prefix : path.join(prefix, "bin");
   const localShim = path.join(localModules, ".bin", shim);

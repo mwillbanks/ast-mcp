@@ -391,26 +391,35 @@ async function exerciseConsumer(installer: string) {
   try {
     let archive = process.env.AST_MCP_PACKAGE_ARCHIVE;
     if (!archive) {
-      await command([process.execPath, "run", "build"], repository);
-      const packed = await command(
-        [
-          process.execPath,
-          "pm",
-          "pack",
-          "--ignore-scripts",
-          "--destination",
-          owned,
-          "--quiet",
-        ],
+      archive = path.join(owned, "ast-mcp.tgz");
+      await command(
+        [process.execPath, "scripts/build/pack-npm.ts", "root", archive],
         repository,
+        undefined,
+        90_000,
       );
-      archive = path.isAbsolute(packed)
-        ? packed
-        : path.join(owned, path.basename(packed));
     }
     archive = path.resolve(archive);
     const archivedPaths = await command(["tar", "-tzf", archive], repository);
-    expect(archivedPaths).not.toContain("node_modules");
+    const bundledPackages = new Set(
+      archivedPaths.split(/\r?\n/u).flatMap((entry) => {
+        const [, modules, bundled] = entry.split("/");
+        return modules === "node_modules" && bundled ? [bundled] : [];
+      }),
+    );
+    expect(Array.from(bundledPackages).sort()).toEqual([
+      "adm-zip",
+      "onnxruntime-node",
+    ]);
+    expect(archivedPaths).toContain(
+      "package/node_modules/onnxruntime-node/script/install.cjs",
+    );
+    expect(archivedPaths).toContain(
+      "package/node_modules/onnxruntime-node/script/onnx-cuda.cjs",
+    );
+    expect(archivedPaths).not.toMatch(
+      /libonnxruntime_providers_(?:cuda|shared|tensorrt)[.]so/u,
+    );
     expect(archivedPaths).toContain(
       "package/dist/workers/embedding-model-worker.js",
     );

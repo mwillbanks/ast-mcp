@@ -1,0 +1,38 @@
+name: Submit dependency graph
+
+on:
+  push:
+    branches: [main]
+
+permissions: {}
+
+concurrency:
+  group: dependency-graph-main
+  cancel-in-progress: false
+
+jobs:
+  submit:
+    name: Submit both Bun lockfiles
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            bun.lock
+            website/bun.lock
+          sparse-checkout-cone-mode: false
+      - uses: anchore/sbom-action@v0
+        env:
+          SYFT_DEFAULT_CATALOGERS: javascript-lock-cataloger
+          SYFT_JAVASCRIPT_INCLUDE_DEV_DEPENDENCIES: "true"
+        with:
+          path: .
+          # The action's default Syft version predates Bun lockfile support.
+          syft-version: v1.57.2
+          dependency-snapshot: true
+          upload-artifact: false
+          upload-release-assets: false

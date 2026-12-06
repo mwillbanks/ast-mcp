@@ -299,6 +299,7 @@ appendFileSync(process.env.AST_MCP_FIXTURE_TEST_MARKER!, ${JSON.stringify(name)}
   function results(outputs = fullOutputs()): Results {
     return {
       changes: { result: "success", outputs },
+      "dependency-audit": { result: "success" },
       ...Object.fromEntries(
         [
           "package-static",
@@ -494,6 +495,7 @@ appendFileSync(process.env.AST_MCP_FIXTURE_TEST_MARKER!, ${JSON.stringify(name)}
     async (state) => {
       for (const name of [
         "changes",
+        "dependency-audit",
         "package-static",
         "package-coverage",
         "package-platform-tests",
@@ -539,7 +541,8 @@ appendFileSync(process.env.AST_MCP_FIXTURE_TEST_MARKER!, ${JSON.stringify(name)}
         else Object.assign(outputs, { [flag]: invalid });
         const value = results(outputs);
         for (const [name, result] of Object.entries(value))
-          if (name !== "changes") result.result = "skipped";
+          if (name !== "changes" && name !== "dependency-audit")
+            result.result = "skipped";
         const outcome = await execute(value);
         expect(outcome.failures.join("\n")).toContain(
           flag + " must be an exact boolean string",
@@ -1316,7 +1319,7 @@ describe("release workflow contracts", () => {
           continue;
         }
         expect(uses, file).toMatch(
-          /^[\w.-]+\/[\w.-]+(?:\/[\w.-]+)*@v[1-9]\d*$/u,
+          /^[\w.-]+\/[\w.-]+(?:\/[\w.-]+)*@v(?:0|[1-9]\d*)$/u,
         );
       }
     }

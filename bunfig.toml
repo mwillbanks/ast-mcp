@@ -3,6 +3,9 @@
 # The explicit runtime dependency must remain visible to its Node entrypoint.
 linker = "hoisted"
 
+[install.security]
+scanner = "@socketsecurity/bun-security-scanner"
+
 [test]
 preload = ["./tests/support/hermetic-suite.ts"]
 onlyFailures = true

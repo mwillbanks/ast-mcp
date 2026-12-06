@@ -84,6 +84,7 @@ const assets = destination
 // Bundle the LanceDB facade to exclude its obsolete optional embedding providers.
 const nativeExternals = [
   "libpg-query",
+  "onnxruntime-node",
   "@ast-grep/napi",
   "@ast-grep/napi-*",
   "@ast-grep/lang-*",

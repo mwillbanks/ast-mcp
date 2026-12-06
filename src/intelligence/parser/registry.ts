@@ -1,5 +1,17 @@
-import { stat } from "node:fs/promises";
-import { isAbsolute, resolve } from "node:path";
+import { createHash } from "node:crypto";
+import {
+  closeSync,
+  constants,
+  fstatSync,
+  mkdtempSync,
+  openSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { open } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { basename, isAbsolute, join, resolve } from "node:path";
 
 import { type Lang, registerDynamicLanguage } from "@ast-grep/napi";
 
@@ -336,6 +348,8 @@ export class LanguageRegistry {
         `Parser language is already registered: ${descriptor.languageId}`,
       );
     }
+    descriptor = structuredClone(descriptor);
+    implementation = structuredClone(implementation);
     if (!descriptor.dynamicAsset) {
       throw new TypeError("Dynamic grammars require a native library asset");
     }
@@ -371,14 +385,18 @@ export class LanguageRegistry {
     }
     if (registeredGrammarFingerprints.has(this.#dynamicRegistrar))
       throw new TypeError("Dynamic grammars must be configured before parsing");
-    this.#grammars.set(descriptor.languageId, {
-      ...descriptor,
-      dynamicAsset: {
-        ...descriptor.dynamicAsset,
-        libraryPath: dynamicAsset.libraryPath,
-      },
-      grammarFingerprint: computed,
-    });
+    this.#grammars.set(
+      descriptor.languageId,
+      Object.freeze({
+        ...descriptor,
+        dynamicAsset: Object.freeze({
+          ...descriptor.dynamicAsset,
+          libraryPath: dynamicAsset.libraryPath,
+        }),
+        extensions: Object.freeze(descriptor.extensions),
+        grammarFingerprint: computed,
+      }),
+    );
     this.#implementations.set(descriptor.languageId, implementation);
   }
 
@@ -461,18 +479,54 @@ export class LanguageRegistry {
       };
     }
     // The native registry accepts exactly one complete registration per process.
+    const dynamicAssets = new Map<string, DynamicGrammarAsset>();
+    for (const grammar of this.#grammars.values()) {
+      if (grammar.dynamicAsset) {
+        dynamicAssets.set(grammar.astGrepLanguage, grammar.dynamicAsset);
+      }
+    }
     const registrationFingerprint = fingerprint(
-      Object.fromEntries(
-        Object.entries(registrations).sort(([left], [right]) =>
-          left.localeCompare(right),
-        ),
-      ),
+      Object.entries(registrations)
+        .sort(([left], [right]) => left.localeCompare(right))
+        .map(([language, registration]) => [
+          language,
+          registration,
+          dynamicAssets.get(language)?.sha256,
+        ]),
     );
     const registeredFingerprint = registeredGrammarFingerprints.get(
       this.#dynamicRegistrar,
     );
     if (registeredFingerprint === undefined) {
-      this.#dynamicRegistrar(registrations);
+      if (dynamicAssets.size === 0) {
+        this.#dynamicRegistrar(registrations);
+      } else {
+        const staging = mkdtempSync(join(tmpdir(), "ast-mcp-grammar-"));
+        const cleanup = () => {
+          try {
+            rmSync(staging, { force: true, recursive: true });
+          } catch {
+            // Some platforms keep a loaded library locked until process exit.
+          }
+        };
+        try {
+          // The loader receives only private copies of the bytes we verify.
+          for (const [language, asset] of dynamicAssets) {
+            const directory = mkdtempSync(join(staging, "library-"));
+            const libraryPath = join(directory, basename(asset.libraryPath));
+            writeFileSync(libraryPath, readVerifiedGrammarAsset(asset), {
+              flag: "wx",
+              mode: 0o400,
+            });
+            registrations[language]!.libraryPath = libraryPath;
+          }
+          this.#dynamicRegistrar(registrations);
+        } catch (error) {
+          cleanup();
+          throw error;
+        }
+        process.once("exit", cleanup);
+      }
       registeredGrammarFingerprints.set(
         this.#dynamicRegistrar,
         registrationFingerprint,
@@ -489,29 +543,57 @@ export class LanguageRegistry {
 export async function validateGrammarAsset(
   asset: DynamicGrammarAsset,
 ): Promise<void> {
-  if (!isAbsolute(asset.libraryPath)) {
+  validateGrammarLibraryPath(asset.libraryPath);
+  const handle = await open(
+    asset.libraryPath,
+    constants.O_RDONLY | constants.O_NONBLOCK,
+  );
+  try {
+    if (!(await handle.stat()).isFile()) {
+      throw new TypeError("Dynamic grammar asset is not a file");
+    }
+    verifyGrammarBytes(await handle.readFile(), asset.sha256);
+  } finally {
+    await handle.close();
+  }
+}
+
+function validateGrammarLibraryPath(libraryPath: string): void {
+  if (!isAbsolute(libraryPath)) {
     throw new TypeError("Dynamic grammar library path must be absolute");
   }
-  if (!/\.(?:dylib|dll|node|so)$/i.test(asset.libraryPath)) {
+  if (!/\.(?:dylib|dll|node|so)$/i.test(libraryPath)) {
     throw new TypeError(
       "Dynamic grammar asset must use a native library filename",
     );
   }
-  const metadata = await stat(asset.libraryPath);
-  if (!metadata.isFile()) {
-    throw new TypeError("Dynamic grammar asset is not a file");
-  }
-  const header = new Uint8Array(
-    await Bun.file(asset.libraryPath).slice(0, 4).arrayBuffer(),
+}
+
+function readVerifiedGrammarAsset(asset: DynamicGrammarAsset): Buffer {
+  validateGrammarLibraryPath(asset.libraryPath);
+  const descriptor = openSync(
+    asset.libraryPath,
+    constants.O_RDONLY | constants.O_NONBLOCK,
   );
-  const magic = new DataView(
-    header.buffer,
-    header.byteOffset,
-    header.byteLength,
-  ).getUint32(0);
+  let bytes: Buffer;
+  try {
+    if (!fstatSync(descriptor).isFile()) {
+      throw new TypeError("Dynamic grammar asset is not a file");
+    }
+    bytes = readFileSync(descriptor);
+  } finally {
+    closeSync(descriptor);
+  }
+  verifyGrammarBytes(bytes, asset.sha256);
+  return bytes;
+}
+
+function verifyGrammarBytes(bytes: Buffer, expectedSha256: string): void {
+  const header = bytes.subarray(0, 4);
+  const magic = header.length === 4 ? header.readUInt32BE(0) : 0;
   const recognized =
     magic === 0x7f454c46 ||
-    (header[0] === 0x4d && header[1] === 0x5a) ||
+    (header.length === 4 && header[0] === 0x4d && header[1] === 0x5a) ||
     magic === 0xcafebabe ||
     magic === 0xbebafeca ||
     magic === 0xcffaedfe ||
@@ -523,9 +605,8 @@ export async function validateGrammarAsset(
       "Dynamic grammar asset is not a recognized native library",
     );
   }
-  const digest = new Bun.CryptoHasher("sha256");
-  digest.update(await Bun.file(asset.libraryPath).arrayBuffer());
-  if (digest.digest("hex") !== asset.sha256) {
+  const digest = createHash("sha256").update(bytes).digest("hex");
+  if (digest !== expectedSha256) {
     throw new TypeError("Dynamic grammar asset fingerprint mismatch");
   }
 }

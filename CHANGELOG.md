@@ -1,5 +1,12 @@
 # Changelog
 
+## NEXT_RELEASE
+
+- Scan package and website installs with Socket and audit both dependency lockfiles in CI. Available since NEXT_RELEASE.
+- Remove the local MCP Inspector shortcuts. Removed since NEXT_RELEASE.
+- Bundle ONNX Runtime 1.31.1 and verify Linux x64 CUDA downloads against a pinned SHA-512 checksum. Available since NEXT_RELEASE.
+- Load dynamic native grammars from verified private copies and restrict configured local Transformer models to local files. Available since NEXT_RELEASE.
+
 ## 0.9.2
 
 - Keep workspace selections stable as the selected checkout changes. Isolate linked-worktree overlays and index generations, and bind evidence and preview receipts to content generations. Fixes #92. Available since 0.9.2.

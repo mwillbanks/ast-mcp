@@ -3,13 +3,14 @@
   "private": true,
   "packageManager": "bun@1.4.5",
   "overrides": {
-    "@parcel/watcher": "~2.6.0"
+    "@parcel/watcher": "~2.6.0",
+    "dompurify": "~3.5.0"
   },
   "sideEffects": false,
   "type": "module",
   "scripts": {
-    "build": "NODE_ENV=production bun run scripts/build.ts",
-    "dev": "bun run scripts/dev.ts",
+    "build": "NODE_ENV=production bun run --preload ./scripts/mdx-preload.ts scripts/build.ts",
+    "dev": "bun run --preload ./scripts/mdx-preload.ts scripts/dev.ts",
     "format": "bun fmt .",
     "format:check": "bun fmt --check .",
     "lint": "bun run format:check && bun run typecheck",
@@ -20,17 +21,18 @@
     "typecheck": "bun run prepare && bun check --no-script"
   },
   "dependencies": {
-    "@tanstack/react-router": "~1.170.46",
-    "fumadocs-core": "~16.19.8",
-    "fumadocs-mdx": "~15.6.4",
-    "fumadocs-ui": "~16.19.8",
-    "lucide-react": "~1.86.0",
+    "@tanstack/react-router": "~1.171.0",
+    "fumadocs-core": "~16.19.11",
+    "fumadocs-mdx": "~15.6.6",
+    "fumadocs-ui": "~16.19.11",
+    "lucide-react": "~1.88.0",
     "mermaid": "~12.4.1",
     "react": "~19.3.1",
     "react-dom": "~19.3.1"
   },
   "devDependencies": {
     "@playwright/test": "~1.65.2",
+    "@socketsecurity/bun-security-scanner": "~1.1.3",
     "@tailwindcss/cli": "~4.3.5",
     "@types/bun": "~1.4.5",
     "@types/mdx": "~2.0.14",

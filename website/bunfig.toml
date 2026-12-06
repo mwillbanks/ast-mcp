@@ -1,4 +1,5 @@
-preload = ["./scripts/mdx-preload.ts"]
-
 [serve.static]
 plugins = ["./scripts/mdx-plugin.ts"]
+
+[install.security]
+scanner = "@socketsecurity/bun-security-scanner"
