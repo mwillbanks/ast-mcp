@@ -120,6 +120,7 @@
     "format:files": "bun fmt",
     "intelligence:measure": "bun run scripts/benchmark/benchmark-intelligence-baseline.ts",
     "intelligence:qualify": "bun run scripts/validation/qualify-intelligence-deps.ts",
+    "lean:measure": "bun run scripts/benchmark/benchmark-lean-surface.ts",
     "lint": "bun run format:check && bun run typecheck && bun run boundaries:check && bun run tests:timing:check",
     "tests:timing:check": "bun run scripts/validation/check-unit-timing.ts",
     "prepack": "bun run build",
