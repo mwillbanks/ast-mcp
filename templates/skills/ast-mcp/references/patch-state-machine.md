@@ -13,7 +13,7 @@
 1. Preview each AST pattern with `run({ pattern, paths: [absolutePath], json: true })`.
 2. Inspect every match. Narrow capped results before proceeding.
 3. Preview the complete patch with `file_patch` and `preview: true` when a match is uncertain. Add `diff: true` to read the unified diff.
-4. Call `file_hash` immediately before mutation.
+4. Reuse the `sha256` from the preceding `file_read` as each file's `expectedSha256`. Call `file_hash` only with no prior read or a suspected-stale read.
 5. Supply each file's `expectedSha256` and ordered operations in one `files` object.
 6. Verify each keyed result, then inspect the changed content.
 
@@ -29,7 +29,7 @@ Changed sources or uncertain recovery invalidate receipts. Reinspect and preview
 
 Each file has one lock and an atomic replacement.
 Batch preflight checks all targets before committing entries. Do not assume crash atomicity across files.
-Existing hashes remain mandatory by default. Always supply a fresh hash for guarded edits.
+Existing hashes remain mandatory by default. Always supply a hash for guarded edits: the `sha256` returned by the preceding `file_read`, or a fresh `file_hash` when there was no prior read or the read may be stale.
 
 ## Structural rules
 

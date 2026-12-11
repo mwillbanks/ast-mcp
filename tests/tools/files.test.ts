@@ -274,3 +274,77 @@ test("file patch preserves unformatted content by default and batch output", asy
     await rm(folder, { force: true, recursive: true });
   }
 }, 45_000);
+
+test("file patch reuses the sha256 from the preceding file_read and rejects a stale read sha", async () => {
+  const folder = await mkdtemp(
+    path.join(os.tmpdir(), "ast-mcp-file-tools-read-sha-"),
+  );
+  try {
+    await mkdir(path.join(folder, ".git"));
+    await writeFile(path.join(folder, "ast-mcp.toml"), "version = 2\n");
+    const options = hermeticConfig(folder);
+    const notes = path.join(folder, "notes.ts");
+    await writeFile(notes, "const alpha=1;\n");
+    const registered = new Map<string, RegisteredTool>();
+    const server = {
+      registerTool(
+        name: string,
+        _definition: unknown,
+        handler: RegisteredTool,
+      ) {
+        registered.set(name, handler);
+      },
+    };
+    registerFileTools(server as never, async (_args, operation) =>
+      withConfig(options, operation),
+    );
+    const read = registered.get("file_read");
+    const patch = registered.get("file_patch");
+    if (!read || !patch)
+      throw new Error("file_read and file_patch handlers must be registered");
+
+    const readResult = await read({
+      files: [{ filePath: notes, mode: "text" }],
+    });
+    expect(readResult.isError).not.toBeTrue();
+    const readOutcome = (
+      JSON.parse(readResult.content[0]?.text ?? "{}") as {
+        files: Array<{
+          status: string;
+          value?: { sha256?: string };
+        }>;
+      }
+    ).files[0];
+    expect(readOutcome?.status).toBe("fulfilled");
+    const readSha256 = readOutcome?.value?.sha256;
+    expect(readSha256).toMatch(/^[0-9a-f]{64}$/);
+
+    const patched = await patch({
+      files: {
+        [notes]: {
+          aiderBlocks: [{ replace: "one", search: "alpha" }],
+          expectedSha256: readSha256,
+          patchStrategy: "aider_block",
+        },
+      },
+    });
+    expect(patched.isError).not.toBeTrue();
+    expect(await readFile(notes, "utf8")).toBe("const one=1;\n");
+
+    const stale = await patch({
+      files: {
+        [notes]: {
+          aiderBlocks: [{ replace: "two", search: "one" }],
+          expectedSha256: readSha256,
+          patchStrategy: "aider_block",
+        },
+      },
+    });
+    expect(stale.isError).toBeTrue();
+    const staleBody = stale.content.map((item) => item.text ?? "").join("\n");
+    expect(staleBody).toMatch(/stale_or_missing_hash|stale file context|hash/i);
+    expect(await readFile(notes, "utf8")).toBe("const one=1;\n");
+  } finally {
+    await rm(folder, { force: true, recursive: true });
+  }
+}, 45_000);

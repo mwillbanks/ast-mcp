@@ -45,8 +45,8 @@ Call these tools directly with these arguments. Do not search for their schemas 
 
 1. Inspect targets through AST-MCP. Use `file_capabilities` when method support is uncertain.
 2. Select `ast` for structural changes or `aider_block` for small, uniquely anchored text changes.
-3. Preview AST matches with bounded `run` calls. Use `file_patch` with `preview: true` when a match is uncertain.
-4. Call `file_hash` immediately before mutation. Supply each fresh `expectedSha256` in one path-keyed `files` batch.
+3. Preview AST matches with bounded `run` calls. Patch directly by default; use `file_patch` with `preview: true` only for AST rules or uncertain matches.
+4. Reuse the `sha256` from the preceding `file_read` as `expectedSha256`. Call `file_hash` only when there was no prior read or the read may be stale. Supply each `expectedSha256` in one path-keyed `files` batch.
 5. Send ordered `astRules` or `aiderBlocks` with the selected `patchStrategy` through `file_patch`.
 6. Use `file_write` for new files and `file_rename` for guarded moves to absent destinations.
    Both create authorized missing parents. Do not create marker files to prepare destination directories.
