@@ -1,0 +1,20 @@
+package.json
+  h_0d88d2d82561a7 123
+scripts/benchmark/benchmark-lean-surface.ts
+  h_0d88d2d82561a7 1-370
+scripts/benchmark/lean-surface-baseline.json
+  h_0d88d2d82561a7 1-32
+tests/integration/lean-surface.test.ts
+  h_0d88d2d82561a7 1-107
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "fc7ffd4e109bac3f9a6bbe30207bbca0c7fe41ba",
+  "prompts": {},
+  "humans": {
+    "h_0d88d2d82561a7": {
+      "author": "Mike Willbanks <me@mike.engineer>"
+    }
+  }
+}
