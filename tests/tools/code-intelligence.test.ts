@@ -8,6 +8,10 @@ import {
   releaseWorker,
 } from "../../src/tools/code-intelligence-cache.ts";
 import { computeNative } from "../../src/tools/code-intelligence-compute.ts";
+import {
+  displayPath,
+  displayResultPaths,
+} from "../../src/tools/code-intelligence.ts";
 
 const source = [
   'const title = "λ";',
@@ -40,6 +44,49 @@ class TestWorker extends EventTarget {
     return this as unknown as Worker;
   }
 }
+
+describe("displayPath in code intelligence", () => {
+  test("checkout root wins over a narrower request root", () => {
+    expect(displayPath("/repo/src", "/repo/src/a.ts", "/repo")).toBe(
+      "src/a.ts",
+    );
+    expect(displayPath("/repo/src", "/repo/src/a.ts")).toBe("a.ts");
+  });
+
+  test("a shared path prefix is not containment", () => {
+    expect(displayPath("/repo", "/repo2/a.ts", "/repo")).toBe("/repo2/a.ts");
+  });
+
+  test("tolerates trailing slashes on roots", () => {
+    expect(displayPath("/tmp/srv/", "/repo/src/a.ts", "/repo/")).toBe(
+      "src/a.ts",
+    );
+  });
+
+  test("rewrites result path fields and cycle paths only", () => {
+    const replacements = new Map([
+      ["../entry.ts", "entry.ts"],
+      ["../lib.ts", "lib.ts"],
+    ]);
+    const payload = {
+      cycles: ["../entry.ts -> ../lib.ts -> ../entry.ts"],
+      items: [
+        { path: "../entry.ts", target: "../entry.ts" },
+        { from: "../entry.ts", to: "../lib.ts" },
+        { from: "../lib.ts", to: "external-package" },
+      ],
+    };
+    expect(displayResultPaths(payload, replacements)).toEqual({
+      cycles: ["entry.ts -> lib.ts -> entry.ts"],
+      items: [
+        { path: "entry.ts", target: "../entry.ts" },
+        { from: "entry.ts", to: "lib.ts" },
+        { from: "lib.ts", to: "external-package" },
+      ],
+    });
+    expect(displayResultPaths(payload, new Map())).toBe(payload);
+  });
+});
 
 describe("native parse worker retention", () => {
   test("reuses only compatible workers and discards workers that fail while idle", () => {

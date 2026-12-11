@@ -248,6 +248,67 @@ function relative(root: string, file: string): string {
   return path.relative(root, file).split(path.sep).join("/");
 }
 
+/**
+ * Display-only path: repo-relative POSIX inside `checkoutRoot`, else
+ * root-relative POSIX inside `root`, else the absolute file. Never `../`.
+ */
+export function displayPath(
+  root: string,
+  file: string,
+  checkoutRoot?: string,
+): string {
+  for (const base of [checkoutRoot, root]) {
+    if (!base) continue;
+    const candidate = relative(base, file);
+    if (
+      candidate &&
+      candidate !== ".." &&
+      !candidate.startsWith("../") &&
+      !path.isAbsolute(candidate)
+    )
+      return candidate;
+  }
+  return file.split(path.sep).join("/");
+}
+
+// The compute worker emits result paths via `relative(root, ...)`; rewrite
+// only its display fields here so internal paths and graph resolution in the
+// worker stay untouched.
+export function displayResultPaths(
+  payload: unknown,
+  replacements: ReadonlyMap<string, string>,
+): unknown {
+  if (replacements.size === 0) return payload;
+  const rewrite = (value: unknown): unknown => {
+    if (typeof value === "string")
+      return value
+        .split(" -> ")
+        .map((part) => replacements.get(part) ?? part)
+        .join(" -> ");
+    if (Array.isArray(value)) return value.map(rewrite);
+    if (value && typeof value === "object")
+      return Object.fromEntries(
+        Object.entries(value).map(([key, entry]) => {
+          if (
+            typeof entry === "string" &&
+            (key === "path" || key === "from" || key === "to")
+          ) {
+            const replacement = replacements.get(entry);
+            if (replacement !== undefined) return [key, replacement];
+          }
+          return [
+            key,
+            Array.isArray(entry) || (entry && typeof entry === "object")
+              ? rewrite(entry)
+              : entry,
+          ];
+        }),
+      );
+    return value;
+  };
+  return rewrite(payload);
+}
+
 async function boundedGitInventory(
   directory: string,
   args: string[],
@@ -637,13 +698,13 @@ async function loadFiles(
       (!allowedLanguages || allowedLanguages.has(language as string))
     )
       eligible.push({ language: language as ParserLanguageId, path: filePath });
-    else unsupported.push(relative(root, filePath));
+    else unsupported.push(displayPath(root, filePath, workspace?.checkoutRoot));
   }
   const scanLimit = input.scan_limit ?? 500;
   const selectedEligible = eligible.slice(0, scanLimit);
   const limited = eligible
     .slice(scanLimit)
-    .map((item) => relative(root, item.path));
+    .map((item) => displayPath(root, item.path, workspace?.checkoutRoot));
   const files: NativeFile[] = [];
   const unreadable: string[] = [];
   const budgetPaths: Record<BudgetOmission, string[]> = {
@@ -696,7 +757,9 @@ async function loadFiles(
       files.push({ facts, path: item.path, source });
       // The parser's node cap also produces incomplete facts.
       if (facts.partial)
-        budgetPaths.parsedFacts.push(relative(root, item.path));
+        budgetPaths.parsedFacts.push(
+          displayPath(root, item.path, workspace?.checkoutRoot),
+        );
     } catch (error) {
       if (signal.aborted) throw abortError(signal);
       if (
@@ -704,7 +767,9 @@ async function loadFiles(
       ) {
         if (exactFile) throw error;
         if (budgetReason === "sourceSize") {
-          budgetPaths.sourceSize.push(relative(root, item.path));
+          budgetPaths.sourceSize.push(
+            displayPath(root, item.path, workspace?.checkoutRoot),
+          );
           continue;
         }
         // Stop at aggregate exhaustion. Report every remaining candidate without
@@ -712,11 +777,13 @@ async function loadFiles(
         budgetPaths[budgetReason].push(
           ...selectedEligible
             .slice(index)
-            .map((entry) => relative(root, entry.path)),
+            .map((entry) =>
+              displayPath(root, entry.path, workspace?.checkoutRoot),
+            ),
         );
         break;
       }
-      unreadable.push(relative(root, item.path));
+      unreadable.push(displayPath(root, item.path, workspace?.checkoutRoot));
     }
   }
   const omittedPaths = {
@@ -1241,7 +1308,7 @@ async function executeNative(
               cpu as RequestCpu,
             )
           : [];
-        return await (cpu as RequestCpu).run({
+        const payload = await (cpu as RequestCpu).run({
           kind: "compute",
           name,
           input,
@@ -1250,6 +1317,19 @@ async function executeNative(
           aliases,
           scanExhaustive: scan.exhaustive,
         });
+        const checkoutRoot = currentWorkspace()?.checkoutRoot;
+        const replacements = new Map(
+          files
+            .map(
+              (file) =>
+                [
+                  relative(root, file.path),
+                  displayPath(root, file.path, checkoutRoot),
+                ] as const,
+            )
+            .filter(([from, to]) => from !== to),
+        );
+        return displayResultPaths(payload, replacements);
       })(),
       signal,
     );
