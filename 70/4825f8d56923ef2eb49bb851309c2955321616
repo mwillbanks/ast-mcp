@@ -1,0 +1,20 @@
+src/runtime/file-read.ts
+  h_0d88d2d82561a7 15,83,533-549,551,557-566,583,585,608-609
+src/tools/files.ts
+  h_0d88d2d82561a7 47,106
+tests/runtime/file-read-modes.test.ts
+  h_0d88d2d82561a7 35-42,161-171,174-175
+tests/runtime/file-read.test.ts
+  h_0d88d2d82561a7 97-146
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "704825f8d56923ef2eb49bb851309c2955321616",
+  "prompts": {},
+  "humans": {
+    "h_0d88d2d82561a7": {
+      "author": "Mike Willbanks <me@mike.engineer>"
+    }
+  }
+}
