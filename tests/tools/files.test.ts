@@ -188,7 +188,11 @@ test("file tool handlers execute keyed batches without transport indirection", a
     const hashFailure = await (registered.get("file_hash") as RegisteredTool)({
       filePaths: ["/etc/hosts"],
     });
-    expect(hashFailure.isError).toBeTrue();
+    expect(hashFailure.isError).not.toBeTrue();
+    const hashFailureResults = JSON.parse(
+      hashFailure.content[0]?.text ?? "{}",
+    ) as { files: Array<{ status: string }> };
+    expect(hashFailureResults.files[0]?.status).toBe("rejected");
 
     const writeFailure = await (registered.get("file_write") as RegisteredTool)(
       {

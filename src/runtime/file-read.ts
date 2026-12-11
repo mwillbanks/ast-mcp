@@ -119,18 +119,57 @@ export interface FileReadResult {
   truncated: boolean;
 }
 
+export interface BatchItemError {
+  code?: string;
+  message: string;
+  suggestedNextCall?: string;
+}
+
+export type BatchOutcome<T> =
+  | { status: "fulfilled"; value: T }
+  | { status: "rejected"; error: BatchItemError };
+
+function batchItemError(error: unknown): BatchItemError {
+  const record =
+    typeof error === "object" && error !== null
+      ? (error as Record<string, unknown>)
+      : {};
+  return {
+    message: error instanceof Error ? error.message : String(error),
+    ...(typeof record.code === "string" ? { code: record.code } : {}),
+    ...(typeof record.suggestedNextCall === "string"
+      ? { suggestedNextCall: record.suggestedNextCall }
+      : {}),
+  };
+}
+
+// Per-item failures settle in place; only abort/deadline (signal.aborted)
+// rejects the whole batch.
 async function mapConcurrently<Input, Output>(
   inputs: Input[],
   operation: (input: Input) => Promise<Output>,
-): Promise<Output[]> {
-  const output = new Array<Output>(inputs.length);
+  signal?: AbortSignal,
+): Promise<Array<BatchOutcome<Output>>> {
+  const output = new Array<BatchOutcome<Output>>(inputs.length);
   let next = 0;
   await Promise.all(
     Array.from({ length: Math.min(4, inputs.length) }, async () => {
       while (next < inputs.length) {
+        if (signal?.aborted) throw signal.reason;
         const index = next;
         next += 1;
-        output[index] = await operation(inputs[index] as Input);
+        try {
+          output[index] = {
+            status: "fulfilled",
+            value: await operation(inputs[index] as Input),
+          };
+        } catch (error) {
+          if (signal?.aborted) throw error;
+          output[index] = {
+            status: "rejected",
+            error: batchItemError(error),
+          };
+        }
       }
     }),
   );
@@ -561,16 +600,20 @@ export async function inspectWorkspaceFileCapabilitiesSafely(
   options: FileReadOptions = {},
 ) {
   return withReadDeadline(options, (signal, parse) =>
-    mapConcurrently(filePaths, async (filePath) => {
-      signal.throwIfAborted();
-      const resolved = await resolveWritablePath(filePath, "read");
-      signal.throwIfAborted();
-      const historical = await readWorkspaceRevisionBytes(resolved, signal);
-      signal.throwIfAborted();
-      return historical
-        ? historicalCapabilities(resolved, historical)
-        : inspectFileCapabilities(resolved, undefined, signal, parse);
-    }),
+    mapConcurrently(
+      filePaths,
+      async (filePath) => {
+        signal.throwIfAborted();
+        const resolved = await resolveWritablePath(filePath, "read");
+        signal.throwIfAborted();
+        const historical = await readWorkspaceRevisionBytes(resolved, signal);
+        signal.throwIfAborted();
+        return historical
+          ? historicalCapabilities(resolved, historical)
+          : inspectFileCapabilities(resolved, undefined, signal, parse);
+      },
+      signal,
+    ),
   );
 }
 
@@ -583,7 +626,11 @@ export async function hashFilesSafely(
       `file_hash requires between 1 and ${FILE_READ_MAX_BATCH} paths`,
     );
   return withReadDeadline(options, (signal) =>
-    mapConcurrently(filePaths, (filePath) => hashFileSafely(filePath, signal)),
+    mapConcurrently(
+      filePaths,
+      (filePath) => hashFileSafely(filePath, signal),
+      signal,
+    ),
   );
 }
 
@@ -947,14 +994,16 @@ export async function readFileSafely(
 export async function readFilesSafely(
   requests: FileReadRequest[],
   options: FileReadOptions = {},
-) {
+): Promise<Array<BatchOutcome<FileReadResult>>> {
   if (requests.length < 1 || requests.length > FILE_READ_MAX_BATCH)
     throw new Error(
       `file_read requires between 1 and ${FILE_READ_MAX_BATCH} files`,
     );
   return withReadDeadline(options, (signal, parse) =>
-    mapConcurrently(requests, (request) =>
-      readFileWithSignal(request, signal, parse),
+    mapConcurrently(
+      requests,
+      (request) => readFileWithSignal(request, signal, parse),
+      signal,
     ),
   );
 }

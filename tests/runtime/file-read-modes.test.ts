@@ -152,9 +152,12 @@ test("historical reads and hashes use committed bytes after the working file cha
           file,
         ]);
         expect(capabilities).toMatchObject({
-          kind: "document",
-          parseStatus: "parseable",
-          effective: { patch: [] },
+          status: "fulfilled",
+          value: {
+            kind: "document",
+            parseStatus: "parseable",
+            effective: { patch: [] },
+          },
         });
         const ast = await readFileSafely({ filePath: file, mode: "ast" });
         expect(ast.ast).toMatchObject({
@@ -175,7 +178,10 @@ test("historical reads and hashes use committed bytes after the working file cha
         expect(text.content).toBe('{"version":1}\n');
         expect("capabilities" in text).toBeFalse();
         expect(text.filePath).toBe("value.json");
-        expect((await hashFilesSafely([file]))[0]?.sha256).toBe(text.sha256);
+        expect((await hashFilesSafely([file]))[0]).toMatchObject({
+          status: "fulfilled",
+          value: { sha256: text.sha256 },
+        });
       });
     });
   } finally {

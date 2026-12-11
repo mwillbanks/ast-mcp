@@ -154,9 +154,10 @@ test("oversized sources keep bounded text reads without parser jobs", async () =
   const filePath = await fixture("ts", "//" + "x".repeat(2 * 1024 * 1024));
   const parse = spyOn(ParserWorkerPool.prototype, "parse");
   try {
-    const [result] = await readFilesSafely([
+    const [outcome] = await readFilesSafely([
       { filePath, includeCapabilities: true, mode: "auto", maxBytes: 100 },
     ]);
+    const result = outcome?.status === "fulfilled" ? outcome.value : undefined;
     expect(result?.resolvedMode).toBe("text");
     expect(result?.capabilities?.parseStatus).toBe("unsupported");
     expect(result?.truncated).toBe(true);
@@ -169,9 +170,10 @@ test("oversized sources keep bounded text reads without parser jobs", async () =
 for (const extension of ["json", "yaml"])
   test(`oversized ${extension} documents retain bounded text reads`, async () => {
     const filePath = await fixture(extension, "x".repeat(1024 * 1024 + 1));
-    const [result] = await readFilesSafely([
+    const [outcome] = await readFilesSafely([
       { filePath, includeCapabilities: true, mode: "auto", maxBytes: 100 },
     ]);
+    const result = outcome?.status === "fulfilled" ? outcome.value : undefined;
     expect(result?.resolvedMode).toBe("text");
     expect(result?.capabilities?.parseStatus).toBe("unsupported");
     expect(result?.truncated).toBe(true);
@@ -188,9 +190,14 @@ test("parser infrastructure failures remain observable", async () => {
     failure,
   );
   try {
-    await expect(readFilesSafely([{ filePath, mode: "auto" }])).rejects.toBe(
-      failure,
-    );
+    await expect(
+      readFilesSafely([{ filePath, mode: "auto" }]),
+    ).resolves.toEqual([
+      {
+        status: "rejected",
+        error: { code: "worker-error", message: "Worker failed" },
+      },
+    ]);
   } finally {
     parse.mockRestore();
   }

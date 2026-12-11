@@ -159,7 +159,10 @@ for (const rootsEnabled of [false, true]) {
             undefined,
             "file_hash",
           );
-          expect(hash?.sha256).toBe(sha256("base\n"));
+          expect(hash).toMatchObject({
+            status: "fulfilled",
+            value: { sha256: sha256("base\n") },
+          });
           const read = await execute(
             { workspaceId: workspace.workspaceId, filePath: "value.txt" },
             () =>
@@ -428,7 +431,10 @@ test("workspace execution and config_status retain lexical opening configuration
         undefined,
         "file_hash",
       );
-      expect(hash?.sha256).toBe(sha256("base\n"));
+      expect(hash).toMatchObject({
+        status: "fulfilled",
+        value: { sha256: sha256("base\n") },
+      });
       const result = await executor(undefined, {
         workspaceRegistry,
         requestScoped: true,

@@ -517,8 +517,9 @@ export async function worker(
     let retention: RetentionPoint[] | undefined;
     if (operation === "hash")
       run = async () => {
-        const result = await hashFilesSafely([source]);
-        if (result[0]?.sha256 !== expected) throw new Error("hash_mismatch");
+        const [outcome] = await hashFilesSafely([source]);
+        if (outcome?.status !== "fulfilled") throw new Error("hash_mismatch");
+        if (outcome.value.sha256 !== expected) throw new Error("hash_mismatch");
       };
     else if (operation === "hash-tool" || operation === "hash-configured")
       run = () =>
@@ -530,13 +531,15 @@ export async function worker(
         );
     else if (operation === "read")
       run = async () => {
-        const result = await readFilesSafely([
+        const [outcome] = await readFilesSafely([
           { filePath: source, mode: "text", lines: [0, 10], maxBytes: 4096 },
         ]);
+        if (outcome?.status !== "fulfilled")
+          throw new Error("read_contract_mismatch");
         if (
-          result[0]?.sha256 !== expected ||
-          Buffer.byteLength(result[0].content) > 4096 ||
-          result[0].content !== expectedReadPrefix?.toString("utf8")
+          outcome.value.sha256 !== expected ||
+          Buffer.byteLength(outcome.value.content) > 4096 ||
+          outcome.value.content !== expectedReadPrefix?.toString("utf8")
         )
           throw new Error("read_contract_mismatch");
       };

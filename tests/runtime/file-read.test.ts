@@ -48,20 +48,26 @@ test("file_read batches bounded slices with a streaming whole-file hash", async 
 
   expect(results).toHaveLength(2);
   expect(results[0]).toMatchObject({
-    content: "one\ntwo\n",
-    hasMore: true,
-    lines: { requested: [1, 3], returned: [1, 3] },
-    sha256: sha256(first),
-    size: Buffer.byteLength(first),
-    truncated: false,
+    status: "fulfilled",
+    value: {
+      content: "one\ntwo\n",
+      hasMore: true,
+      lines: { requested: [1, 3], returned: [1, 3] },
+      sha256: sha256(first),
+      size: Buffer.byteLength(first),
+      truncated: false,
+    },
   });
   expect(results[1]).toMatchObject({
-    content: second,
-    hasMore: false,
-    lines: { requested: [0, 100], returned: [0, 2] },
-    sha256: sha256(second),
-    size: Buffer.byteLength(second),
-    truncated: false,
+    status: "fulfilled",
+    value: {
+      content: second,
+      hasMore: false,
+      lines: { requested: [0, 100], returned: [0, 2] },
+      sha256: sha256(second),
+      size: Buffer.byteLength(second),
+      truncated: false,
+    },
   });
 });
 
@@ -153,11 +159,13 @@ test("file_hash streams AST-capable files without returning content", async () =
   const [result] = await hashFilesSafely([filePath]);
 
   expect(result).toEqual({
-    filePath,
-    sha256: sha256(content),
-    size: Buffer.byteLength(content),
+    status: "fulfilled",
+    value: {
+      filePath,
+      sha256: sha256(content),
+      size: Buffer.byteLength(content),
+    },
   });
-  expect(result).not.toHaveProperty("content");
 });
 
 test("file_read caps a giant line without buffering the whole file", async () => {
@@ -194,4 +202,80 @@ test("file_read rejects unbounded requests before opening content", async () => 
   await expect(readFilesSafely([])).rejects.toThrow(
     "requires between 1 and 50 files",
   );
+});
+
+test("file_read batch returns per-item outcomes when one path is missing", async () => {
+  const folder = await temporaryFolder();
+  const firstPath = path.join(folder, "first.txt");
+  const missingPath = path.join(folder, "missing.txt");
+  const thirdPath = path.join(folder, "third.txt");
+  await Promise.all([
+    writeFile(firstPath, "one\n"),
+    writeFile(thirdPath, "three\n"),
+  ]);
+
+  const results = await readFilesSafely([
+    { filePath: firstPath, mode: "text" },
+    { filePath: missingPath, mode: "text" },
+    { filePath: thirdPath, mode: "text" },
+  ]);
+
+  expect(results).toHaveLength(3);
+  expect(results[0]).toMatchObject({
+    status: "fulfilled",
+    value: { content: "one\n", sha256: sha256("one\n") },
+  });
+  expect(results[1]).toMatchObject({
+    status: "rejected",
+    error: { message: expect.stringContaining("missing.txt") },
+  });
+  expect(results[2]).toMatchObject({
+    status: "fulfilled",
+    value: { content: "three\n", sha256: sha256("three\n") },
+  });
+});
+
+test("file_read batch abort rejects the whole batch", async () => {
+  const folder = await temporaryFolder();
+  const filePath = path.join(folder, "value.txt");
+  await writeFile(filePath, "value\n");
+  const controller = new AbortController();
+  const failure = new Error("cancelled batch");
+  controller.abort(failure);
+
+  await expect(
+    readFilesSafely(
+      [
+        { filePath, mode: "text" },
+        { filePath, mode: "text" },
+      ],
+      {
+        signal: controller.signal,
+      },
+    ),
+  ).rejects.toBe(failure);
+});
+
+test("file_hash batch returns per-item outcomes when one path is missing", async () => {
+  const folder = await temporaryFolder();
+  const firstPath = path.join(folder, "first.txt");
+  const missingPath = path.join(folder, "missing.txt");
+  const thirdPath = path.join(folder, "third.txt");
+  await Promise.all([
+    writeFile(firstPath, "one\n"),
+    writeFile(thirdPath, "three\n"),
+  ]);
+
+  const results = await hashFilesSafely([firstPath, missingPath, thirdPath]);
+
+  expect(results).toHaveLength(3);
+  expect(results[0]).toMatchObject({
+    status: "fulfilled",
+    value: { sha256: sha256("one\n") },
+  });
+  expect(results[1]).toMatchObject({ status: "rejected" });
+  expect(results[2]).toMatchObject({
+    status: "fulfilled",
+    value: { sha256: sha256("three\n") },
+  });
 });
