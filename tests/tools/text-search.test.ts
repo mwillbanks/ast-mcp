@@ -376,6 +376,105 @@ test("per-file match cap pages through one file with continuation and no duplica
   }
 }, 30_000);
 
+test("dense long line: output bytes stay bounded and continuation pages the remainder", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "ast-text-search-dense-"));
+  const api = harness(root);
+  try {
+    const segment = "NEEDLE" + "x".repeat(1994);
+    const line = segment.repeat(120);
+    expect(line.length).toBe(240_000);
+    await writeFile(path.join(root, "dense.ts"), line + "\n");
+
+    const first = await api.call("text_search", {
+      paths: ["dense.ts"],
+      pattern: "NEEDLE",
+    });
+    expect(first.isError, JSON.stringify(first)).not.toBeTrue();
+    const firstData = first.structuredContent.data;
+    const serialized = Buffer.byteLength(
+      JSON.stringify(first.structuredContent.data),
+    );
+    expect(serialized).toBeLessThanOrEqual(1024 * 1024 + 8192);
+    expect(firstData.items.length).toBeGreaterThanOrEqual(1);
+    expect(firstData.items.length).toBeLessThan(120);
+    expect(firstData.items.map((item) => item.column)).toEqual([
+      1, 2001, 4001, 6001,
+    ]);
+    expect(firstData).toMatchObject({ exhaustive: false, truncated: true });
+    expect(firstData.scan.continuation?.cursor.length).toBeGreaterThan(0);
+
+    const collected = firstData.items.map((item) => item.column);
+    let cursor = firstData.scan.continuation?.cursor;
+    let pages = 1;
+    while (cursor) {
+      expect(pages).toBeLessThan(40);
+      const page = await api.call("text_search", {
+        paths: ["dense.ts"],
+        pattern: "NEEDLE",
+        cursor,
+      });
+      expect(page.isError, JSON.stringify(page)).not.toBeTrue();
+      const data = page.structuredContent.data;
+      expect(Buffer.byteLength(JSON.stringify(data))).toBeLessThanOrEqual(
+        1024 * 1024 + 8192,
+      );
+      collected.push(...data.items.map((item) => item.column));
+      cursor = data.scan.continuation?.cursor;
+      pages += 1;
+      if (!cursor)
+        expect(data).toMatchObject({ exhaustive: true, truncated: false });
+    }
+    expect(collected).toEqual(
+      Array.from({ length: 120 }, (_, index) => index * 2000 + 1),
+    );
+  } finally {
+    await api.close();
+    await rm(root, { recursive: true, force: true });
+  }
+}, 30_000);
+
+test("single item larger than the byte budget still progresses via continuation", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "ast-text-search-huge-line-"));
+  const api = harness(root);
+  try {
+    const line = "NEEDLE" + "x".repeat(1_500_000) + "NEEDLE";
+    expect(Buffer.byteLength(line)).toBeLessThanOrEqual(2 * 1024 * 1024);
+    await writeFile(path.join(root, "huge.ts"), line + "\n");
+
+    const first = await api.call("text_search", {
+      paths: ["huge.ts"],
+      pattern: "NEEDLE",
+    });
+    expect(first.isError, JSON.stringify(first)).not.toBeTrue();
+    expect(
+      first.structuredContent.data.items.map((item) => item.column),
+    ).toEqual([1]);
+    expect(first.structuredContent.data).toMatchObject({
+      exhaustive: false,
+      truncated: true,
+    });
+    const cursor = first.structuredContent.data.scan.continuation?.cursor;
+    expect(cursor?.length).toBeGreaterThan(0);
+
+    const second = await api.call("text_search", {
+      paths: ["huge.ts"],
+      pattern: "NEEDLE",
+      cursor,
+    });
+    expect(second.isError, JSON.stringify(second)).not.toBeTrue();
+    expect(
+      second.structuredContent.data.items.map((item) => item.column),
+    ).toEqual([1_500_007]);
+    expect(second.structuredContent.data).toMatchObject({
+      exhaustive: true,
+      truncated: false,
+    });
+  } finally {
+    await api.close();
+    await rm(root, { recursive: true, force: true });
+  }
+}, 30_000);
+
 test("scan_limit windows continue over the remaining candidates", async () => {
   const root = await mkdtemp(
     path.join(tmpdir(), "ast-text-search-scan-limit-"),

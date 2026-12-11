@@ -41,7 +41,15 @@ const inputSchema = z
 
 type TextSearchInput = z.infer<typeof inputSchema>;
 
-type Matcher = { find(text: string): number[] };
+// Aggregate serialized-items budget, mirroring file_read's 1 MiB default
+// match output budget: each item charges its full line-text bytes plus
+// path/JSON overhead, so dense matches on one long line cannot expand
+// output unboundedly. A single item larger than the budget is still
+// emitted alone so the continuation always progresses.
+const MAX_TEXT_SEARCH_OUTPUT_BYTES = 1024 * 1024;
+const TEXT_SEARCH_ITEM_OVERHEAD_BYTES = 64;
+
+type Matcher = { find(text: string): Generator<number> };
 
 function compileMatcher(input: TextSearchInput): Matcher {
   const caseSensitive = input.caseSensitive ?? true;
@@ -62,29 +70,25 @@ function compileMatcher(input: TextSearchInput): Matcher {
       );
     }
     return {
-      find(text) {
-        const found: number[] = [];
+      *find(text) {
         regex.lastIndex = 0;
         for (let hit = regex.exec(text); hit; hit = regex.exec(text)) {
-          found.push(hit.index);
+          yield hit.index;
           if (hit[0].length === 0) regex.lastIndex += 1;
         }
-        return found;
       },
     };
   }
   const needle = caseSensitive ? input.pattern : input.pattern.toLowerCase();
   return {
-    find(text) {
+    *find(text) {
       const haystack = caseSensitive ? text : text.toLowerCase();
-      const found: number[] = [];
       for (
         let index = haystack.indexOf(needle);
         index >= 0;
         index = haystack.indexOf(needle, index + needle.length)
       )
-        found.push(index);
-      return found;
+        yield index;
     },
   };
 }
@@ -187,6 +191,7 @@ async function executeTextSearch(
   const sourceSize: string[] = [];
   const binary: string[] = [];
   const items: TextSearchItem[] = [];
+  let outputBytes = 0;
   let parsed = 0;
   let resume: ScanResume | undefined;
 
@@ -212,6 +217,8 @@ async function executeTextSearch(
     parsed += 1;
     const resumeFile =
       globalIndex === start.offset && (start.line > 0 || start.col > 0);
+    const itemPath = display(filePath);
+    const pathBytes = Buffer.byteLength(itemPath);
     const lines = source.split("\n");
     let fileMatches = 0;
     for (let lineIndex = 0; lineIndex < lines.length; lineIndex++) {
@@ -221,6 +228,7 @@ async function executeTextSearch(
       const text = lines[lineIndex]!.endsWith("\r")
         ? lines[lineIndex]!.slice(0, -1)
         : lines[lineIndex]!;
+      let textBytes: number | undefined;
       for (const column0 of matcher.find(text)) {
         if (resumeFile && lineIndex === start.line && column0 < start.col)
           continue;
@@ -228,12 +236,22 @@ async function executeTextSearch(
           resume = { col: column0, line: lineIndex, offset: globalIndex };
           break scanFiles;
         }
+        textBytes ??= Buffer.byteLength(text);
+        const charge = textBytes + pathBytes + TEXT_SEARCH_ITEM_OVERHEAD_BYTES;
+        if (
+          items.length > 0 &&
+          outputBytes + charge > MAX_TEXT_SEARCH_OUTPUT_BYTES
+        ) {
+          resume = { col: column0, line: lineIndex, offset: globalIndex };
+          break scanFiles;
+        }
         items.push({
           column: column0 + 1,
           line: lineIndex + 1,
-          path: display(filePath),
+          path: itemPath,
           text,
         });
+        outputBytes += charge;
         fileMatches += 1;
       }
     }
