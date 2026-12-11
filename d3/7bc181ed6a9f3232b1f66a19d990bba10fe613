@@ -1,0 +1,16 @@
+src/tools/code-intelligence.ts
+  h_0d88d2d82561a7 115-127,715,865-866,868-869,1385
+tests/tools/bulk-budget-results.test.ts
+  h_0d88d2d82561a7 265-273,386-491
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "d37bc181ed6a9f3232b1f66a19d990bba10fe613",
+  "prompts": {},
+  "humans": {
+    "h_0d88d2d82561a7": {
+      "author": "Mike Willbanks <me@mike.engineer>"
+    }
+  }
+}
