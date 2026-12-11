@@ -38,7 +38,7 @@ export default function (
     services.telemetry?.register(args[0]);
     return registerTool(...args);
   }) as McpServer["registerTool"];
-  registerWorkspaceTools(server, execute);
+  registerWorkspaceTools(server, execute, services.intelligence);
   registerNativeCodeIntelligenceTools(
     server,
     execute,
