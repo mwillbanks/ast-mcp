@@ -94,6 +94,56 @@ test("file_read lets the agent select AST or text mode", async () => {
   expect(text.content).toContain("export const value = 1");
 });
 
+test("file_read omits capabilities by default and includes them only on request", async () => {
+  const folder = await temporaryFolder();
+  const filePath = path.join(folder, "value.ts");
+  const content = "export const value = 1;\n";
+  await writeFile(filePath, content);
+
+  const lean = await readFileSafely({ filePath });
+  expect("capabilities" in lean).toBeFalse();
+  expect(lean.sha256).toBe(sha256(content));
+  expect(lean.content).toContain("value");
+  expect(lean.resolvedMode).toBe("ast");
+
+  const withCapabilities = await readFileSafely({
+    filePath,
+    includeCapabilities: true,
+  });
+  expect(withCapabilities.capabilities).toMatchObject({
+    kind: "source",
+    language: "typescript",
+    parseStatus: "parseable",
+  });
+  expect(Object.keys(withCapabilities).sort()).toEqual(
+    [
+      "ast",
+      "capabilities",
+      "content",
+      "filePath",
+      "hasMore",
+      "lines",
+      "requestedMode",
+      "resolvedMode",
+      "sha256",
+      "size",
+      "truncated",
+    ].sort(),
+  );
+
+  const text = await readFileSafely({ filePath, mode: "text" });
+  expect(text.resolvedMode).toBe("text");
+  expect("capabilities" in text).toBeFalse();
+  expect(text.content).toBe(content);
+
+  const textWithCapabilities = await readFileSafely({
+    filePath,
+    includeCapabilities: true,
+    mode: "text",
+  });
+  expect(textWithCapabilities.capabilities?.kind).toBe("source");
+});
+
 test("file_hash streams AST-capable files without returning content", async () => {
   const folder = await temporaryFolder();
   const filePath = path.join(folder, "value.ts");

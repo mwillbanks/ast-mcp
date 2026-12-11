@@ -44,6 +44,7 @@ export default function registerFileTools(
   const readTarget = z
     .object({
       filePath: z.string(),
+      includeCapabilities: z.boolean().optional(),
       language: z.string().min(1).optional(),
       lines: lineRange.optional(),
       maxBytes: z.number().int().positive().max(FILE_READ_MAX_BYTES).optional(),
@@ -102,7 +103,7 @@ export default function registerFileTools(
         openWorldHint: false,
         readOnlyHint: true,
       },
-      description: `Reads files using an agent-selected auto, ast, or text mode. AST mode returns a source map/requested symbols or RFC 6901-selected structured-document values; text mode returns a bounded slice. Each result includes capabilities and a streaming whole-file SHA-256. Text slices default to lines [0, 100] and are capped at ${FILE_READ_MAX_LINES} lines and ${FILE_READ_MAX_BYTES} bytes.`,
+      description: `Reads files using an agent-selected auto, ast, or text mode. AST mode returns a source map/requested symbols or RFC 6901-selected structured-document values; text mode returns a bounded slice. Each result includes a streaming whole-file SHA-256; capabilities are included only when includeCapabilities is true. Text slices default to lines [0, 100] and are capped at ${FILE_READ_MAX_LINES} lines and ${FILE_READ_MAX_BYTES} bytes.`,
       inputSchema: z
         .object({
           files: z.array(readTarget).min(1).max(FILE_READ_MAX_BATCH),

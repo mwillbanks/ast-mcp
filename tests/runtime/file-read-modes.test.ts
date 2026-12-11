@@ -32,6 +32,14 @@ test("read modes reject unavailable AST access, oversized documents and invalid 
       await expect(
         readFileSafely({ filePath: text, mode: "ast" }),
       ).rejects.toMatchObject({ code: "read_mode_unavailable" });
+      const unavailable = await readFileSafely({
+        filePath: text,
+        mode: "ast",
+      }).catch((error: unknown) => error);
+      expect(unavailable).toMatchObject({
+        code: "read_mode_unavailable",
+        details: { capabilities: { kind: "text" } },
+      });
       await expect(
         readFileSafely({ filePath: document, mode: "ast" }),
       ).rejects.toMatchObject({ code: "document_source_too_large" });
@@ -150,8 +158,21 @@ test("historical reads and hashes use committed bytes after the working file cha
         expect(ast.ast).toMatchObject({
           values: [{ selector: "", value: { version: 1 } }],
         });
+        expect("capabilities" in ast).toBeFalse();
+        expect(ast.filePath).toBe("value.json");
+        const astWithCapabilities = await readFileSafely({
+          filePath: file,
+          includeCapabilities: true,
+          mode: "ast",
+        });
+        expect(astWithCapabilities.capabilities).toMatchObject({
+          kind: "document",
+          parseStatus: "parseable",
+        });
         const text = await readFileSafely({ filePath: file, mode: "text" });
         expect(text.content).toBe('{"version":1}\n');
+        expect("capabilities" in text).toBeFalse();
+        expect(text.filePath).toBe("value.json");
         expect((await hashFilesSafely([file]))[0]?.sha256).toBe(text.sha256);
       });
     });

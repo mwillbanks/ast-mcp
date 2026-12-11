@@ -12,6 +12,7 @@ import {
   currentWorkspace,
   readGitRevisionFile,
 } from "../intelligence/workspace/index.ts";
+import { displayPath } from "../tools/code-intelligence.ts";
 import {
   parseStructuredDocument,
   selectDocumentValues,
@@ -79,6 +80,7 @@ async function withReadDeadline<T>(
 
 export interface FileReadRequest {
   filePath: string;
+  includeCapabilities?: boolean;
   language?: string;
   lines?: [number, number];
   maxBytes?: number;
@@ -527,20 +529,41 @@ async function readFileWithSignal(
   if (metadata && !metadata.isFile())
     throw new Error(`Not a regular file: ${request.filePath}`);
   const size = historicalBytes?.byteLength ?? Number(metadata?.size ?? 0);
-  const capabilities = historicalBytes
-    ? await historicalCapabilities(resolved, historicalBytes, request.language)
-    : await inspectFileCapabilities(resolved, request.language, signal, parse);
-  signal.throwIfAborted();
   const requestedMode = request.mode ?? "auto";
+  const includeCapabilities = request.includeCapabilities ?? false;
+  const capabilities =
+    requestedMode === "text" && !includeCapabilities
+      ? undefined
+      : historicalBytes
+        ? await historicalCapabilities(
+            resolved,
+            historicalBytes,
+            request.language,
+          )
+        : await inspectFileCapabilities(
+            resolved,
+            request.language,
+            signal,
+            parse,
+          );
+  signal.throwIfAborted();
   if (
+    capabilities &&
     requestedMode === "ast" &&
     capabilities.kind === "document" &&
     size > FILE_READ_MAX_BYTES
   )
     await readDocumentAst(resolved, size, request.selectors, "");
-  const resolvedMode = resolveReadMode(requestedMode, capabilities);
-  assertReadMode(resolved, requestedMode, resolvedMode, capabilities);
-  if (resolvedMode === "ast") {
+  const resolvedMode = capabilities
+    ? resolveReadMode(requestedMode, capabilities)
+    : "text";
+  if (capabilities)
+    assertReadMode(resolved, requestedMode, resolvedMode, capabilities);
+  const workspace = currentWorkspace();
+  const displayFilePath = workspace
+    ? displayPath(workspace.checkoutRoot, resolved, workspace.checkoutRoot)
+    : resolved;
+  if (resolvedMode === "ast" && capabilities) {
     const digest = historicalBytes
       ? sha256(historicalBytes)
       : await sha256File(resolved, signal);
@@ -557,9 +580,9 @@ async function readFileWithSignal(
     );
     return {
       ast,
-      capabilities,
+      ...(includeCapabilities ? { capabilities } : {}),
       content: JSON.stringify(ast),
-      filePath: resolved,
+      filePath: displayFilePath,
       hasMore: false,
       lines: { requested: [0, 0], returned: [0, 0] },
       requestedMode,
@@ -582,8 +605,8 @@ async function readFileWithSignal(
     : await readLineRange(resolved, size, lines, maxBytes, signal);
   return {
     ...slice,
-    capabilities,
-    filePath: resolved,
+    ...(includeCapabilities && capabilities ? { capabilities } : {}),
+    filePath: displayFilePath,
     requestedMode,
     resolvedMode,
     size,
