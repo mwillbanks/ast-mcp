@@ -1,0 +1,14 @@
+tests/runtime/file-read-cancellation.test.ts
+  h_0d88d2d82561a7 132,158,173,191
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "6ace0c2e995f7ab815dc35dda36f378ade44047f",
+  "prompts": {},
+  "humans": {
+    "h_0d88d2d82561a7": {
+      "author": "Mike Willbanks <me@mike.engineer>"
+    }
+  }
+}
