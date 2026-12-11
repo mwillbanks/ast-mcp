@@ -9,8 +9,10 @@ import {
 } from "../../src/tools/code-intelligence-cache.ts";
 import { computeNative } from "../../src/tools/code-intelligence-compute.ts";
 import {
+  decodeScanCursor,
   displayPath,
   displayResultPaths,
+  encodeScanCursor,
 } from "../../src/tools/code-intelligence.ts";
 
 const source = [
@@ -85,6 +87,22 @@ describe("displayPath in code intelligence", () => {
       ],
     });
     expect(displayResultPaths(payload, new Map())).toBe(payload);
+  });
+});
+
+describe("scan continuation cursor", () => {
+  test("round-trips an opaque eligible offset", () => {
+    expect(decodeScanCursor(encodeScanCursor(0))).toBe(0);
+    expect(decodeScanCursor(encodeScanCursor(42))).toBe(42);
+    expect(encodeScanCursor(42)).not.toContain("42");
+  });
+
+  test("rejects malformed and out-of-shape cursors", () => {
+    for (const cursor of ["", "not-a-cursor", "eyJvZmZzZXQiOi0xfQ"]) {
+      expect(() => decodeScanCursor(cursor)).toThrow(
+        expect.objectContaining({ code: "invalid_scan_cursor" }),
+      );
+    }
   });
 });
 

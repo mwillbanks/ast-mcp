@@ -24,6 +24,38 @@ import { GenerationCitationSchema } from "../intelligence/generation/types.ts";
 import { RetrievalScopeSchema } from "../intelligence/retrieval/types.ts";
 
 const NonNegativeIntegerSchema = z.number().int().nonnegative();
+export const ScanOmissionsSchema = z.union([
+  z.literal(0),
+  z
+    .object({
+      parsedFacts: NonNegativeIntegerSchema,
+      scanLimit: NonNegativeIntegerSchema,
+      sourceBytes: NonNegativeIntegerSchema,
+      sourceSize: NonNegativeIntegerSchema,
+      unreadable: NonNegativeIntegerSchema,
+      unsupported: NonNegativeIntegerSchema,
+    })
+    .strict(),
+]);
+export const ScanCoverageSchema = z
+  .object({
+    candidates: NonNegativeIntegerSchema,
+    continuation: z
+      .object({
+        cursor: z.string().min(1),
+        remaining: NonNegativeIntegerSchema,
+      })
+      .strict()
+      .optional(),
+    eligible: NonNegativeIntegerSchema,
+    exhaustive: z.boolean(),
+    omitted: ScanOmissionsSchema,
+    parsed: NonNegativeIntegerSchema,
+    paths: z.record(z.string(), z.array(z.string())).optional(),
+    pathsTruncated: z.boolean().optional(),
+    truncated: z.boolean(),
+  })
+  .strict();
 const CommonIntelligenceDataSchema = z
   .object({
     freshness: z
@@ -37,7 +69,9 @@ const CommonIntelligenceDataSchema = z
     generation: GenerationIdSchema.nullable(),
     repository: RepositoryIdSchema,
     revision: RevisionIdSchema,
+    scan: ScanCoverageSchema.optional(),
     storage: StorageDomainSchema,
+    suggestedNextCall: z.string().min(1).optional(),
     workspace: WorkspaceIdSchema,
   })
   .strict();

@@ -73,6 +73,7 @@ const TOOL_NAMES = [
 const inputSchema = z
   .object({
     budget: z.number().int().positive().max(1_000_000).optional(),
+    cursor: z.string().min(1).max(8_192).optional(),
     depth: z.number().int().positive().max(32).optional(),
     detail: z.enum(["names", "signatures", "full"]).optional(),
     direct: z.boolean().optional(),
@@ -121,6 +122,7 @@ function schemaFor(name: ToolName) {
     "lang",
     "languages",
     "scan_limit",
+    "cursor",
   ];
   const output = ["budget", "limit", "top_k", "timeout_ms", "workspaceId"];
   const specific: Record<ToolName, string[]> = {
@@ -569,6 +571,7 @@ type ScanOmissions = {
 
 type ScanCoverage = {
   candidates: number;
+  continuation?: { cursor: string; remaining: number };
   eligible: number;
   exhaustive: boolean;
   omittedPaths: {
@@ -586,6 +589,35 @@ type ScanCoverage = {
 };
 
 const MAX_OMITTED_PATHS = 20;
+
+/** Opaque scan cursor: base64url JSON carrying the next eligible offset. */
+export function encodeScanCursor(offset: number): string {
+  return Buffer.from(JSON.stringify({ offset })).toString("base64url");
+}
+
+export function decodeScanCursor(cursor: string): number {
+  const invalid = () =>
+    Object.assign(new Error("Invalid scan continuation cursor"), {
+      code: "invalid_scan_cursor",
+      retryable: false,
+      suggestedNextCall: "Retry without cursor",
+    });
+  try {
+    const value = JSON.parse(Buffer.from(cursor, "base64url").toString());
+    if (
+      !value ||
+      typeof value !== "object" ||
+      !Number.isSafeInteger(value.offset) ||
+      value.offset < 0
+    )
+      throw invalid();
+    return value.offset;
+  } catch (error) {
+    throw (error as { code?: string })?.code === "invalid_scan_cursor"
+      ? error
+      : invalid();
+  }
+}
 
 async function sourceFor(
   filePath: string,
@@ -700,10 +732,17 @@ async function loadFiles(
       eligible.push({ language: language as ParserLanguageId, path: filePath });
     else unsupported.push(displayPath(root, filePath, workspace?.checkoutRoot));
   }
+  const scanStart = input.cursor ? decodeScanCursor(input.cursor) : 0;
+  if (scanStart > eligible.length)
+    throw Object.assign(new Error("Scan continuation cursor is out of range"), {
+      code: "invalid_scan_cursor",
+      retryable: false,
+      suggestedNextCall: "Retry without cursor",
+    });
   const scanLimit = input.scan_limit ?? 500;
-  const selectedEligible = eligible.slice(0, scanLimit);
+  const selectedEligible = eligible.slice(scanStart, scanStart + scanLimit);
   const limited = eligible
-    .slice(scanLimit)
+    .slice(scanStart + scanLimit)
     .map((item) => displayPath(root, item.path, workspace?.checkoutRoot));
   const files: NativeFile[] = [];
   const unreadable: string[] = [];
@@ -732,6 +771,7 @@ async function loadFiles(
   if (packs) cpu.useNativePacks(packs);
   if (exactFile) cpu.enableReuse();
   let sourceBytes = 0;
+  let stoppedAt: number | undefined;
   for (const [index, item] of selectedEligible.entries()) {
     throwIfAborted(signal);
     let budgetReason: BudgetOmission = "sourceSize";
@@ -753,7 +793,12 @@ async function loadFiles(
       sourceBytes += Buffer.byteLength(source);
       throwIfAborted(signal);
       budgetReason = "parsedFacts";
-      const facts = await cpu.parse(item.language, source, cacheScope);
+      const facts = await cpu.parse(
+        item.language,
+        source,
+        cacheScope,
+        exactFile,
+      );
       files.push({ facts, path: item.path, source });
       // The parser's node cap also produces incomplete facts.
       if (facts.partial)
@@ -765,7 +810,6 @@ async function loadFiles(
       if (
         (error as { code?: string })?.code === "intelligence_budget_exceeded"
       ) {
-        if (exactFile) throw error;
         if (budgetReason === "sourceSize") {
           budgetPaths.sourceSize.push(
             displayPath(root, item.path, workspace?.checkoutRoot),
@@ -781,6 +825,7 @@ async function loadFiles(
               displayPath(root, entry.path, workspace?.checkoutRoot),
             ),
         );
+        stoppedAt = scanStart + index;
         break;
       }
       unreadable.push(displayPath(root, item.path, workspace?.checkoutRoot));
@@ -802,11 +847,20 @@ async function loadFiles(
     limited.length > 0 ||
     unreadable.length > 0 ||
     Object.values(budgetPaths).some((paths) => paths.length > 0);
+  const attemptedEnd = stoppedAt ?? scanStart + selectedEligible.length;
+  const continuation =
+    attemptedEnd < eligible.length
+      ? {
+          cursor: encodeScanCursor(attemptedEnd),
+          remaining: eligible.length - attemptedEnd,
+        }
+      : undefined;
   return {
     files,
     root,
     scan: {
       candidates: selected.length,
+      ...(continuation ? { continuation } : {}),
       eligible: eligible.length,
       exhaustive: !incomplete,
       omissions,
@@ -913,6 +967,7 @@ function compactScan(scan: ScanCoverage) {
   );
   return {
     candidates: scan.candidates,
+    ...(scan.continuation ? { continuation: scan.continuation } : {}),
     eligible: scan.eligible,
     exhaustive: scan.exhaustive,
     omitted: omitted === 0 ? 0 : scan.omissions,
@@ -933,16 +988,25 @@ async function withScopeMetadata(
   resultOmissions = 0,
 ): Promise<Record<string, unknown>> {
   const workspace = currentWorkspace();
+  const exhaustive =
+    scan.exhaustive && resultOmissions === 0 && payload.truncated !== true;
+  const truncated =
+    scan.truncated || payload.truncated === true || resultOmissions > 0;
   return {
     ...payload,
-    exhaustive:
-      scan.exhaustive && resultOmissions === 0 && payload.truncated !== true,
+    exhaustive,
     ...(await generationFor(workspace)),
     repository: workspace?.repositoryId ?? null,
     revision: workspace?.selectedRevision.revisionId ?? null,
     scan: compactScan(scan),
-    truncated:
-      scan.truncated || payload.truncated === true || resultOmissions > 0,
+    ...(exhaustive
+      ? {}
+      : {
+          suggestedNextCall: scan.continuation
+            ? `Retry with cursor ${scan.continuation.cursor}`
+            : "Retry with narrower paths, glob, or scan_limit",
+        }),
+    truncated,
     workspace:
       workspace?.selectionWorkspaceId ?? workspace?.workspaceId ?? null,
   };
@@ -1146,6 +1210,7 @@ class RequestCpu {
     languageId: ParserLanguageId,
     source: string,
     cacheScope?: string,
+    partialOnBudget = false,
   ): Promise<NativeFile["facts"]> {
     throwIfAborted(this.signal);
     const key =
@@ -1170,6 +1235,7 @@ class RequestCpu {
       kind: "parse",
       languageId,
       source,
+      ...(partialOnBudget ? { partialOnBudget: true } : {}),
     });
     if (key !== undefined)
       parsedFacts.set(key, value, this.transferredBytes - before);

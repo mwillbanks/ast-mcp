@@ -71,16 +71,19 @@ type Reply = {
     data: {
       exhaustive: boolean;
       truncated: boolean;
-      items?: unknown[];
+      total?: number;
+      suggestedNextCall?: string;
+      items?: Array<{ path?: string; name?: string }>;
       files?: unknown[];
       scan: {
         candidates: number;
         parsed: number;
         exhaustive: boolean;
         truncated: boolean;
-        omitted: Record<string, number>;
+        omitted: Record<string, number> | 0;
         paths: Record<string, string[]>;
         pathsTruncated: boolean;
+        continuation?: { cursor: string; remaining: number };
       };
     };
     error?: { code: string };
@@ -174,10 +177,16 @@ test("bulk source-size omissions continue scanning and bound diagnostic paths ac
     }
     for (const selection of [{ file: omitted[0] }, { paths: [omitted[0]] }]) {
       const exact = await api.call("map", selection);
-      expect(exact.isError).toBeTrue();
-      expect(exact.structuredContent.error?.code).toBe(
-        "intelligence_budget_exceeded",
-      );
+      expect(exact.isError, JSON.stringify(exact)).not.toBeTrue();
+      expect(exact.structuredContent.data).toMatchObject({
+        exhaustive: false,
+        truncated: true,
+        total: 0,
+        scan: { exhaustive: false, omitted: { sourceSize: 1 } },
+      });
+      expect(
+        exact.structuredContent.data.suggestedNextCall?.length,
+      ).toBeGreaterThan(0);
     }
     const recovered = await api.call("search", {
       file: "valid.ts",
@@ -253,6 +262,144 @@ test("aggregate parsed-facts exhaustion preserves graph results and does not cha
       omitted: { sourceSize: 0, sourceBytes: 0, parsedFacts: 2 },
       paths: { parsedFacts: names.slice(retained) },
     });
+  } finally {
+    await api.close();
+    await rm(root, { recursive: true, force: true });
+  }
+}, 30_000);
+
+test("single-file pattern search over a >128KB fixture returns items instead of a budget error", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "ast-bulk-single-file-"));
+  const api = harness(root);
+  try {
+    const source =
+      'import { dependency } from "external-package";\n' +
+      Array.from(
+        { length: 3_000 },
+        (_, index) =>
+          `export function marker${index}() { return dependency(); }\n`,
+      ).join("");
+    expect(Buffer.byteLength(source)).toBeGreaterThan(128 * 1024);
+    await writeFile(path.join(root, "big.ts"), source);
+    const run = await api.call("run", {
+      file: "big.ts",
+      pattern: "dependency()",
+    });
+    expect(run.isError, JSON.stringify(run)).not.toBeTrue();
+    expect(run.structuredContent.data).toMatchObject({
+      total: 3_000,
+      truncated: true,
+    });
+    expect(run.structuredContent.data.items).toHaveLength(200);
+    const found = await api.call("search", {
+      file: "big.ts",
+      query: "marker2999",
+    });
+    expect(found.isError, JSON.stringify(found)).not.toBeTrue();
+    expect(found.structuredContent.data.items).toEqual([
+      expect.objectContaining({ name: "marker2999", path: "big.ts" }),
+    ]);
+  } finally {
+    await api.close();
+    await rm(root, { recursive: true, force: true });
+  }
+}, 30_000);
+
+test("broad search stopped by the aggregate budget offers a continuation for the remaining candidates", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "ast-bulk-continuation-"));
+  const api = harness(root);
+  try {
+    const source =
+      'import { dependency } from "external-package";\n' +
+      Array.from(
+        { length: 300 },
+        (_, index) =>
+          `export function marker${index}() { return dependency(); }\n`,
+      ).join("");
+    const facts = parseSource({
+      languageId: "typescript",
+      source,
+      maxNodes: 100_000,
+    });
+    const factBytes = Buffer.byteLength(JSON.stringify(facts));
+    const retained = Math.floor(requestLimit / factBytes);
+    expect(retained).toBeGreaterThan(0);
+    const names = Array.from(
+      { length: retained + 2 },
+      (_, index) => `file-${String(index).padStart(2, "0")}.ts`,
+    );
+    for (const name of names) await writeFile(path.join(root, name), source);
+    const first = await api.call("search", {
+      query: "dependency",
+      limit: 10_000,
+    });
+    expect(first.isError, JSON.stringify(first)).not.toBeTrue();
+    const firstData = first.structuredContent.data;
+    expect(firstData).toMatchObject({
+      exhaustive: false,
+      truncated: true,
+      scan: { exhaustive: false, parsed: retained },
+    });
+    const omittedTotal = Object.values(firstData.scan.omitted).reduce(
+      (sum, count) => sum + count,
+      0,
+    );
+    expect(omittedTotal).toBeGreaterThan(0);
+    expect(firstData.scan.continuation).toMatchObject({ remaining: 2 });
+    expect(firstData.scan.continuation?.cursor.length).toBeGreaterThan(0);
+    expect(firstData.suggestedNextCall?.length).toBeGreaterThan(0);
+    expect(firstData.suggestedNextCall).toContain(
+      firstData.scan.continuation?.cursor,
+    );
+    const second = await api.call("search", {
+      query: "dependency",
+      limit: 10_000,
+      cursor: firstData.scan.continuation?.cursor,
+    });
+    expect(second.isError, JSON.stringify(second)).not.toBeTrue();
+    const secondData = second.structuredContent.data;
+    expect(secondData.scan).toMatchObject({
+      candidates: names.length,
+      parsed: 2,
+      exhaustive: true,
+    });
+    expect(secondData.scan.continuation).toBeUndefined();
+    const remainingPaths = [
+      ...new Set((secondData.items ?? []).map((item) => item.path)),
+    ].sort();
+    expect(remainingPaths).toEqual(names.slice(retained));
+  } finally {
+    await api.close();
+    await rm(root, { recursive: true, force: true });
+  }
+}, 30_000);
+
+test("live search reflects dirty-tree edits made after an earlier scan", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "ast-bulk-dirty-tree-"));
+  const api = harness(root);
+  try {
+    const file = path.join(root, "live.ts");
+    await writeFile(file, "export function alphaMarker() { return 1; }");
+    const before = await api.call("search", { query: "alphaMarker" });
+    expect(before.isError, JSON.stringify(before)).not.toBeTrue();
+    expect(before.structuredContent.data).toMatchObject({
+      total: 1,
+      exhaustive: true,
+    });
+    await writeFile(file, "export function betaMarker() { return 2; }");
+    const after = await api.call("search", { query: "betaMarker" });
+    expect(after.isError, JSON.stringify(after)).not.toBeTrue();
+    expect(after.structuredContent.data).toMatchObject({
+      total: 1,
+      exhaustive: true,
+      items: [expect.objectContaining({ name: "betaMarker" })],
+    });
+    const stale = await api.call("search", { query: "alphaMarker" });
+    expect(stale.structuredContent.data).toMatchObject({
+      total: 0,
+      exhaustive: true,
+    });
+    expect(stale.structuredContent.data.suggestedNextCall).toBeUndefined();
   } finally {
     await api.close();
     await rm(root, { recursive: true, force: true });
