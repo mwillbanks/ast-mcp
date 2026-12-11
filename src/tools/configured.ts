@@ -42,6 +42,13 @@ export interface ConfiguredExecution {
     input: OpenConfiguredWorkspace,
     context?: ServerContext,
   ): Promise<WorkspaceHandle>;
+  openWorkspaceConfigured?(
+    input: OpenConfiguredWorkspace,
+    context?: ServerContext,
+  ): Promise<{
+    config: Awaited<ReturnType<typeof configRegistry.get>>;
+    workspace: WorkspaceHandle;
+  }>;
   refreshRoots?(): void;
   workspaceRegistry?: WorkspaceRegistry;
   workspaceStatus?(
@@ -472,7 +479,10 @@ export function configuredExecution(
       },
     },
   };
-  execute.openWorkspace = (input, context) => {
+  const openConfiguredWorkspace = (
+    input: OpenConfiguredWorkspace,
+    context?: ServerContext,
+  ) => {
     const open = async () => {
       const opened = await configuredWorkspace(
         registry,
@@ -488,12 +498,15 @@ export function configuredExecution(
         options.launchCwd,
       );
       telemetry?.select(opened.config);
-      return opened.workspace;
+      return opened;
     };
     return withWorkspaceGitContext({ signal: requestSignal(context) }, () =>
       telemetry ? telemetry.run("workspace_open", open) : open(),
     );
   };
+  execute.openWorkspace = async (input, context) =>
+    (await openConfiguredWorkspace(input, context)).workspace;
+  execute.openWorkspaceConfigured = openConfiguredWorkspace;
   execute.refreshRoots = () => {
     rootsPromise = undefined;
   };

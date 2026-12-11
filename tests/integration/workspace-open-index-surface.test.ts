@@ -5,6 +5,7 @@ import path from "node:path";
 
 import type { McpServer } from "@modelcontextprotocol/server";
 
+import { currentConfig } from "../../src/config/index.ts";
 import { WorkspaceRegistry } from "../../src/intelligence/workspace/index.ts";
 import registerWorkspaceTools from "../../src/intelligence/workspace/tools.ts";
 import type { ConfiguredExecution } from "../../src/tools/configured.ts";
@@ -25,7 +26,10 @@ afterEach(async () => {
 
 const GENERATION_ID = "generation:v1:".concat("b".repeat(64));
 
-async function setup(service?: IntelligenceToolService) {
+async function setup(
+  service?: IntelligenceToolService,
+  withConfiguredOpen = false,
+) {
   const root = await mkdtemp(
     path.join(os.tmpdir(), "ast-mcp-workspace-open-index-"),
   );
@@ -43,10 +47,21 @@ async function setup(service?: IntelligenceToolService) {
   const execute = Object.assign(
     async <T>(_args: unknown, operation: () => Promise<T>): Promise<T> =>
       operation(),
-    { openWorkspace: async () => workspace },
+    {
+      openWorkspace: async () => workspace,
+      ...(withConfiguredOpen
+        ? {
+            openWorkspaceConfigured: async () => ({
+              config: { projectRoot: root },
+              workspace,
+            }),
+          }
+        : {}),
+    },
   ) as unknown as ConfiguredExecution;
   registerWorkspaceTools(server, execute, service);
   return {
+    root,
     workspace,
     selectionWorkspaceId:
       workspace.selectionWorkspaceId ?? workspace.workspaceId,
@@ -164,6 +179,60 @@ test("workspace_open with no generation yet surfaces an empty index without refr
   });
   await Promise.resolve();
   expect(refreshes).toEqual([]);
+});
+
+test("workspace_open surfaces a pending index read and kicks a background refresh", async () => {
+  const refreshes: Array<{ input: unknown; workspace: unknown }> = [];
+  const service = fakeService(async () => {
+    throw Object.assign(new Error("Intelligence index requires a refresh"), {
+      code: "intelligence_refresh_pending",
+      retryable: true,
+      suggestedNextCall: "index with action=refresh",
+    });
+  }, refreshes);
+  const { open, workspace, selectionWorkspaceId } = await setup(service);
+  const result = await open();
+  expect(result.isError).not.toBe(true);
+  expect(openedWorkspace(result).index).toEqual({
+    available: true,
+    generationId: null,
+    stale: true,
+    status: "pending",
+  });
+  await Promise.resolve();
+  await Promise.resolve();
+  expect(refreshes).toEqual([
+    {
+      input: { action: "refresh", workspaceId: selectionWorkspaceId },
+      workspace,
+    },
+  ]);
+});
+
+test("workspace_open reads index status under the opened workspace config", async () => {
+  const projectRoots: string[] = [];
+  const service = {
+    index: async () => {
+      projectRoots.push((await currentConfig()).projectRoot);
+      return {};
+    },
+    indexStatus: async () => {
+      projectRoots.push((await currentConfig()).projectRoot);
+      return { freshness: { stale: true }, generation: GENERATION_ID };
+    },
+  } as unknown as IntelligenceToolService;
+  const { open, root } = await setup(service, true);
+  const result = await open();
+  expect(result.isError).not.toBe(true);
+  expect(openedWorkspace(result).index).toMatchObject({
+    available: true,
+    stale: true,
+  });
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  // Both the status read and the background refresh kick must resolve the
+  // opened workspace's config, never the launch-cwd fallback.
+  expect(root).not.toBe(process.cwd());
+  expect(projectRoots).toEqual([root, root]);
 });
 
 test("workspace_open falls back to index.available:false when the status read fails", async () => {

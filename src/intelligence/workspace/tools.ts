@@ -1,6 +1,7 @@
 import type { McpServer } from "@modelcontextprotocol/server";
 import * as z from "zod/v4";
 
+import { withResolvedConfig } from "../../config/index.ts";
 import {
   toolFailure,
   toolOutputSchema,
@@ -29,17 +30,30 @@ type IndexSummary =
   | { available: false };
 
 // Best-effort: a failed or malformed status read surfaces available:false
-// (never an unverified available:true) and never fails workspace_open.
-// Shortcut: a pending read with no retained generation throws in the
-// service lane and lands here; that state already has a refresh pending,
-// so no second kick is sent. Revisit if pending-without-generation reads
-// ever need their own summary.
+// (never an unverified available:true) and never fails workspace_open. A
+// pending read with no retained generation throws
+// intelligence_refresh_pending in the service lane before returning any
+// result; that is a known state, surfaced as available:true/stale with
+// the same background refresh kick as a stale read.
+function isIndexRefreshPending(error: unknown): boolean {
+  return (
+    !!error &&
+    typeof error === "object" &&
+    (error as { code?: unknown }).code === "intelligence_refresh_pending"
+  );
+}
+
 async function surfaceIndex(
   service: IntelligenceToolService | undefined,
   workspace: WorkspaceHandle,
 ): Promise<IndexSummary> {
   if (!service) return { available: false };
   const workspaceId = workspace.selectionWorkspaceId ?? workspace.workspaceId;
+  const kickRefresh = () => {
+    void Promise.resolve()
+      .then(() => service.index({ action: "refresh", workspaceId }, workspace))
+      .catch(() => {});
+  };
   try {
     const result = await service.indexStatus(workspace, { workspaceId });
     if (!result || typeof result !== "object") return { available: false };
@@ -57,20 +71,23 @@ async function surfaceIndex(
     const stale =
       record.freshness?.stale === true ||
       record.freshness?.reason === "index_refresh_pending";
-    if (stale) {
-      void Promise.resolve()
-        .then(() =>
-          service.index({ action: "refresh", workspaceId }, workspace),
-        )
-        .catch(() => {});
-    }
+    if (stale) kickRefresh();
     return {
       available: true,
       generationId,
       stale,
       status: stale ? "stale" : generationId ? "ready" : "empty",
     };
-  } catch {
+  } catch (error) {
+    if (isIndexRefreshPending(error)) {
+      kickRefresh();
+      return {
+        available: true,
+        generationId: null,
+        stale: true,
+        status: "pending",
+      };
+    }
     return { available: false };
   }
 }
@@ -103,11 +120,21 @@ export default function registerWorkspaceTools(
     },
     async (input, context) => {
       try {
-        if (!execute.openWorkspace)
+        if (!execute.openWorkspace && !execute.openWorkspaceConfigured)
           throw new Error("Workspace registry is unavailable");
-        const opened = await execute.openWorkspace(input, context);
+        const configured = execute.openWorkspaceConfigured
+          ? await execute.openWorkspaceConfigured(input, context)
+          : null;
+        const opened =
+          configured?.workspace ??
+          (await execute.openWorkspace!(input, context));
+        const readIndex = () => surfaceIndex(service, opened);
+        // The status read and refresh kick run under the opened
+        // workspace's resolved config, never the launch-cwd fallback.
         const index = await withWorkspaceContext(opened, () =>
-          surfaceIndex(service, opened),
+          configured
+            ? withResolvedConfig(configured.config, readIndex)
+            : readIndex(),
         );
         return toolSuccess({
           workspace: { ...publicWorkspace(opened), index },
