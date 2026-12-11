@@ -1,4 +1,5 @@
 import { expect, spyOn, test } from "bun:test";
+import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -227,5 +228,206 @@ test("explicit text reads honor the configured read-mode gate without inspection
       rm(excluded, { force: true, recursive: true }),
       rm(allowed, { force: true, recursive: true }),
     ]);
+  }
+});
+
+test("match-lines returns every hit in a >128KB file with exact line/column", async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "ast-mcp-read-match-"));
+  try {
+    const lines: string[] = [];
+    for (let i = 0; i < 3000; i++) lines.push(`line ${i} ${"x".repeat(48)}`);
+    lines[7] = "aaNEEDLEbb NEEDLEcc";
+    lines[2999] = "NEEDLE at end";
+    const content = lines.join("\n") + "\n";
+    expect(Buffer.byteLength(content)).toBeGreaterThan(128 * 1024);
+    const filePath = path.join(root, "large.txt");
+    await writeFile(filePath, content);
+    await withConfig(hermeticConfig(root), async () => {
+      const result = await readFileSafely({
+        filePath,
+        mode: "text",
+        match: { pattern: "NEEDLE" },
+      });
+      expect(result.matches).toEqual([
+        { line: 8, column: 3, text: "aaNEEDLEbb NEEDLEcc" },
+        { line: 8, column: 12, text: "aaNEEDLEbb NEEDLEcc" },
+        { line: 3000, column: 1, text: "NEEDLE at end" },
+      ]);
+      expect(result.content).toBe("aaNEEDLEbb NEEDLEcc\nNEEDLE at end\n");
+      expect(result.truncated).toBe(false);
+      expect(result.hasMore).toBe(false);
+      expect(result.sha256).toBe(
+        createHash("sha256").update(content).digest("hex"),
+      );
+    });
+  } finally {
+    await rm(root, { force: true, recursive: true });
+  }
+});
+
+test("match-lines with zero hits returns empty matches without error", async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "ast-mcp-read-match-"));
+  try {
+    const filePath = path.join(root, "value.txt");
+    await writeFile(filePath, "alpha\nbeta\n");
+    await withConfig(hermeticConfig(root), async () => {
+      const result = await readFileSafely({
+        filePath,
+        mode: "text",
+        match: { pattern: "absent", contextLines: 2 },
+      });
+      expect(result.matches).toEqual([]);
+      expect(result.content).toBe("");
+      expect(result.truncated).toBe(false);
+      expect(result.hasMore).toBe(false);
+    });
+  } finally {
+    await rm(root, { force: true, recursive: true });
+  }
+});
+
+test("match-lines context lines are emitted once when windows overlap", async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "ast-mcp-read-match-"));
+  try {
+    const filePath = path.join(root, "value.txt");
+    await writeFile(
+      filePath,
+      [
+        "alpha",
+        "beta",
+        "hit one",
+        "middle",
+        "hit two",
+        "middle two",
+        "tail",
+      ].join("\n") + "\n",
+    );
+    await withConfig(hermeticConfig(root), async () => {
+      const result = await readFileSafely({
+        filePath,
+        mode: "text",
+        match: { pattern: "hit", contextLines: 1 },
+      });
+      expect(result.matches).toEqual([
+        { line: 3, column: 1, text: "hit one" },
+        { line: 5, column: 1, text: "hit two" },
+      ]);
+      expect(result.content).toBe(
+        "beta\nhit one\nmiddle\nhit two\nmiddle two\n",
+      );
+      expect(result.content.split("middle\n")).toHaveLength(2);
+      expect(result.truncated).toBe(false);
+    });
+  } finally {
+    await rm(root, { force: true, recursive: true });
+  }
+});
+
+test("match-lines invalid regex rejects with invalid_pattern naming literal mode", async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "ast-mcp-read-match-"));
+  try {
+    const filePath = path.join(root, "value.txt");
+    await writeFile(filePath, "alpha\n");
+    await withConfig(hermeticConfig(root), async () => {
+      await expect(
+        readFileSafely({
+          filePath,
+          mode: "text",
+          match: { pattern: "(", regex: true },
+        }),
+      ).rejects.toMatchObject({
+        code: "invalid_pattern",
+        suggestedNextCall: expect.stringContaining("literal"),
+      });
+    });
+  } finally {
+    await rm(root, { force: true, recursive: true });
+  }
+});
+
+test("match-lines limits bite with truncated:true at maxMatches and byte cap", async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "ast-mcp-read-match-"));
+  try {
+    const filePath = path.join(root, "value.txt");
+    await writeFile(filePath, "hit 1\nhit 2\nhit 3\nhit 4\nhit 5\n");
+    await withConfig(hermeticConfig(root), async () => {
+      const capped = await readFileSafely({
+        filePath,
+        mode: "text",
+        match: { pattern: "hit", maxMatches: 2 },
+      });
+      expect(capped.matches).toHaveLength(2);
+      expect(capped.truncated).toBe(true);
+      expect(capped.content).toBe("hit 1\nhit 2\n");
+      const byteCapped = await readFileSafely({
+        filePath,
+        mode: "text",
+        maxBytes: 12,
+        match: { pattern: "hit" },
+      });
+      expect(byteCapped.truncated).toBe(true);
+      expect(Buffer.byteLength(byteCapped.content)).toBeLessThanOrEqual(12);
+      expect(byteCapped.sha256).toBe(
+        createHash("sha256")
+          .update("hit 1\nhit 2\nhit 3\nhit 4\nhit 5\n")
+          .digest("hex"),
+      );
+    });
+  } finally {
+    await rm(root, { force: true, recursive: true });
+  }
+});
+
+test("match-lines honors case-insensitive literal, regex mode and lines bounds", async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "ast-mcp-read-match-"));
+  try {
+    const filePath = path.join(root, "value.txt");
+    await writeFile(
+      filePath,
+      [
+        "zero",
+        "one",
+        "hit at two",
+        "Value = NEEDLE_42",
+        "value needle_7",
+        "five",
+        "six",
+        "hit at seven",
+        "eight",
+        "nine",
+      ].join("\n") + "\n",
+    );
+    await withConfig(hermeticConfig(root), async () => {
+      const insensitive = await readFileSafely({
+        filePath,
+        mode: "text",
+        match: { pattern: "needle", caseSensitive: false },
+      });
+      expect(insensitive.matches).toEqual([
+        { line: 4, column: 9, text: "Value = NEEDLE_42" },
+        { line: 5, column: 7, text: "value needle_7" },
+      ]);
+      const regex = await readFileSafely({
+        filePath,
+        mode: "text",
+        match: { pattern: "NEEDLE_\\d+", regex: true },
+      });
+      expect(regex.matches).toEqual([
+        { line: 4, column: 9, text: "Value = NEEDLE_42" },
+      ]);
+      const bounded = await readFileSafely({
+        filePath,
+        mode: "text",
+        lines: [5, 10],
+        match: { pattern: "hit" },
+      });
+      expect(bounded.matches).toEqual([
+        { line: 8, column: 1, text: "hit at seven" },
+      ]);
+      expect(bounded.content).toBe("hit at seven\n");
+      expect(bounded.lines.requested).toEqual([5, 10]);
+    });
+  } finally {
+    await rm(root, { force: true, recursive: true });
   }
 });

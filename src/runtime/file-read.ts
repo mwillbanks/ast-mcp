@@ -83,10 +83,25 @@ export interface FileReadRequest {
   includeCapabilities?: boolean;
   language?: string;
   lines?: [number, number];
+  match?: FileMatchRequest;
   maxBytes?: number;
   mode?: FileReadMode;
   selectors?: string[];
   symbols?: string[];
+}
+
+export interface FileMatchRequest {
+  pattern: string;
+  regex?: boolean;
+  caseSensitive?: boolean;
+  contextLines?: number;
+  maxMatches?: number;
+}
+
+export interface FileMatchResult {
+  line: number;
+  column: number;
+  text: string;
 }
 
 export interface FileReadResult {
@@ -96,6 +111,7 @@ export interface FileReadResult {
   filePath: string;
   hasMore: boolean;
   lines: { requested: [number, number]; returned: number[] };
+  matches?: FileMatchResult[];
   requestedMode?: FileReadMode;
   resolvedMode?: Exclude<FileReadMode, "auto">;
   sha256: string;
@@ -263,6 +279,233 @@ async function readLineRange(
       ...collector.result(fileSize, rangeBytesRead),
       sha256: hash.digest("hex"),
     };
+  } finally {
+    stream.destroy();
+  }
+}
+
+interface CompiledMatch {
+  contextLines: number;
+  maxMatches?: number;
+  find(text: string): number[];
+}
+
+function compileMatch(match: FileMatchRequest): CompiledMatch {
+  if (!match.pattern)
+    throw new Error("file_read match pattern must be a non-empty string");
+  const contextLines = match.contextLines ?? 0;
+  if (
+    !Number.isInteger(contextLines) ||
+    contextLines < 0 ||
+    contextLines > FILE_READ_MAX_LINES
+  )
+    throw new Error(
+      `file_read match contextLines must be between 0 and ${FILE_READ_MAX_LINES}`,
+    );
+  if (
+    match.maxMatches !== undefined &&
+    (!Number.isInteger(match.maxMatches) || match.maxMatches < 1)
+  )
+    throw new Error("file_read match maxMatches must be a positive integer");
+  const caseSensitive = match.caseSensitive ?? true;
+  if (match.regex) {
+    let regex: RegExp;
+    try {
+      regex = new RegExp(match.pattern, `g${caseSensitive ? "" : "i"}`);
+    } catch (cause) {
+      throw Object.assign(
+        new Error(
+          `Invalid match pattern: ${cause instanceof Error ? cause.message : String(cause)}`,
+        ),
+        {
+          code: "invalid_pattern",
+          suggestedNextCall: "file_read with match.regex=false (literal mode)",
+        },
+      );
+    }
+    return {
+      contextLines,
+      maxMatches: match.maxMatches,
+      find(text) {
+        const found: number[] = [];
+        regex.lastIndex = 0;
+        for (let hit = regex.exec(text); hit; hit = regex.exec(text)) {
+          found.push(hit.index);
+          if (hit[0].length === 0) regex.lastIndex += 1;
+        }
+        return found;
+      },
+    };
+  }
+  const needle = caseSensitive ? match.pattern : match.pattern.toLowerCase();
+  return {
+    contextLines,
+    maxMatches: match.maxMatches,
+    find(text) {
+      const haystack = caseSensitive ? text : text.toLowerCase();
+      const found: number[] = [];
+      for (
+        let index = haystack.indexOf(needle);
+        index >= 0;
+        index = haystack.indexOf(needle, index + needle.length)
+      )
+        found.push(index);
+      return found;
+    },
+  };
+}
+
+class MatchLineCollector {
+  private pending: Buffer[] = [];
+  private pendingBytes = 0;
+  private line0 = 0;
+  private readonly emittedLines: string[] = [];
+  private emittedBytes = 0;
+  private readonly matches: FileMatchResult[] = [];
+  private ring: Array<{ line0: number; raw: string }> = [];
+  private lastEmittedLine0 = -1;
+  private firstEmittedLine0: number | undefined;
+  private postContextRemaining = 0;
+  private stopped = false;
+  private truncated = false;
+
+  constructor(
+    private readonly plan: CompiledMatch,
+    private readonly bounds: [number, number],
+    private readonly requestedLines: [number, number] | undefined,
+    private readonly maxBytes: number,
+  ) {}
+
+  consume(chunk: Buffer) {
+    let offset = 0;
+    while (offset < chunk.length) {
+      const newline = chunk.indexOf(10, offset);
+      const segmentEnd = newline < 0 ? chunk.length : newline + 1;
+      this.pending.push(chunk.subarray(offset, segmentEnd));
+      this.pendingBytes += segmentEnd - offset;
+      offset = segmentEnd;
+      if (newline < 0) return;
+      const raw = Buffer.concat(this.pending, this.pendingBytes).toString(
+        "utf8",
+      );
+      this.pending.length = 0;
+      this.pendingBytes = 0;
+      this.processLine(raw);
+    }
+  }
+
+  result() {
+    if (this.pendingBytes > 0) {
+      const raw = Buffer.concat(this.pending, this.pendingBytes).toString(
+        "utf8",
+      );
+      this.pending.length = 0;
+      this.pendingBytes = 0;
+      this.processLine(raw);
+    }
+    const totalLines = this.line0;
+    return {
+      content: this.emittedLines.join(""),
+      hasMore:
+        this.truncated ||
+        (Number.isFinite(this.bounds[1]) && totalLines > this.bounds[1]),
+      lines: {
+        requested: this.requestedLines ?? ([0, totalLines] as [number, number]),
+        returned:
+          this.firstEmittedLine0 === undefined
+            ? ([0, 0] as [number, number])
+            : ([this.firstEmittedLine0, this.lastEmittedLine0 + 1] as [
+                number,
+                number,
+              ]),
+      },
+      matches: this.matches,
+      truncated: this.truncated,
+    };
+  }
+
+  private processLine(raw: string) {
+    const current = this.line0;
+    this.line0 += 1;
+    if (this.stopped || current < this.bounds[0] || current >= this.bounds[1])
+      return;
+    const text = raw.replace(/\r?\n$/, "");
+    const hits = this.plan.find(text);
+    if (hits.length) {
+      for (const entry of this.ring) {
+        if (entry.line0 > this.lastEmittedLine0 && !this.emit(entry)) return;
+      }
+      this.ring = [];
+      if (!this.emit({ line0: current, raw })) return;
+      for (const index of hits) {
+        this.matches.push({ line: current + 1, column: index + 1, text });
+        if (
+          this.plan.maxMatches !== undefined &&
+          this.matches.length >= this.plan.maxMatches
+        ) {
+          this.truncated = true;
+          this.stopped = true;
+          break;
+        }
+      }
+      this.postContextRemaining = this.plan.contextLines;
+      return;
+    }
+    if (this.postContextRemaining > 0) {
+      if (!this.emit({ line0: current, raw })) return;
+      this.postContextRemaining -= 1;
+      return;
+    }
+    if (this.plan.contextLines > 0) {
+      this.ring.push({ line0: current, raw });
+      if (this.ring.length > this.plan.contextLines) this.ring.shift();
+    }
+  }
+
+  private emit(entry: { line0: number; raw: string }) {
+    const bytes = Buffer.byteLength(entry.raw, "utf8");
+    if (bytes > this.maxBytes - this.emittedBytes) {
+      this.truncated = true;
+      this.stopped = true;
+      return false;
+    }
+    this.emittedLines.push(entry.raw);
+    this.emittedBytes += bytes;
+    this.lastEmittedLine0 = entry.line0;
+    this.firstEmittedLine0 ??= entry.line0;
+    return true;
+  }
+}
+
+async function readMatchRange(
+  filePath: string,
+  plan: CompiledMatch,
+  bounds: [number, number],
+  requestedLines: [number, number] | undefined,
+  maxBytes: number,
+  signal: AbortSignal,
+) {
+  signal.throwIfAborted();
+  const collector = new MatchLineCollector(
+    plan,
+    bounds,
+    requestedLines,
+    maxBytes,
+  );
+  const hash = createHash("sha256");
+  const stream = createReadStream(filePath, {
+    highWaterMark: FILE_HASH_CHUNK_BYTES,
+    signal,
+  });
+  try {
+    for await (const raw of stream) {
+      signal.throwIfAborted();
+      const chunk = Buffer.isBuffer(raw) ? raw : Buffer.from(raw);
+      hash.update(chunk);
+      collector.consume(chunk);
+    }
+    signal.throwIfAborted();
+    return { ...collector.result(), sha256: hash.digest("hex") };
   } finally {
     stream.destroy();
   }
@@ -545,6 +788,7 @@ async function readFileWithSignal(
   parse: ParserWorkerPool["parse"],
 ): Promise<FileReadResult> {
   signal.throwIfAborted();
+  const matchPlan = request.match ? compileMatch(request.match) : undefined;
   const resolved = await resolveWritablePath(request.filePath, "read");
   signal.throwIfAborted();
   const historical = await readWorkspaceRevisionBytes(resolved, signal);
@@ -556,7 +800,7 @@ async function readFileWithSignal(
   const requestedMode = request.mode ?? "auto";
   const includeCapabilities = request.includeCapabilities ?? false;
   const capabilities =
-    requestedMode === "text" && !includeCapabilities
+    (requestedMode === "text" || matchPlan) && !includeCapabilities
       ? undefined
       : historicalBytes
         ? await historicalCapabilities(
@@ -573,14 +817,17 @@ async function readFileWithSignal(
   signal.throwIfAborted();
   if (
     capabilities &&
+    !matchPlan &&
     requestedMode === "ast" &&
     capabilities.kind === "document" &&
     size > FILE_READ_MAX_BYTES
   )
     await readDocumentAst(resolved, size, request.selectors, "");
-  const resolvedMode = capabilities
-    ? resolveReadMode(requestedMode, capabilities)
-    : "text";
+  const resolvedMode = matchPlan
+    ? "text"
+    : capabilities
+      ? resolveReadMode(requestedMode, capabilities)
+      : "text";
   if (capabilities)
     assertReadMode(resolved, requestedMode, resolvedMode, capabilities);
   else
@@ -616,6 +863,46 @@ async function readFileWithSignal(
       sha256: digest,
       size,
       truncated: false,
+    };
+  }
+  if (matchPlan) {
+    const matchMaxBytes = request.maxBytes ?? FILE_READ_MAX_BYTES;
+    validateMaxBytes(matchMaxBytes);
+    if (request.lines) validateLineRange(request.lines[0], request.lines[1]);
+    const bounds: [number, number] = request.lines ?? [
+      0,
+      Number.POSITIVE_INFINITY,
+    ];
+    const matchSlice = historicalBytes
+      ? (() => {
+          signal.throwIfAborted();
+          const collector = new MatchLineCollector(
+            matchPlan,
+            bounds,
+            request.lines,
+            matchMaxBytes,
+          );
+          collector.consume(historicalBytes);
+          return {
+            ...collector.result(),
+            sha256: sha256(historicalBytes),
+          };
+        })()
+      : await readMatchRange(
+          resolved,
+          matchPlan,
+          bounds,
+          request.lines,
+          matchMaxBytes,
+          signal,
+        );
+    return {
+      ...matchSlice,
+      ...(includeCapabilities && capabilities ? { capabilities } : {}),
+      filePath: displayFilePath,
+      requestedMode,
+      resolvedMode,
+      size,
     };
   }
   const { lines, maxBytes } = validateRequest(request);

@@ -216,3 +216,27 @@ test("pre-cancelled batches never open streams", async () => {
     stalled.restore();
   }
 });
+
+test("match-lines scan cancels a stalled stream on abort", async () => {
+  const filePath = await fixture("txt", "needle\n".repeat(10));
+  const stalled = stalledStream();
+  try {
+    const controller = new AbortController();
+    const operation = readFilesSafely(
+      [{ filePath, mode: "text", match: { pattern: "needle" } }],
+      { signal: controller.signal },
+    );
+    const stream = await Promise.race([
+      stalled.opened,
+      operation.then(() => {
+        throw new Error("Match scan completed before opening its stream");
+      }),
+    ]);
+    controller.abort();
+    await expect(operation).rejects.toMatchObject({ name: "AbortError" });
+    await flushMicrotasks();
+    expect(stream.destroyed).toBe(true);
+  } finally {
+    stalled.restore();
+  }
+});

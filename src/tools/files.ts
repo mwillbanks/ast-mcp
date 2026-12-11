@@ -47,6 +47,21 @@ export default function registerFileTools(
       includeCapabilities: z.boolean().optional(),
       language: z.string().min(1).optional(),
       lines: lineRange.optional(),
+      match: z
+        .object({
+          pattern: z.string().min(1),
+          regex: z.boolean().optional(),
+          caseSensitive: z.boolean().optional(),
+          contextLines: z
+            .number()
+            .int()
+            .nonnegative()
+            .max(FILE_READ_MAX_LINES)
+            .optional(),
+          maxMatches: z.number().int().positive().optional(),
+        })
+        .strict()
+        .optional(),
       maxBytes: z.number().int().positive().max(FILE_READ_MAX_BYTES).optional(),
       mode: z.enum(["auto", "ast", "text"]).optional(),
       range: z
@@ -67,6 +82,10 @@ export default function registerFileTools(
     .refine(
       (value) => !(value.selectors && value.symbols),
       "Use selectors for structured documents or symbols for source files, not both",
+    )
+    .refine(
+      (value) => !(value.match && (value.selectors || value.symbols)),
+      "match-lines reads cannot be combined with selectors or symbols",
     )
     .transform(({ range, ...value }) => ({
       ...value,
