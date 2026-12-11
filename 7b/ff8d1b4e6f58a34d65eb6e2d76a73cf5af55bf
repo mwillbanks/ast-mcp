@@ -1,0 +1,24 @@
+src/tools/code-intelligence.ts
+  s_4d3763db599904::t_e8bdaab6da2b52 76,125,574,593-621,735-741,743,745,774,796-801,828,850-857,863,970,991-994,997,1002-1009,1213,1238
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "7bff8d1b4e6f58a34d65eb6e2d76a73cf5af55bf",
+  "prompts": {},
+  "humans": {
+    "h_0d88d2d82561a7": {
+      "author": "Mike Willbanks <me@mike.engineer>"
+    }
+  },
+  "sessions": {
+    "s_4d3763db599904": {
+      "agent_id": {
+        "tool": "cursor",
+        "id": "7af5207c-6e51-4cce-ba25-068748a8a63b",
+        "model": "headless"
+      },
+      "human_author": "Mike Willbanks <me@mike.engineer>"
+    }
+  }
+}
