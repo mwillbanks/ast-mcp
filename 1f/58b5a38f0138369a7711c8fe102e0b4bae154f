@@ -1,0 +1,18 @@
+.gitignore
+  h_0d88d2d82561a7 20
+docs/superpowers/plans/2026-12-11-lean-honest-ast-mcp.md
+  h_0d88d2d82561a7 1-395
+docs/superpowers/specs/2026-12-11-lean-honest-ast-mcp-design.md
+  h_0d88d2d82561a7 1-290
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "1f58b5a38f0138369a7711c8fe102e0b4bae154f",
+  "prompts": {},
+  "humans": {
+    "h_0d88d2d82561a7": {
+      "author": "Mike Willbanks <me@mike.engineer>"
+    }
+  }
+}
