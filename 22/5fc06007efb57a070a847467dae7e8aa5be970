@@ -1,0 +1,24 @@
+src/tools/code-intelligence.ts
+  h_0d88d2d82561a7 558-569,577,596,627,674,682,995
+src/tools/index.ts
+  h_0d88d2d82561a7 16,47
+src/tools/intelligence-output.ts
+  h_0d88d2d82561a7 382-406,420
+src/tools/text-search.ts
+  h_0d88d2d82561a7 1-353
+tests/tools/text-search.test.ts
+  h_0d88d2d82561a7 1-423
+website/src/data/tool-reference.json
+  h_0d88d2d82561a7 36-40,141-145,917-921,1022-1026,1117-1121,1229-1233,1431,1809,2146,2158-2160,2184-2210,2641-2645,2932-2936,3499-3503,3602-3606,3795-3799,4015-4019,4251-4255,4346-4350,4448-4452,4545-4549,4699-4703,4771-4932,4950-4954
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "225fc06007efb57a070a847467dae7e8aa5be970",
+  "prompts": {},
+  "humans": {
+    "h_0d88d2d82561a7": {
+      "author": "Mike Willbanks <me@mike.engineer>"
+    }
+  }
+}
