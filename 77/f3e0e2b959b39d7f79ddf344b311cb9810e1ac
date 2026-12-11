@@ -1,0 +1,18 @@
+src/tools/code-intelligence.ts
+  h_0d88d2d82561a7 251-311,701,707,760-762,770-772,780-782,786,1311,1320-1332
+tests/tools/code-intelligence.test.ts
+  h_0d88d2d82561a7 11-14,48-90
+tests/tools/display-path.test.ts
+  h_0d88d2d82561a7 1-35
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "77f3e0e2b959b39d7f79ddf344b311cb9810e1ac",
+  "prompts": {},
+  "humans": {
+    "h_0d88d2d82561a7": {
+      "author": "Mike Willbanks <me@mike.engineer>"
+    }
+  }
+}
