@@ -262,6 +262,15 @@ test("aggregate parsed-facts exhaustion preserves graph results and does not cha
       omitted: { sourceSize: 0, sourceBytes: 0, parsedFacts: 2 },
       paths: { parsedFacts: names.slice(retained) },
     });
+    // Graph results are transitive over the whole scan, so a tail-window
+    // cursor would not continue this computation: no continuation emitted.
+    expect(result.structuredContent.data.scan.continuation).toBeUndefined();
+    expect(result.structuredContent.data.suggestedNextCall).toContain(
+      "narrower",
+    );
+    expect(result.structuredContent.data.suggestedNextCall).not.toContain(
+      "cursor",
+    );
   } finally {
     await api.close();
     await rm(root, { recursive: true, force: true });
@@ -368,6 +377,112 @@ test("broad search stopped by the aggregate budget offers a continuation for the
       ...new Set((secondData.items ?? []).map((item) => item.path)),
     ].sort();
     expect(remainingPaths).toEqual(names.slice(retained));
+  } finally {
+    await api.close();
+    await rm(root, { recursive: true, force: true });
+  }
+}, 30_000);
+
+test("broad search whose first file alone exceeds the reply budget offers no continuation", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "ast-bulk-no-progress-"));
+  const api = harness(root);
+  try {
+    const source =
+      'import { dependency } from "external-package";\n' +
+      Array.from(
+        { length: 3_000 },
+        (_, index) =>
+          `export function marker${index}() { return dependency(); }\n`,
+      ).join("");
+    const facts = parseSource({
+      languageId: "typescript",
+      source,
+      maxNodes: 100_000,
+    });
+    // A lone file whose facts alone bust the per-reply cap: in a broad
+    // (non-exact) scan no trimming applies, so retrying from offset 0
+    // would deterministically fail the same way.
+    expect(Buffer.byteLength(JSON.stringify(facts))).toBeGreaterThan(
+      requestLimit,
+    );
+    await writeFile(path.join(root, "big.ts"), source);
+    await writeFile(
+      path.join(root, "z-small.ts"),
+      'import { dependency } from "external-package";\nexport function smallMarker() { return dependency(); }\n',
+    );
+    const result = await api.call("search", {
+      query: "dependency",
+      limit: 10_000,
+    });
+    expect(result.isError, JSON.stringify(result)).not.toBeTrue();
+    expect(result.structuredContent.data).toMatchObject({
+      exhaustive: false,
+      truncated: true,
+      total: 0,
+      scan: {
+        exhaustive: false,
+        parsed: 0,
+        omitted: { parsedFacts: 2 },
+      },
+    });
+    expect(result.structuredContent.data.scan.continuation).toBeUndefined();
+    expect(result.structuredContent.data.suggestedNextCall).toContain(
+      "narrower",
+    );
+    expect(result.structuredContent.data.suggestedNextCall).not.toContain(
+      "cursor",
+    );
+  } finally {
+    await api.close();
+    await rm(root, { recursive: true, force: true });
+  }
+}, 30_000);
+
+test("scan_limit continuation is gated to unionable tools", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "ast-bulk-scan-limit-"));
+  const api = harness(root);
+  try {
+    for (const name of ["markerA", "markerB", "markerC"])
+      await writeFile(
+        path.join(root, `${name.slice(-1).toLowerCase()}.ts`),
+        `export const ${name} = 1;\n`,
+      );
+    const searched = await api.call("search", {
+      query: "marker",
+      scan_limit: 2,
+    });
+    expect(searched.isError, JSON.stringify(searched)).not.toBeTrue();
+    expect(searched.structuredContent.data.scan).toMatchObject({
+      parsed: 2,
+      omitted: { scanLimit: 1 },
+      continuation: { remaining: 1 },
+    });
+    const resumed = await api.call("search", {
+      query: "marker",
+      scan_limit: 2,
+      cursor: searched.structuredContent.data.scan.continuation?.cursor,
+    });
+    expect(resumed.isError, JSON.stringify(resumed)).not.toBeTrue();
+    expect(resumed.structuredContent.data.scan).toMatchObject({
+      candidates: 3,
+      parsed: 1,
+      exhaustive: true,
+    });
+    expect(resumed.structuredContent.data.scan.continuation).toBeUndefined();
+    const graphed = await api.call("graph", { scan_limit: 2 });
+    expect(graphed.isError, JSON.stringify(graphed)).not.toBeTrue();
+    expect(graphed.structuredContent.data).toMatchObject({
+      exhaustive: false,
+      truncated: true,
+      scan: { parsed: 2, omitted: { scanLimit: 1 } },
+    });
+    expect(graphed.structuredContent.data.scan.continuation).toBeUndefined();
+    expect(graphed.structuredContent.data.suggestedNextCall).toContain(
+      "narrower",
+    );
+    expect(graphed.structuredContent.data.suggestedNextCall).not.toContain(
+      "cursor",
+    );
   } finally {
     await api.close();
     await rm(root, { recursive: true, force: true });

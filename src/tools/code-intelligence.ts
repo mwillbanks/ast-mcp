@@ -112,6 +112,19 @@ const inputSchema = z
 export type ToolInput = z.infer<typeof inputSchema>;
 export type ToolName = (typeof TOOL_NAMES)[number];
 
+// Only per-file unionable tools may resume a scan by cursor; a tail-window
+// follow-up would not continue a transitive graph computation.
+const CONTINUATION_TOOLS = new Set<ToolName>([
+  "digest",
+  "find_related",
+  "map",
+  "read_symbols",
+  "run",
+  "search",
+  "show",
+  "surface",
+]);
+
 function schemaFor(name: ToolName) {
   const selection = [
     "paths",
@@ -699,6 +712,7 @@ async function loadFiles(
   input: ToolInput,
   signal: AbortSignal,
   cpu: RequestCpu,
+  name: ToolName,
 ): Promise<{ files: NativeFile[]; root: string; scan: ScanCoverage }> {
   throwIfAborted(signal);
   const explicit = explicitPaths(input);
@@ -848,7 +862,11 @@ async function loadFiles(
     unreadable.length > 0 ||
     Object.values(budgetPaths).some((paths) => paths.length > 0);
   const attemptedEnd = stoppedAt ?? scanStart + selectedEligible.length;
+  // No continuation without progress in this window: a cursor at scanStart
+  // would deterministically re-fail on the same first file.
   const continuation =
+    CONTINUATION_TOOLS.has(name) &&
+    attemptedEnd > scanStart &&
     attemptedEnd < eligible.length
       ? {
           cursor: encodeScanCursor(attemptedEnd),
@@ -1364,6 +1382,7 @@ async function executeNative(
           scanInput,
           signal,
           cpu as RequestCpu,
+          name,
         );
         state.scan = scan;
         const aliases = graphOperation
