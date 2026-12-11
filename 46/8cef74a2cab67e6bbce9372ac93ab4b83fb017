@@ -1,0 +1,22 @@
+templates/AGENTS.md
+  h_0d88d2d82561a7 48-49
+templates/skills/ast-mcp/SKILL.md
+  h_0d88d2d82561a7 93,95-96
+templates/skills/ast-mcp/references/agents-guidance.md
+  h_0d88d2d82561a7 48-49
+templates/skills/ast-mcp/references/patch-state-machine.md
+  h_0d88d2d82561a7 16,32
+tests/tools/files.test.ts
+  h_0d88d2d82561a7 277-350
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "468cef74a2cab67e6bbce9372ac93ab4b83fb017",
+  "prompts": {},
+  "humans": {
+    "h_0d88d2d82561a7": {
+      "author": "Mike Willbanks <me@mike.engineer>"
+    }
+  }
+}
