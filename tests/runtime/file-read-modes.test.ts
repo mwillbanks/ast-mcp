@@ -378,6 +378,49 @@ test("match-lines limits bite with truncated:true at maxMatches and byte cap", a
   }
 });
 
+test("match-lines dense single-line output stays within the byte budget", async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "ast-mcp-read-match-"));
+  try {
+    const dense = path.join(root, "dense.txt");
+    const big = path.join(root, "big.txt");
+    await writeFile(dense, "a".repeat(2000) + "\n");
+    await writeFile(big, "a".repeat(1024 * 1024));
+    await withConfig(hermeticConfig(root), async () => {
+      const capped = await readFileSafely({
+        filePath: dense,
+        mode: "text",
+        maxBytes: 5000,
+        match: { pattern: "a" },
+      });
+      expect(capped.truncated).toBe(true);
+      expect(capped.matches?.length).toBe(1);
+      const cappedMatchBytes = (capped.matches ?? []).reduce(
+        (total, match) => total + Buffer.byteLength(match.text),
+        0,
+      );
+      expect(
+        Buffer.byteLength(capped.content) + cappedMatchBytes,
+      ).toBeLessThanOrEqual(5000);
+      const bigResult = await readFileSafely({
+        filePath: big,
+        mode: "text",
+        match: { pattern: "a" },
+      });
+      expect(bigResult.truncated).toBe(true);
+      expect(bigResult.matches?.length).toBeLessThanOrEqual(1);
+      const bigMatchBytes = (bigResult.matches ?? []).reduce(
+        (total, match) => total + Buffer.byteLength(match.text),
+        0,
+      );
+      expect(
+        Buffer.byteLength(bigResult.content) + bigMatchBytes,
+      ).toBeLessThanOrEqual(FILE_READ_MAX_BYTES);
+    });
+  } finally {
+    await rm(root, { force: true, recursive: true });
+  }
+});
+
 test("match-lines honors case-insensitive literal, regex mode and lines bounds", async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), "ast-mcp-read-match-"));
   try {

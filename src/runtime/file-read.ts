@@ -360,7 +360,9 @@ class MatchLineCollector {
   private pendingBytes = 0;
   private line0 = 0;
   private readonly emittedLines: string[] = [];
-  private emittedBytes = 0;
+  // Charged for emitted content lines and for each recorded match's text,
+  // so serialized matches cannot expand output beyond maxBytes.
+  private outputBytes = 0;
   private readonly matches: FileMatchResult[] = [];
   private ring: Array<{ line0: number; raw: string }> = [];
   private lastEmittedLine0 = -1;
@@ -437,7 +439,14 @@ class MatchLineCollector {
       }
       this.ring = [];
       if (!this.emit({ line0: current, raw })) return;
+      const textBytes = Buffer.byteLength(text, "utf8");
       for (const index of hits) {
+        if (textBytes > this.maxBytes - this.outputBytes) {
+          this.truncated = true;
+          this.stopped = true;
+          break;
+        }
+        this.outputBytes += textBytes;
         this.matches.push({ line: current + 1, column: index + 1, text });
         if (
           this.plan.maxMatches !== undefined &&
@@ -464,13 +473,13 @@ class MatchLineCollector {
 
   private emit(entry: { line0: number; raw: string }) {
     const bytes = Buffer.byteLength(entry.raw, "utf8");
-    if (bytes > this.maxBytes - this.emittedBytes) {
+    if (bytes > this.maxBytes - this.outputBytes) {
       this.truncated = true;
       this.stopped = true;
       return false;
     }
     this.emittedLines.push(entry.raw);
-    this.emittedBytes += bytes;
+    this.outputBytes += bytes;
     this.lastEmittedLine0 = entry.line0;
     this.firstEmittedLine0 ??= entry.line0;
     return true;
