@@ -555,6 +555,18 @@ async function requestedFiles(
   return files.sort();
 }
 
+/** Shared candidate inventory for live scans: request root plus requested files. */
+export async function resolveScanCandidates(
+  input: ToolInput,
+  signal?: AbortSignal,
+): Promise<{ files: string[]; root: string }> {
+  throwIfAborted(signal);
+  const root = await requestRoot(input);
+  const files = await requestedFiles(input, root, signal);
+  throwIfAborted(signal);
+  return { files, root };
+}
+
 type BudgetOmission = "sourceSize" | "sourceBytes" | "parsedFacts";
 type ScanOmissions = {
   scanLimit: number;
@@ -562,7 +574,7 @@ type ScanOmissions = {
   unsupported: number;
 } & Record<BudgetOmission, number>;
 
-type ScanCoverage = {
+export type ScanCoverage = {
   candidates: number;
   continuation?: { cursor: string; remaining: number };
   eligible: number;
@@ -581,7 +593,7 @@ type ScanCoverage = {
   truncated: boolean;
 };
 
-const MAX_OMITTED_PATHS = 20;
+export const MAX_OMITTED_PATHS = 20;
 
 /** Opaque scan cursor: base64url JSON carrying the next eligible offset. */
 export function encodeScanCursor(offset: number): string {
@@ -612,7 +624,7 @@ export function decodeScanCursor(cursor: string): number {
   }
 }
 
-async function sourceFor(
+export async function sourceFor(
   filePath: string,
   workspace: WorkspaceHandle | undefined,
   signal?: AbortSignal,
@@ -659,7 +671,7 @@ function abortError(signal: AbortSignal): Error {
   });
 }
 
-function throwIfAborted(signal?: AbortSignal): void {
+export function throwIfAborted(signal?: AbortSignal): void {
   if (signal?.aborted) throw abortError(signal);
 }
 
@@ -667,7 +679,7 @@ const LANGUAGE_EXTENSIONS = LANGUAGE_CAPABILITY_CATALOG.flatMap((entry) =>
   entry.extensions.map((extension) => ({ entry, extension })),
 ).sort((left, right) => right.extension.length - left.extension.length);
 
-function catalogLanguage(
+export function catalogLanguage(
   filePath: string,
   requested?: string,
 ): ParserLanguageId | null {
@@ -980,7 +992,7 @@ function compactScan(scan: ScanCoverage) {
   };
 }
 
-async function withScopeMetadata(
+export async function withScopeMetadata(
   payload: Record<string, unknown>,
   scan: ScanCoverage,
   resultOmissions = 0,

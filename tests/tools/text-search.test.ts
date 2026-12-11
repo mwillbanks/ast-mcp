@@ -1,0 +1,423 @@
+import { expect, test } from "bun:test";
+import { mkdir, mkdtemp, rm, truncate, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+
+import type { McpServer, ServerContext } from "@modelcontextprotocol/server";
+
+import { withConfig } from "../../src/config";
+import { TextSearchDataSchema } from "../../src/tools/intelligence-output.ts";
+import registerTextSearch from "../../src/tools/text-search";
+import { hermeticConfig } from "../support/hermetic-config";
+
+type Reply = {
+  isError?: boolean;
+  content: Array<{ text: string }>;
+  structuredContent: {
+    data: {
+      exhaustive: boolean;
+      generation: string | null;
+      items: Array<{
+        path: string;
+        line: number;
+        column: number;
+        text: string;
+      }>;
+      repository: string | null;
+      revision: string | null;
+      scan: {
+        candidates: number;
+        eligible: number;
+        exhaustive: boolean;
+        omitted: Record<string, number> | 0;
+        parsed: number;
+        paths?: Record<string, string[]>;
+        truncated: boolean;
+        continuation?: { cursor: string; remaining: number };
+      };
+      suggestedNextCall?: string;
+      total: number;
+      truncated: boolean;
+      workspace: string | null;
+    };
+    error?: { code: string; message: string };
+  };
+};
+
+function harness(root: string) {
+  const handlers = new Map<
+    string,
+    (input: Record<string, unknown>, context: ServerContext) => Promise<Reply>
+  >();
+  const server = {
+    async close() {},
+    registerTool(name: string, _definition: unknown, handler: never) {
+      handlers.set(name, handler);
+    },
+  };
+  registerTextSearch(server as unknown as McpServer, async (_args, operation) =>
+    withConfig(hermeticConfig(root), operation),
+  );
+  return {
+    close: () => server.close(),
+    call: (name: string, input: Record<string, unknown> = {}) =>
+      handlers.get(name)!({ root, ...input }, {} as ServerContext),
+  };
+}
+
+test("literal hits in a >128KB file return in one call with exact line/column and repo-relative paths", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "ast-text-search-big-"));
+  const api = harness(root);
+  try {
+    const lines = Array.from(
+      { length: 6000 },
+      () => "// padding line with enough text to pass the cap",
+    );
+    lines[10] = "const a = 30_000;";
+    lines[3000] = "  return 30_000 + 1;";
+    lines[5998] = "30_000;30_000";
+    lines[5999] = "x = 30_000";
+    const source = lines.join("\n") + "\n";
+    expect(Buffer.byteLength(source)).toBeGreaterThan(128 * 1024);
+    await writeFile(path.join(root, "big.ts"), source);
+    await mkdir(path.join(root, "src", "deep"), { recursive: true });
+    await writeFile(
+      path.join(root, "src", "deep", "nested.ts"),
+      "export const needle_30_000 = 1;\n",
+    );
+
+    const result = await api.call("text_search", {
+      paths: ["big.ts"],
+      pattern: "30_000",
+    });
+    expect(result.isError, JSON.stringify(result)).not.toBeTrue();
+    const data = result.structuredContent.data;
+    expect(() => TextSearchDataSchema.parse(data)).not.toThrow();
+    expect(data.items).toEqual([
+      { path: "big.ts", line: 11, column: 11, text: "const a = 30_000;" },
+      { path: "big.ts", line: 3001, column: 10, text: "  return 30_000 + 1;" },
+      { path: "big.ts", line: 5999, column: 1, text: "30_000;30_000" },
+      { path: "big.ts", line: 5999, column: 8, text: "30_000;30_000" },
+      { path: "big.ts", line: 6000, column: 5, text: "x = 30_000" },
+    ]);
+    expect(data).toMatchObject({
+      exhaustive: true,
+      generation: null,
+      repository: null,
+      revision: null,
+      total: 5,
+      truncated: false,
+      workspace: null,
+      scan: {
+        candidates: 1,
+        eligible: 1,
+        exhaustive: true,
+        omitted: 0,
+        parsed: 1,
+        truncated: false,
+      },
+    });
+    expect(data.scan.continuation).toBeUndefined();
+    expect(JSON.parse(result.content[0]!.text)).toMatchObject({
+      total: 5,
+      truncated: false,
+    });
+
+    const nested = await api.call("text_search", {
+      paths: ["src/deep/nested.ts"],
+      pattern: "30_000",
+    });
+    expect(nested.isError, JSON.stringify(nested)).not.toBeTrue();
+    expect(nested.structuredContent.data.items).toEqual([
+      {
+        path: "src/deep/nested.ts",
+        line: 1,
+        column: 21,
+        text: "export const needle_30_000 = 1;",
+      },
+    ]);
+    const itemPath = nested.structuredContent.data.items[0]!.path;
+    expect(itemPath).not.toContain("..");
+    expect(path.isAbsolute(itemPath)).toBeFalse();
+  } finally {
+    await api.close();
+    await rm(root, { recursive: true, force: true });
+  }
+}, 30_000);
+
+test("regex mode and caseSensitive:false variants behave literally by default", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "ast-text-search-modes-"));
+  const api = harness(root);
+  try {
+    await writeFile(
+      path.join(root, "a.ts"),
+      [
+        "const Foo = 1;",
+        "const fooBar = Foo;",
+        "FOO",
+        "a.b pattern",
+        "axb pattern",
+        "",
+      ].join("\n"),
+    );
+    const inFile = { paths: ["a.ts"] };
+
+    const literal = await api.call("text_search", {
+      ...inFile,
+      pattern: "foo",
+    });
+    expect(literal.isError, JSON.stringify(literal)).not.toBeTrue();
+    expect(literal.structuredContent.data.items).toEqual([
+      { path: "a.ts", line: 2, column: 7, text: "const fooBar = Foo;" },
+    ]);
+
+    const insensitive = await api.call("text_search", {
+      ...inFile,
+      pattern: "foo",
+      caseSensitive: false,
+    });
+    expect(insensitive.structuredContent.data.items).toEqual([
+      { path: "a.ts", line: 1, column: 7, text: "const Foo = 1;" },
+      { path: "a.ts", line: 2, column: 7, text: "const fooBar = Foo;" },
+      { path: "a.ts", line: 2, column: 16, text: "const fooBar = Foo;" },
+      { path: "a.ts", line: 3, column: 1, text: "FOO" },
+    ]);
+
+    const regexInsensitive = await api.call("text_search", {
+      ...inFile,
+      pattern: "f.o",
+      regex: true,
+      caseSensitive: false,
+    });
+    expect(regexInsensitive.structuredContent.data.items).toEqual([
+      { path: "a.ts", line: 1, column: 7, text: "const Foo = 1;" },
+      { path: "a.ts", line: 2, column: 7, text: "const fooBar = Foo;" },
+      { path: "a.ts", line: 2, column: 16, text: "const fooBar = Foo;" },
+      { path: "a.ts", line: 3, column: 1, text: "FOO" },
+    ]);
+
+    const literalDot = await api.call("text_search", {
+      ...inFile,
+      pattern: "a.b",
+    });
+    expect(literalDot.structuredContent.data.items).toEqual([
+      { path: "a.ts", line: 4, column: 1, text: "a.b pattern" },
+    ]);
+
+    const regexDot = await api.call("text_search", {
+      ...inFile,
+      pattern: "a.b",
+      regex: true,
+    });
+    expect(regexDot.structuredContent.data.items).toEqual([
+      { path: "a.ts", line: 4, column: 1, text: "a.b pattern" },
+      { path: "a.ts", line: 5, column: 1, text: "axb pattern" },
+    ]);
+  } finally {
+    await api.close();
+    await rm(root, { recursive: true, force: true });
+  }
+}, 30_000);
+
+test("binary and over-cap files are omitted by reason with exhaustive:false and no throw", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "ast-text-search-omitted-"));
+  const api = harness(root);
+  try {
+    const big = path.join(root, "big.ts");
+    await writeFile(big, "const x = 30_000;\n");
+    await truncate(big, 2 * 1024 * 1024 + 1);
+    await writeFile(
+      path.join(root, "bin.dat"),
+      Buffer.concat([
+        Buffer.from([0, 1, 2, 3, 255, 254]),
+        Buffer.from("30_000"),
+        Buffer.from([0, 9, 9]),
+      ]),
+    );
+    await writeFile(
+      path.join(root, "ok.ts"),
+      "const big = 30_000;\nconst other = 1;\n",
+    );
+
+    const result = await api.call("text_search", { pattern: "30_000" });
+    expect(result.isError, JSON.stringify(result)).not.toBeTrue();
+    const data = result.structuredContent.data;
+    expect(data.items).toEqual([
+      { path: "ok.ts", line: 1, column: 13, text: "const big = 30_000;" },
+    ]);
+    expect(data).toMatchObject({
+      exhaustive: false,
+      truncated: true,
+      total: 1,
+      scan: {
+        candidates: 3,
+        eligible: 3,
+        exhaustive: false,
+        omitted: {
+          parsedFacts: 0,
+          scanLimit: 0,
+          sourceBytes: 0,
+          sourceSize: 1,
+          unreadable: 0,
+          unsupported: 1,
+        },
+        parsed: 1,
+        paths: { sourceSize: ["big.ts"], unsupported: ["bin.dat"] },
+        truncated: true,
+      },
+    });
+    expect(data.suggestedNextCall ?? "").toBeTruthy();
+  } finally {
+    await api.close();
+    await rm(root, { recursive: true, force: true });
+  }
+}, 30_000);
+
+test("invalid regex returns invalid_pattern", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "ast-text-search-invalid-"));
+  const api = harness(root);
+  try {
+    await writeFile(path.join(root, "a.ts"), "const a = 1;\n");
+    const result = await api.call("text_search", {
+      paths: ["a.ts"],
+      pattern: "[",
+      regex: true,
+    });
+    expect(result.isError).toBeTrue();
+    expect(result.structuredContent.error?.code).toBe("invalid_pattern");
+  } finally {
+    await api.close();
+    await rm(root, { recursive: true, force: true });
+  }
+}, 30_000);
+
+test("match flood truncates with a continuation that returns the remainder", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "ast-text-search-flood-"));
+  const api = harness(root);
+  try {
+    await writeFile(path.join(root, "a.ts"), "hit a1\nhit a2\nhit a3\n");
+    await writeFile(path.join(root, "b.ts"), "hit b1\nhit b2\nhit b3\n");
+
+    const first = await api.call("text_search", {
+      pattern: "hit",
+      maxMatchesTotal: 2,
+    });
+    expect(first.isError, JSON.stringify(first)).not.toBeTrue();
+    const firstData = first.structuredContent.data;
+    expect(firstData.items).toEqual([
+      { path: "a.ts", line: 1, column: 1, text: "hit a1" },
+      { path: "a.ts", line: 2, column: 1, text: "hit a2" },
+    ]);
+    expect(firstData).toMatchObject({
+      exhaustive: false,
+      total: 2,
+      truncated: true,
+    });
+    expect(firstData.scan.continuation?.cursor.length).toBeGreaterThan(0);
+    expect(firstData.scan.continuation?.remaining).toBe(2);
+
+    const second = await api.call("text_search", {
+      pattern: "hit",
+      maxMatchesTotal: 100,
+      cursor: firstData.scan.continuation?.cursor,
+    });
+    expect(second.isError, JSON.stringify(second)).not.toBeTrue();
+    const secondData = second.structuredContent.data;
+    expect(secondData.items).toEqual([
+      { path: "a.ts", line: 3, column: 1, text: "hit a3" },
+      { path: "b.ts", line: 1, column: 1, text: "hit b1" },
+      { path: "b.ts", line: 2, column: 1, text: "hit b2" },
+      { path: "b.ts", line: 3, column: 1, text: "hit b3" },
+    ]);
+    expect(secondData).toMatchObject({
+      exhaustive: true,
+      total: 4,
+      truncated: false,
+    });
+    expect(secondData.scan.continuation).toBeUndefined();
+  } finally {
+    await api.close();
+    await rm(root, { recursive: true, force: true });
+  }
+}, 30_000);
+
+test("per-file match cap pages through one file with continuation and no duplicates", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "ast-text-search-per-file-"));
+  const api = harness(root);
+  try {
+    await writeFile(
+      path.join(root, "single.ts"),
+      "hit 1\nhit 2\nhit 3\nhit 4\nhit 5\n",
+    );
+    const collected: string[] = [];
+    let cursor: string | undefined;
+    for (let page = 0; page < 5; page++) {
+      const result = await api.call("text_search", {
+        paths: ["single.ts"],
+        pattern: "hit",
+        maxMatchesPerFile: 2,
+        ...(cursor ? { cursor } : {}),
+      });
+      expect(result.isError, JSON.stringify(result)).not.toBeTrue();
+      const data = result.structuredContent.data;
+      collected.push(...data.items.map((item) => item.text));
+      if (!data.scan.continuation) {
+        expect(data).toMatchObject({ exhaustive: true, truncated: false });
+        break;
+      }
+      expect(data).toMatchObject({ exhaustive: false, truncated: true });
+      cursor = data.scan.continuation.cursor;
+      if (page === 4) throw new Error("continuation paging did not terminate");
+    }
+    expect(collected).toEqual(["hit 1", "hit 2", "hit 3", "hit 4", "hit 5"]);
+  } finally {
+    await api.close();
+    await rm(root, { recursive: true, force: true });
+  }
+}, 30_000);
+
+test("scan_limit windows continue over the remaining candidates", async () => {
+  const root = await mkdtemp(
+    path.join(tmpdir(), "ast-text-search-scan-limit-"),
+  );
+  const api = harness(root);
+  try {
+    for (const name of ["m1.ts", "m2.ts", "m3.ts"])
+      await writeFile(path.join(root, name), "hit\n");
+    const first = await api.call("text_search", {
+      pattern: "hit",
+      scan_limit: 2,
+    });
+    expect(first.isError, JSON.stringify(first)).not.toBeTrue();
+    const firstData = first.structuredContent.data;
+    expect(firstData.items.map((item) => item.path)).toEqual([
+      "m1.ts",
+      "m2.ts",
+    ]);
+    expect(firstData).toMatchObject({
+      exhaustive: false,
+      truncated: true,
+      scan: {
+        parsed: 2,
+        omitted: { scanLimit: 1 },
+        continuation: { remaining: 1 },
+      },
+    });
+    const second = await api.call("text_search", {
+      pattern: "hit",
+      scan_limit: 2,
+      cursor: firstData.scan.continuation?.cursor,
+    });
+    expect(second.isError, JSON.stringify(second)).not.toBeTrue();
+    expect(
+      second.structuredContent.data.items.map((item) => item.path),
+    ).toEqual(["m3.ts"]);
+    expect(second.structuredContent.data).toMatchObject({
+      exhaustive: true,
+      truncated: false,
+    });
+  } finally {
+    await api.close();
+    await rm(root, { recursive: true, force: true });
+  }
+}, 30_000);

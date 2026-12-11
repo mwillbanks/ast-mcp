@@ -379,6 +379,31 @@ const IndexDataSchema = z.union([
   }),
 ]);
 
+const TextSearchItemSchema = z
+  .object({
+    column: z.number().int().positive(),
+    line: z.number().int().positive(),
+    path: z.string().min(1),
+    text: z.string(),
+  })
+  .strict();
+
+export const TextSearchDataSchema = z
+  .object({
+    exhaustive: z.boolean(),
+    generation: GenerationIdSchema.nullable(),
+    indexRefreshPending: z.literal(true).optional(),
+    items: z.array(TextSearchItemSchema),
+    repository: RepositoryIdSchema.nullable(),
+    revision: RevisionIdSchema.nullable(),
+    scan: ScanCoverageSchema,
+    suggestedNextCall: z.string().min(1).optional(),
+    total: NonNegativeIntegerSchema,
+    truncated: z.boolean(),
+    workspace: WorkspaceIdSchema.nullable(),
+  })
+  .strict();
+
 function intelligenceOutput(data: z.ZodType) {
   return toolOutputSchema.extend({ data: data.optional() });
 }
@@ -392,4 +417,5 @@ export const IntelligenceOutputSchemas = Object.freeze({
   index: intelligenceOutput(IndexDataSchema),
   indexStatus: intelligenceOutput(StatusDataSchema),
   retrieve: intelligenceOutput(RetrieveDataSchema),
+  textSearch: intelligenceOutput(TextSearchDataSchema),
 });

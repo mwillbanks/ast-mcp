@@ -13,6 +13,7 @@ import registerIntelligenceTools, {
   type IntelligenceToolService,
 } from "./intelligence";
 import registerLifecycleTools from "./lifecycle";
+import registerTextSearchTools from "./text-search";
 
 export default function (
   server: McpServer,
@@ -43,6 +44,7 @@ export default function (
     execute,
     services.nativeAdmission,
   );
+  registerTextSearchTools(server, execute);
   registerConfigurationTools(server, execute);
   registerDiagnosticTools(server, {
     ...services.diagnostics,
