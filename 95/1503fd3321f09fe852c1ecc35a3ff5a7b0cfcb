@@ -1,0 +1,30 @@
+scripts/benchmark/benchmark-file-operations.ts
+  h_0d88d2d82561a7 520-522,534,537-538,540-542
+src/runtime/file-read.ts
+  h_0d88d2d82561a7 122-147,151-153,158,161-172,603-616,629-633,997,1003-1006
+src/tools/files.ts
+  h_0d88d2d82561a7 125,161,197
+tests/integration/configuration-workspace-identity.test.ts
+  h_0d88d2d82561a7 162-165,434-437
+tests/intelligence/workspace/revisions.test.ts
+  h_0d88d2d82561a7 112-115
+tests/runtime/file-read-cancellation.test.ts
+  h_0d88d2d82561a7 157,160,173,176,193-200
+tests/runtime/file-read-modes.test.ts
+  h_0d88d2d82561a7 155-160,181-184
+tests/runtime/file-read.test.ts
+  h_0d88d2d82561a7 51-59,62-70,162-167,206-281
+tests/tools/files.test.ts
+  h_0d88d2d82561a7 191-195
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "951503fd3321f09fe852c1ecc35a3ff5a7b0cfcb",
+  "prompts": {},
+  "humans": {
+    "h_0d88d2d82561a7": {
+      "author": "Mike Willbanks <me@mike.engineer>"
+    }
+  }
+}
