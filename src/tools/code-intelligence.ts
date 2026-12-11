@@ -33,6 +33,7 @@ import {
   type WorkspaceHandle,
 } from "../intelligence/workspace/index.ts";
 import { detectAstLanguage } from "../patch/languages";
+import { displayPath } from "../runtime/display-path.ts";
 import { nestedWorktreeFilter } from "../runtime/git-worktrees.ts";
 import { assertReadableTree } from "../runtime/path-policy";
 import { resolveIntelligencePath } from "../runtime/paths";
@@ -263,28 +264,7 @@ function relative(root: string, file: string): string {
   return path.relative(root, file).split(path.sep).join("/");
 }
 
-/**
- * Display-only path: repo-relative POSIX inside `checkoutRoot`, else
- * root-relative POSIX inside `root`, else the absolute file. Never `../`.
- */
-export function displayPath(
-  root: string,
-  file: string,
-  checkoutRoot?: string,
-): string {
-  for (const base of [checkoutRoot, root]) {
-    if (!base) continue;
-    const candidate = relative(base, file);
-    if (
-      candidate &&
-      candidate !== ".." &&
-      !candidate.startsWith("../") &&
-      !path.isAbsolute(candidate)
-    )
-      return candidate;
-  }
-  return file.split(path.sep).join("/");
-}
+export { displayPath };
 
 // The compute worker emits result paths via `relative(root, ...)`; rewrite
 // only its display fields here so internal paths and graph resolution in the

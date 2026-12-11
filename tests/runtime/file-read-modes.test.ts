@@ -1,9 +1,10 @@
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 
 import { currentConfig, withConfig } from "../../src/config";
+import { ParserWorkerPool } from "../../src/intelligence/parser";
 import {
   WorkspaceRegistry,
   withWorkspaceContext,
@@ -178,5 +179,53 @@ test("historical reads and hashes use committed bytes after the working file cha
     });
   } finally {
     await rm(root, { force: true, recursive: true });
+  }
+});
+
+test("explicit text reads honor the configured read-mode gate without inspection", async () => {
+  const excluded = await mkdtemp(path.join(os.tmpdir(), "ast-mcp-read-gate-"));
+  const allowed = await mkdtemp(path.join(os.tmpdir(), "ast-mcp-read-lean-"));
+  try {
+    const excludedFile = path.join(excluded, "value.ts");
+    const allowedFile = path.join(allowed, "value.ts");
+    const content = "export const value = 1;\n";
+    await Promise.all([
+      writeFile(excludedFile, content),
+      writeFile(allowedFile, content),
+      writeFile(
+        path.join(excluded, "ast-mcp.toml"),
+        ["version = 2", "", "[files.read]", 'modes = ["ast"]', ""].join("\n"),
+      ),
+    ]);
+    const parse = spyOn(ParserWorkerPool.prototype, "parse");
+    try {
+      await withConfig(hermeticConfig(excluded), async () => {
+        await expect(
+          readFileSafely({ filePath: excludedFile, mode: "text" }),
+        ).rejects.toMatchObject({
+          code: "read_mode_unavailable",
+          retryable: true,
+          suggestedNextCall: "file_capabilities",
+        });
+      });
+      expect(parse).not.toHaveBeenCalled();
+      await withConfig(hermeticConfig(allowed), async () => {
+        const lean = await readFileSafely({
+          filePath: allowedFile,
+          mode: "text",
+        });
+        expect(lean.resolvedMode).toBe("text");
+        expect(lean.content).toBe(content);
+        expect("capabilities" in lean).toBeFalse();
+      });
+      expect(parse).not.toHaveBeenCalled();
+    } finally {
+      parse.mockRestore();
+    }
+  } finally {
+    await Promise.all([
+      rm(excluded, { force: true, recursive: true }),
+      rm(allowed, { force: true, recursive: true }),
+    ]);
   }
 });

@@ -12,7 +12,7 @@ import {
   currentWorkspace,
   readGitRevisionFile,
 } from "../intelligence/workspace/index.ts";
-import { displayPath } from "../tools/code-intelligence.ts";
+import { displayPath } from "./display-path";
 import {
   parseStructuredDocument,
   selectDocumentValues,
@@ -363,6 +363,30 @@ function assertReadMode(
   );
 }
 
+// Lean explicit-text reads skip capability inspection, but the
+// configured read-mode gate still applies.
+function assertTextModeEnabled(
+  resolved: string,
+  modes: Array<"ast" | "text">,
+): void {
+  if (modes.includes("text")) return;
+  throw Object.assign(
+    new Error(
+      `file_read mode 'text' is unavailable for ${resolved}; available modes: ${modes.join(", ") || "none"}`,
+    ),
+    {
+      code: "read_mode_unavailable",
+      details: {
+        availableModes: modes,
+        requestedMode: "text",
+        resolvedMode: "text",
+      },
+      retryable: true,
+      suggestedNextCall: "file_capabilities",
+    },
+  );
+}
+
 async function readDocumentAst(
   resolved: string,
   size: number,
@@ -559,6 +583,8 @@ async function readFileWithSignal(
     : "text";
   if (capabilities)
     assertReadMode(resolved, requestedMode, resolvedMode, capabilities);
+  else
+    assertTextModeEnabled(resolved, (await currentConfig()).files.read.modes);
   const workspace = currentWorkspace();
   const displayFilePath = workspace
     ? displayPath(workspace.checkoutRoot, resolved, workspace.checkoutRoot)
