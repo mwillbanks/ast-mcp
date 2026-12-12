@@ -129,7 +129,7 @@ for (const kind of ["read", "capabilities"] as const)
       const options = { timeoutMs: 1000 };
       const operation =
         kind === "read"
-          ? readFilesSafely([{ filePath, mode: "text" }], options)
+          ? readFilesSafely([{ filePath, mode: "auto" }], options)
           : inspectWorkspaceFileCapabilitiesSafely([filePath], options);
       const signal = await Promise.race([
         started.promise,
@@ -143,7 +143,7 @@ for (const kind of ["read", "capabilities"] as const)
       await expect(operation).rejects.toMatchObject({ code: "timeout" });
       expect(signal.aborted).toBe(true);
       expect(parse).toHaveBeenCalledTimes(1);
-      expect(close).toHaveBeenCalledTimes(1);
+      expect(close).not.toHaveBeenCalled();
     } finally {
       parse.mockRestore();
       close.mockRestore();
@@ -154,9 +154,10 @@ test("oversized sources keep bounded text reads without parser jobs", async () =
   const filePath = await fixture("ts", "//" + "x".repeat(2 * 1024 * 1024));
   const parse = spyOn(ParserWorkerPool.prototype, "parse");
   try {
-    const [result] = await readFilesSafely([
-      { filePath, mode: "auto", maxBytes: 100 },
+    const [outcome] = await readFilesSafely([
+      { filePath, includeCapabilities: true, mode: "auto", maxBytes: 100 },
     ]);
+    const result = outcome?.status === "fulfilled" ? outcome.value : undefined;
     expect(result?.resolvedMode).toBe("text");
     expect(result?.capabilities?.parseStatus).toBe("unsupported");
     expect(result?.truncated).toBe(true);
@@ -169,9 +170,10 @@ test("oversized sources keep bounded text reads without parser jobs", async () =
 for (const extension of ["json", "yaml"])
   test(`oversized ${extension} documents retain bounded text reads`, async () => {
     const filePath = await fixture(extension, "x".repeat(1024 * 1024 + 1));
-    const [result] = await readFilesSafely([
-      { filePath, mode: "auto", maxBytes: 100 },
+    const [outcome] = await readFilesSafely([
+      { filePath, includeCapabilities: true, mode: "auto", maxBytes: 100 },
     ]);
+    const result = outcome?.status === "fulfilled" ? outcome.value : undefined;
     expect(result?.resolvedMode).toBe("text");
     expect(result?.capabilities?.parseStatus).toBe("unsupported");
     expect(result?.truncated).toBe(true);
@@ -188,9 +190,18 @@ test("parser infrastructure failures remain observable", async () => {
     failure,
   );
   try {
-    await expect(readFilesSafely([{ filePath, mode: "text" }])).rejects.toBe(
-      failure,
-    );
+    await expect(
+      readFilesSafely([{ filePath, mode: "auto" }]),
+    ).resolves.toEqual([
+      {
+        status: "rejected",
+        error: {
+          code: "worker-error",
+          message: "Worker failed",
+          retryable: true,
+        },
+      },
+    ]);
   } finally {
     parse.mockRestore();
   }
@@ -212,6 +223,30 @@ test("pre-cancelled batches never open streams", async () => {
     ])
       await expect(operation()).rejects.toBe(failure);
     expect(stalled.streams).toHaveLength(0);
+  } finally {
+    stalled.restore();
+  }
+});
+
+test("match-lines scan cancels a stalled stream on abort", async () => {
+  const filePath = await fixture("txt", "needle\n".repeat(10));
+  const stalled = stalledStream();
+  try {
+    const controller = new AbortController();
+    const operation = readFilesSafely(
+      [{ filePath, mode: "text", match: { pattern: "needle" } }],
+      { signal: controller.signal },
+    );
+    const stream = await Promise.race([
+      stalled.opened,
+      operation.then(() => {
+        throw new Error("Match scan completed before opening its stream");
+      }),
+    ]);
+    controller.abort();
+    await expect(operation).rejects.toMatchObject({ name: "AbortError" });
+    await flushMicrotasks();
+    expect(stream.destroyed).toBe(true);
   } finally {
     stalled.restore();
   }

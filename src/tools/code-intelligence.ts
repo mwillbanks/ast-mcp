@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import path from "node:path";
 
 import type { McpServer } from "@modelcontextprotocol/server";
@@ -33,6 +34,7 @@ import {
   type WorkspaceHandle,
 } from "../intelligence/workspace/index.ts";
 import { detectAstLanguage } from "../patch/languages";
+import { displayPath } from "../runtime/display-path.ts";
 import { nestedWorktreeFilter } from "../runtime/git-worktrees.ts";
 import { assertReadableTree } from "../runtime/path-policy";
 import { resolveIntelligencePath } from "../runtime/paths";
@@ -73,6 +75,7 @@ const TOOL_NAMES = [
 const inputSchema = z
   .object({
     budget: z.number().int().positive().max(1_000_000).optional(),
+    cursor: z.string().min(1).max(8_192).optional(),
     depth: z.number().int().positive().max(32).optional(),
     detail: z.enum(["names", "signatures", "full"]).optional(),
     direct: z.boolean().optional(),
@@ -110,6 +113,18 @@ const inputSchema = z
 
 export type ToolInput = z.infer<typeof inputSchema>;
 export type ToolName = (typeof TOOL_NAMES)[number];
+
+// Only per-file unionable tools may resume a scan by cursor; a tail-window
+// follow-up would not continue a transitive graph computation.
+const CONTINUATION_TOOLS = new Set<ToolName>([
+  "digest",
+  "find_related",
+  "map",
+  "run",
+  "search",
+  "show",
+  "surface",
+]);
 
 function schemaFor(name: ToolName) {
   const selection = [
@@ -155,6 +170,9 @@ function schemaFor(name: ToolName) {
     name === "squeeze"
       ? [...output, ...specific[name]]
       : [...selection, ...output, ...specific[name]];
+  // Only continuation tools may resume by cursor; advertising it elsewhere
+  // would promise a paging parameter the runtime rejects.
+  if (CONTINUATION_TOOLS.has(name)) fields.push("cursor");
   if (name === "impact") {
     fields.splice(fields.indexOf("file"), 1);
     fields.splice(fields.indexOf("path"), 1);
@@ -214,18 +232,20 @@ function toolDescription(name: (typeof TOOL_NAMES)[number]): string {
     implements: "Returns native inheritance and implementation relationships.",
     map: "Returns native AST symbols, imports, and diagnostics by file.",
     read_symbols:
-      "Returns definitions and direct callers in request order. Incomplete scans cannot establish missing symbols. If details do not fit, returns compact truncated outcomes or rejects a budget that cannot fit all outcomes.",
+      "Returns definitions and direct callers in request order; incomplete scan is not proof of absence. Too-small budget may reject.",
     reverse_deps: "Returns native reverse import dependencies for a file.",
-    run: "Finds native structural AST matches and previews rewrites; write=true is disabled; commit through file_patch.",
+    run: "Finds structural AST matches, previews rewrites; write=true is disabled; commit through file_patch.",
     search: "Searches native AST symbols and source text.",
     show: "Returns native AST source for selected symbols.",
     squeeze: "Compacts repetitive text into a bounded payload.",
     surface: "Returns exported native AST symbols.",
     trace: "Returns a bounded native call trace.",
   };
-  return name === "squeeze"
-    ? descriptions[name]
-    : `${descriptions[name]} Bulk budget omissions return incomplete, truncated coverage with bounded reasons and paths; narrow scope before treating absent results as complete.`;
+  if (name === "squeeze") return descriptions[name];
+  const suffix = CONTINUATION_TOOLS.has(name)
+    ? " Incomplete/truncated on bulk omissions; narrow scope or retry with top-level cursor."
+    : " Incomplete/truncated on bulk omissions; narrow scope.";
+  return `${descriptions[name]}${suffix}`;
 }
 
 async function requestRoot(input: ToolInput): Promise<string> {
@@ -246,6 +266,58 @@ async function requestRoot(input: ToolInput): Promise<string> {
 
 function relative(root: string, file: string): string {
   return path.relative(root, file).split(path.sep).join("/");
+}
+
+export { displayPath };
+
+// The compute worker emits result paths via `relative(root, ...)`; rewrite
+// only its display fields here so internal paths and graph resolution in the
+// worker stay untouched.
+export function displayResultPaths(
+  payload: unknown,
+  replacements: ReadonlyMap<string, string>,
+): unknown {
+  if (replacements.size === 0) return payload;
+  const rewrite = (value: unknown): unknown => {
+    if (typeof value === "string")
+      return value
+        .split(" -> ")
+        .map((part) => replacements.get(part) ?? part)
+        .join(" -> ");
+    if (Array.isArray(value)) {
+      let changed = false;
+      const next = value.map((entry) => {
+        const rewritten = rewrite(entry);
+        if (rewritten !== entry) changed = true;
+        return rewritten;
+      });
+      return changed ? next : value;
+    }
+    if (value && typeof value === "object") {
+      let changed = false;
+      const entries = Object.entries(value).map(([key, entry]) => {
+        if (
+          typeof entry === "string" &&
+          (key === "path" || key === "from" || key === "to")
+        ) {
+          const replacement = replacements.get(entry);
+          if (replacement !== undefined) {
+            if (replacement !== entry) changed = true;
+            return [key, replacement];
+          }
+        }
+        const rewritten =
+          Array.isArray(entry) || (entry && typeof entry === "object")
+            ? rewrite(entry)
+            : entry;
+        if (rewritten !== entry) changed = true;
+        return [key, rewritten];
+      });
+      return changed ? Object.fromEntries(entries) : value;
+    }
+    return value;
+  };
+  return rewrite(payload);
 }
 
 async function boundedGitInventory(
@@ -499,6 +571,18 @@ async function requestedFiles(
   return files.sort();
 }
 
+/** Shared candidate inventory for live scans: request root plus requested files. */
+export async function resolveScanCandidates(
+  input: ToolInput,
+  signal?: AbortSignal,
+): Promise<{ files: string[]; root: string }> {
+  throwIfAborted(signal);
+  const root = await requestRoot(input);
+  const files = await requestedFiles(input, root, signal);
+  throwIfAborted(signal);
+  return { files, root };
+}
+
 type BudgetOmission = "sourceSize" | "sourceBytes" | "parsedFacts";
 type ScanOmissions = {
   scanLimit: number;
@@ -506,8 +590,10 @@ type ScanOmissions = {
   unsupported: number;
 } & Record<BudgetOmission, number>;
 
-type ScanCoverage = {
+export type ScanCoverage = {
   candidates: number;
+  // Internal carrier only: compactScan strips this; results expose just the top-level cursor.
+  continuation?: { cursor: string };
   eligible: number;
   exhaustive: boolean;
   omittedPaths: {
@@ -524,9 +610,84 @@ type ScanCoverage = {
   truncated: boolean;
 };
 
-const MAX_OMITTED_PATHS = 20;
+export const MAX_OMITTED_PATHS = 20;
 
-async function sourceFor(
+function invalidScanCursor(): Error {
+  return Object.assign(new Error("Invalid scan continuation cursor"), {
+    code: "invalid_scan_cursor",
+    retryable: false,
+    suggestedNextCall: "Retry without cursor",
+  });
+}
+
+/**
+ * Opaque scan cursor: base64url JSON {v:2, fp, nextPath}. `fp` binds the
+ * cursor to the scan that minted it; `nextPath` is looked up in the current
+ * eligible list instead of trusting a bare offset.
+ */
+export type ScanCursor = { v: 2; fp: string; nextPath: string };
+
+export function encodeScanCursor(fp: string, nextPath: string): string {
+  const cursor: ScanCursor = { v: 2, fp, nextPath };
+  return Buffer.from(JSON.stringify(cursor)).toString("base64url");
+}
+
+export function decodeScanCursor(cursor: string): ScanCursor {
+  try {
+    const value: unknown = JSON.parse(
+      Buffer.from(cursor, "base64url").toString(),
+    );
+    if (
+      !value ||
+      typeof value !== "object" ||
+      (value as { v?: unknown }).v !== 2 ||
+      typeof (value as { fp?: unknown }).fp !== "string" ||
+      !(value as { fp: string }).fp ||
+      typeof (value as { nextPath?: unknown }).nextPath !== "string" ||
+      !(value as { nextPath: string }).nextPath
+    )
+      throw invalidScanCursor();
+    const { fp, nextPath } = value as ScanCursor;
+    return { v: 2, fp, nextPath };
+  } catch (error) {
+    throw (error as { code?: string })?.code === "invalid_scan_cursor"
+      ? error
+      : invalidScanCursor();
+  }
+}
+
+function scanFingerprint(
+  name: ToolName,
+  input: ToolInput,
+  root: string,
+  workspace: WorkspaceHandle | undefined,
+  projectRoot: string,
+): string {
+  return createHash("sha256")
+    .update(
+      JSON.stringify([
+        name,
+        explicitPaths(input),
+        input.paths ?? null,
+        input.glob ?? null,
+        input.root ?? root,
+        input.lang ?? null,
+        input.languages ?? null,
+        workspace?.workspaceId ?? workspace?.checkoutRoot ?? projectRoot,
+        workspace?.selectedRevision.revisionId ??
+          workspace?.selectedRevision.selector ??
+          null,
+        input.query ?? null,
+        input.target ?? null,
+        input.pattern ?? null,
+        input.symbols ?? null,
+      ]),
+    )
+    .digest("hex")
+    .slice(0, 16);
+}
+
+export async function sourceFor(
   filePath: string,
   workspace: WorkspaceHandle | undefined,
   signal?: AbortSignal,
@@ -573,7 +734,7 @@ function abortError(signal: AbortSignal): Error {
   });
 }
 
-function throwIfAborted(signal?: AbortSignal): void {
+export function throwIfAborted(signal?: AbortSignal): void {
   if (signal?.aborted) throw abortError(signal);
 }
 
@@ -581,7 +742,7 @@ const LANGUAGE_EXTENSIONS = LANGUAGE_CAPABILITY_CATALOG.flatMap((entry) =>
   entry.extensions.map((extension) => ({ entry, extension })),
 ).sort((left, right) => right.extension.length - left.extension.length);
 
-function catalogLanguage(
+export function catalogLanguage(
   filePath: string,
   requested?: string,
 ): ParserLanguageId | null {
@@ -606,8 +767,12 @@ async function loadFiles(
   input: ToolInput,
   signal: AbortSignal,
   cpu: RequestCpu,
+  name: ToolName,
 ): Promise<{ files: NativeFile[]; root: string; scan: ScanCoverage }> {
   throwIfAborted(signal);
+  // Only continuation tools may resume by cursor; a hand-supplied cursor on
+  // a transitive tool would window the scan and misreport tail-only coverage.
+  if (input.cursor && !CONTINUATION_TOOLS.has(name)) throw invalidScanCursor();
   const explicit = explicitPaths(input);
   const exactCandidate = !input.glob && explicit.length === 1;
   // Start a dedicated worker during inventory for known broad scans.
@@ -637,13 +802,29 @@ async function loadFiles(
       (!allowedLanguages || allowedLanguages.has(language as string))
     )
       eligible.push({ language: language as ParserLanguageId, path: filePath });
-    else unsupported.push(relative(root, filePath));
+    else unsupported.push(displayPath(root, filePath, workspace?.checkoutRoot));
+  }
+  const fingerprint = scanFingerprint(
+    name,
+    input,
+    root,
+    workspace,
+    config.projectRoot,
+  );
+  let scanStart = 0;
+  if (input.cursor) {
+    const decoded = decodeScanCursor(input.cursor);
+    if (decoded.fp !== fingerprint) throw invalidScanCursor();
+    scanStart = eligible.findIndex(
+      (item) => relative(root, item.path) === decoded.nextPath,
+    );
+    if (scanStart < 0) throw invalidScanCursor();
   }
   const scanLimit = input.scan_limit ?? 500;
-  const selectedEligible = eligible.slice(0, scanLimit);
+  const selectedEligible = eligible.slice(scanStart, scanStart + scanLimit);
   const limited = eligible
-    .slice(scanLimit)
-    .map((item) => relative(root, item.path));
+    .slice(scanStart + scanLimit)
+    .map((item) => displayPath(root, item.path, workspace?.checkoutRoot));
   const files: NativeFile[] = [];
   const unreadable: string[] = [];
   const budgetPaths: Record<BudgetOmission, string[]> = {
@@ -671,53 +852,168 @@ async function loadFiles(
   if (packs) cpu.useNativePacks(packs);
   if (exactFile) cpu.enableReuse();
   let sourceBytes = 0;
-  for (const [index, item] of selectedEligible.entries()) {
-    throwIfAborted(signal);
-    let budgetReason: BudgetOmission = "sourceSize";
-    try {
-      if (
-        (!workspace ||
-          workspace.selectedRevision.selector.kind === "working") &&
-        (await Bun.file(item.path).stat()).size > MAX_SOURCE_BYTES
-      )
-        throw capacityError("Source exceeds the parser byte limit");
-      const remainingBytes = MAX_REQUEST_BYTES - sourceBytes;
-      if (remainingBytes < MAX_SOURCE_BYTES) budgetReason = "sourceBytes";
-      const source = await sourceFor(
-        item.path,
-        workspace,
-        signal,
-        Math.min(MAX_SOURCE_BYTES, remainingBytes),
-      );
-      sourceBytes += Buffer.byteLength(source);
+  let transferredBytes = 0;
+  let stoppedAt: number | undefined;
+  const concurrency = exactFile ? 1 : 4;
+  const extraCpus: RequestCpu[] = [];
+  if (!exactFile) {
+    for (let slot = 1; slot < concurrency; slot++) {
+      const extra = new RequestCpu(signal);
+      if (packs) extra.useNativePacks(packs);
+      extraCpus.push(extra);
+    }
+  }
+  const cpus = [cpu, ...extraCpus];
+  const displayFor = (entry: { path: string }) =>
+    displayPath(root, entry.path, workspace?.checkoutRoot);
+  type ChunkOutcome =
+    | { state: "error"; error: unknown }
+    | {
+        state: "ok";
+        source: string;
+        facts: NativeFile["facts"];
+        transferred: number;
+      }
+    | { state: "parse-capacity"; source: string; transferred: number }
+    | { state: "parse-error"; source: string; error: unknown }
+    | { state: "source-too-large" }
+    | { state: "stat-too-large" };
+  try {
+    for (
+      let chunkStart = 0;
+      chunkStart < selectedEligible.length && stoppedAt === undefined;
+      chunkStart += concurrency
+    ) {
       throwIfAborted(signal);
-      budgetReason = "parsedFacts";
-      const facts = await cpu.parse(item.language, source, cacheScope);
-      files.push({ facts, path: item.path, source });
-      // The parser's node cap also produces incomplete facts.
-      if (facts.partial)
-        budgetPaths.parsedFacts.push(relative(root, item.path));
-    } catch (error) {
-      if (signal.aborted) throw abortError(signal);
-      if (
-        (error as { code?: string })?.code === "intelligence_budget_exceeded"
-      ) {
-        if (exactFile) throw error;
-        if (budgetReason === "sourceSize") {
-          budgetPaths.sourceSize.push(relative(root, item.path));
+      const chunk = selectedEligible.slice(
+        chunkStart,
+        chunkStart + concurrency,
+      );
+      // Reads and parses run concurrently within the chunk on separate
+      // single-job workers (the worker protocol has no job id, so one
+      // worker still handles exactly one job at a time). Outcomes are
+      // charged and emitted below in scan order.
+      const outcomes = await Promise.all(
+        chunk.map(async (item, slot): Promise<ChunkOutcome> => {
+          const workerCpu = cpus[slot % cpus.length]!;
+          try {
+            if (
+              (!workspace ||
+                workspace.selectedRevision.selector.kind === "working") &&
+              (await Bun.file(item.path).stat()).size > MAX_SOURCE_BYTES
+            )
+              return { state: "stat-too-large" };
+            let source: string;
+            try {
+              source = await sourceFor(
+                item.path,
+                workspace,
+                signal,
+                MAX_SOURCE_BYTES,
+              );
+            } catch (error) {
+              if (
+                (error as { code?: string })?.code ===
+                "intelligence_budget_exceeded"
+              )
+                return { state: "source-too-large" };
+              throw error;
+            }
+            const before = workerCpu.transferredBytes;
+            try {
+              const facts = await workerCpu.parse(
+                item.language,
+                source,
+                cacheScope,
+                exactFile,
+              );
+              return {
+                state: "ok",
+                source,
+                facts,
+                transferred: workerCpu.transferredBytes - before,
+              };
+            } catch (error) {
+              if (
+                (error as { code?: string })?.code ===
+                "intelligence_budget_exceeded"
+              )
+                return {
+                  state: "parse-capacity",
+                  source,
+                  transferred: workerCpu.transferredBytes - before,
+                };
+              return { state: "parse-error", source, error };
+            }
+          } catch (error) {
+            return { state: "error", error };
+          }
+        }),
+      );
+      throwIfAborted(signal);
+      for (const [slot, outcome] of outcomes.entries()) {
+        const index = chunkStart + slot;
+        const item = chunk[slot]!;
+        const remainingBytes = MAX_REQUEST_BYTES - sourceBytes;
+        if (outcome.state === "stat-too-large") {
+          budgetPaths.sourceSize.push(displayFor(item));
           continue;
         }
-        // Stop at aggregate exhaustion. Report every remaining candidate without
-        // reading or parsing it, so resource use stays bounded and deterministic.
-        budgetPaths[budgetReason].push(
-          ...selectedEligible
-            .slice(index)
-            .map((entry) => relative(root, entry.path)),
-        );
-        break;
+        if (outcome.state === "source-too-large") {
+          if (remainingBytes >= MAX_SOURCE_BYTES) {
+            budgetPaths.sourceSize.push(displayFor(item));
+            continue;
+          }
+          budgetPaths.sourceBytes.push(
+            ...selectedEligible.slice(index).map(displayFor),
+          );
+          stoppedAt = scanStart + index;
+          break;
+        }
+        if (outcome.state === "error") {
+          unreadable.push(displayFor(item));
+          continue;
+        }
+        const sourceByteLength = Buffer.byteLength(outcome.source);
+        if (sourceByteLength > remainingBytes) {
+          budgetPaths.sourceBytes.push(
+            ...selectedEligible.slice(index).map(displayFor),
+          );
+          stoppedAt = scanStart + index;
+          break;
+        }
+        sourceBytes += sourceByteLength;
+        if (outcome.state === "parse-error") {
+          unreadable.push(displayFor(item));
+          continue;
+        }
+        if (outcome.state === "parse-capacity") {
+          budgetPaths.parsedFacts.push(
+            ...selectedEligible.slice(index).map(displayFor),
+          );
+          stoppedAt = scanStart + index;
+          break;
+        }
+        transferredBytes += outcome.transferred;
+        if (transferredBytes > MAX_REQUEST_BYTES) {
+          budgetPaths.parsedFacts.push(
+            ...selectedEligible.slice(index).map(displayFor),
+          );
+          stoppedAt = scanStart + index;
+          break;
+        }
+        files.push({
+          facts: outcome.facts,
+          path: item.path,
+          source: outcome.source,
+        });
+        // The parser node cap also produces incomplete facts.
+        if (outcome.facts.partial)
+          budgetPaths.parsedFacts.push(displayFor(item));
       }
-      unreadable.push(relative(root, item.path));
     }
+  } finally {
+    for (const extra of extraCpus) extra.close();
   }
   const omittedPaths = {
     scanLimit: limited,
@@ -735,11 +1031,26 @@ async function loadFiles(
     limited.length > 0 ||
     unreadable.length > 0 ||
     Object.values(budgetPaths).some((paths) => paths.length > 0);
+  const attemptedEnd = stoppedAt ?? scanStart + selectedEligible.length;
+  // No continuation without progress in this window: a cursor at scanStart
+  // would deterministically re-fail on the same first file.
+  const continuation =
+    CONTINUATION_TOOLS.has(name) &&
+    attemptedEnd > scanStart &&
+    attemptedEnd < eligible.length
+      ? {
+          cursor: encodeScanCursor(
+            fingerprint,
+            relative(root, eligible[attemptedEnd]!.path),
+          ),
+        }
+      : undefined;
   return {
     files,
     root,
     scan: {
       candidates: selected.length,
+      ...(continuation ? { continuation } : {}),
       eligible: eligible.length,
       exhaustive: !incomplete,
       omissions,
@@ -860,22 +1171,45 @@ function compactScan(scan: ScanCoverage) {
   };
 }
 
-async function withScopeMetadata(
+// `exhaustive` here is page-local: it describes this window only. Following
+// the continuation chain to the final page covers the whole scan iff no page
+// was output-truncated — guaranteed by suppressing continuation emission
+// below when resultOmissions > 0, plus the scan fingerprint on each cursor.
+export async function withScopeMetadata(
   payload: Record<string, unknown>,
   scan: ScanCoverage,
   resultOmissions = 0,
 ): Promise<Record<string, unknown>> {
   const workspace = currentWorkspace();
+  const exhaustive =
+    scan.exhaustive && resultOmissions === 0 && payload.truncated !== true;
+  const truncated =
+    scan.truncated || payload.truncated === true || resultOmissions > 0;
+  // A cursor resumes at the next file, not the next result: if this page's
+  // own output was cut by the result limit, following it would silently drop
+  // items lost inside this page, so do not present it as completing the scan.
+  const effectiveScan =
+    resultOmissions > 0 && scan.continuation
+      ? { ...scan, continuation: undefined }
+      : scan;
   return {
     ...payload,
-    exhaustive:
-      scan.exhaustive && resultOmissions === 0 && payload.truncated !== true,
+    ...(effectiveScan.continuation
+      ? { cursor: effectiveScan.continuation.cursor }
+      : {}),
+    exhaustive,
     ...(await generationFor(workspace)),
     repository: workspace?.repositoryId ?? null,
     revision: workspace?.selectedRevision.revisionId ?? null,
-    scan: compactScan(scan),
-    truncated:
-      scan.truncated || payload.truncated === true || resultOmissions > 0,
+    scan: compactScan(effectiveScan),
+    ...(exhaustive
+      ? {}
+      : {
+          suggestedNextCall: effectiveScan.continuation
+            ? "Retry with cursor"
+            : "Retry with narrower paths, glob, or scan_limit",
+        }),
+    truncated,
     workspace:
       workspace?.selectionWorkspaceId ?? workspace?.workspaceId ?? null,
   };
@@ -1079,6 +1413,7 @@ class RequestCpu {
     languageId: ParserLanguageId,
     source: string,
     cacheScope?: string,
+    partialOnBudget = false,
   ): Promise<NativeFile["facts"]> {
     throwIfAborted(this.signal);
     const key =
@@ -1103,6 +1438,7 @@ class RequestCpu {
       kind: "parse",
       languageId,
       source,
+      ...(partialOnBudget ? { partialOnBudget: true } : {}),
     });
     if (key !== undefined)
       parsedFacts.set(key, value, this.transferredBytes - before);
@@ -1231,6 +1567,7 @@ async function executeNative(
           scanInput,
           signal,
           cpu as RequestCpu,
+          name,
         );
         state.scan = scan;
         const aliases = graphOperation
@@ -1241,7 +1578,7 @@ async function executeNative(
               cpu as RequestCpu,
             )
           : [];
-        return await (cpu as RequestCpu).run({
+        const payload = await (cpu as RequestCpu).run({
           kind: "compute",
           name,
           input,
@@ -1250,6 +1587,19 @@ async function executeNative(
           aliases,
           scanExhaustive: scan.exhaustive,
         });
+        const checkoutRoot = currentWorkspace()?.checkoutRoot;
+        const replacements = new Map(
+          files
+            .map(
+              (file) =>
+                [
+                  relative(root, file.path),
+                  displayPath(root, file.path, checkoutRoot),
+                ] as const,
+            )
+            .filter(([from, to]) => from !== to),
+        );
+        return displayResultPaths(payload, replacements);
       })(),
       signal,
     );

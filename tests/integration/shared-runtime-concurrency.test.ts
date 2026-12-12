@@ -286,11 +286,13 @@ test("shared stdio preview receipts stay with their issuing connection", async (
       },
     });
     expect(preview.isError).not.toBeTrue();
-    const previewReceipt = (
-      preview.structuredContent as {
-        data: { files: Record<string, { previewReceipt: string }> };
-      }
-    ).data.files[file]?.previewReceipt;
+    const previewReceipt = Object.values(
+      (
+        preview.structuredContent as {
+          data: { files: Record<string, { previewReceipt: string }> };
+        }
+      ).data.files,
+    )[0]?.previewReceipt;
     expect(typeof previewReceipt).toBe("string");
 
     const commit = {

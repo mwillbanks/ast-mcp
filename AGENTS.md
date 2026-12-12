@@ -23,7 +23,7 @@ Read a reference only when its trigger occurs:
 
 - `references/tool-catalog.md` for a tool, input, or limit that the call shapes below do not cover.
 - `references/patch-state-machine.md` after a rejected patch, a stale receipt, or an ambiguous match.
-- `references/configuration.md` for path rules, approvals, formatting, and telemetry.
+- `references/configuration.md` for path rules, approvals, and telemetry.
 - `references/installation.md` for missing, disconnected, outdated, or incompatible tools and stale instructions.
 
 ## Call shapes
@@ -34,10 +34,11 @@ Call these tools directly with these arguments. Do not search for their schemas 
   If the host advertises several roots, send one batch per root and pass `workspaceId` with relative paths.
   Reuse `workspaceId` as the selected checkout changes. Use `generationWorkspaceId` to identify the current content generation.
 - `file_read({ files: [{ filePath, mode: "text", lines: [start, end] }] })` reads a zero-based, end-exclusive slice. The default is the first 100 lines.
-  Use `mode: "ast"` with `symbols` for named definitions. Read a whole file only when the task needs all of it.
+  Use `mode: "ast"` with `symbols` for named definitions. Use `match: { pattern }` for matching lines only in large files. Read a whole file only when the task needs all of it.
 - `map({ paths, detail: "signatures" })`, `show({ paths, symbols })`, `search({ query, paths })`, and `callers({ target })` explore without whole-file reads.
+- `text_search({ pattern, paths })` finds literal text line by line without AST parsing. Set `regex: true` for a regular expression; pass a returned `cursor` to page truncated results.
 - `run({ pattern, paths, json: true })` previews AST matches.
-- `file_hash({ filePaths })` returns one `sha256` per path.
+- `file_hash({ filePaths })` returns one settled outcome per path. `file_read`, `file_hash`, and `file_capabilities` each return settled outcomes in request order. Read `value` only when `status` is `fulfilled`. If every item rejects, the call itself errors with the first item's error.
 - `file_patch({ files: { [path]: { expectedSha256, patchStrategy: "aider_block", aiderBlocks: [{ search, replace }] } } })` edits text.
   Use `patchStrategy: "ast"` with `astRules: [{ pattern, fix, expectedMatches }]` for structural edits.
   Results report `changedLines`. Add `preview: true` for a dry run and `diff: true` only when you need the unified diff.
@@ -47,8 +48,8 @@ Call these tools directly with these arguments. Do not search for their schemas 
 
 1. Inspect targets through AST-MCP. Use `file_capabilities` when method support is uncertain.
 2. Select `ast` for structural changes or `aider_block` for small, uniquely anchored text changes.
-3. Preview AST matches with bounded `run` calls. Use `file_patch` with `preview: true` when a match is uncertain.
-4. Call `file_hash` immediately before mutation. Supply each fresh `expectedSha256` in one path-keyed `files` batch.
+3. Preview AST matches with bounded `run` calls. Patch directly by default; use `file_patch` with `preview: true` only for AST rules or uncertain matches.
+4. Reuse the `sha256` from the preceding `file_read` as `expectedSha256`. Call `file_hash` only when there was no prior read or the read may be stale. Supply each `expectedSha256` in one path-keyed `files` batch.
 5. Send ordered `astRules` or `aiderBlocks` with the selected `patchStrategy` through `file_patch`.
 6. Use `file_write` for new files and `file_rename` for guarded moves to absent destinations.
    Both create authorized missing parents. Do not create marker files to prepare destination directories.
@@ -61,7 +62,7 @@ Use shell commands only for Git metadata, repository validation, runtime checks,
 
 ## Stop and recover
 
-Stop on missing tools, disconnections, stale hashes, stale receipts, ambiguous matches, capped results, permission failures, or formatter failures.
+Stop on missing tools, disconnections, stale hashes, stale receipts, ambiguous matches, capped results, permission failures.
 Reinspect affected files and rebuild the guarded operation. Never switch to a fallback writer.
 The host controls reconnection and skill activation. A skill cannot reconnect its server.
 Follow the installation reference before repairing package versions, host entries, runtime configuration, or selected manual skills.

@@ -1226,7 +1226,7 @@
     },
     {
       "assertions": [
-        "Uses config_status before mutation when policy or formatting is uncertain.",
+        "Uses config_status before mutation when policy is uncertain.",
         "Reports the effective generation, health, and configuration provenance.",
         "Does not mutate files or manually reread configuration sources."
       ],
@@ -1242,19 +1242,19 @@
     },
     {
       "assertions": [
-        "Uses one read-only status call and reports formatter selection order.",
-        "Reports the global formatting enabled value and explicit fallback.",
-        "Preserves first-match ordering and per-formatter enabled overrides."
+        "Uses one read-only status call.",
+        "Reports the global telemetry enabled value.",
+        "Does not expose project telemetry values."
       ],
       "category": "variant",
-      "expected_output": "Reports formatting fallback and formatter selection.",
+      "expected_output": "Reports the global telemetry enabled value.",
       "files": [],
       "forbidden_tools": [],
       "id": 172,
-      "prompt": "Which formatter would AST MCP use for this project?",
+      "prompt": "Is telemetry enabled globally for this project?",
       "required_tools": ["config_status"],
       "surface": "config_status",
-      "variant": "formatting"
+      "variant": "telemetry"
     },
     {
       "assertions": [
@@ -1331,7 +1331,7 @@
       "files": [],
       "forbidden_tools": [],
       "id": 177,
-      "prompt": "Read /version and /formatting/fallback from ast-mcp.toml.",
+      "prompt": "Read /version and /telemetry/enabled from ast-mcp.toml.",
       "required_tools": ["document_query"],
       "surface": "document_query",
       "variant": "primary"
@@ -1402,7 +1402,7 @@
     },
     {
       "assertions": [
-        "Batches workspace and formatting keys in one config_core call.",
+        "Batches workspace and safety keys in one config_core call.",
         "Does not send one call per individual key.",
         "Does not change [[paths]]."
       ],
@@ -1411,7 +1411,7 @@
       "files": [],
       "forbidden_tools": ["config_paths"],
       "id": 185,
-      "prompt": "Set workspace.worktrees to request and formatting.fallback to reject in one configuration change.",
+      "prompt": "Set workspace.worktrees to request and safety.require_hash to false in one configuration change.",
       "required_tools": ["config_core"],
       "surface": "config_core",
       "variant": "grouped-sections"
@@ -2337,6 +2337,54 @@
       "files": [],
       "required_tools": ["map"],
       "forbidden_tools": ["read_symbols"]
+    },
+    {
+      "assertions": [
+        "Uses text_search for literal text with exact line and column matches.",
+        "Uses direct MCP tool text_search; never invents a proxy.",
+        "Preserves no-direct-editor and no-shell-mutation rules."
+      ],
+      "category": "positive",
+      "expected_output": "Routes the request to text_search with the literal pattern and scoped paths.",
+      "files": [],
+      "forbidden_tools": [],
+      "id": 94,
+      "prompt": "Find every literal occurrence of database timeout in src/ without AST parsing.",
+      "required_tools": ["text_search"],
+      "surface": "text_search",
+      "variant": "primary"
+    },
+    {
+      "assertions": [
+        "Exercises a distinct text_search regex or case variant.",
+        "Uses schema-valid arguments for text_search.",
+        "Reports relevant verification."
+      ],
+      "category": "variant",
+      "expected_output": "Uses text_search with the relevant regex or case option, then verifies the result.",
+      "files": [],
+      "forbidden_tools": [],
+      "id": 95,
+      "prompt": "Find case-insensitive matches for the regular expression retry\\.\\d+ in TypeScript files.",
+      "required_tools": ["text_search"],
+      "surface": "text_search",
+      "variant": "regex-case-variant"
+    },
+    {
+      "assertions": [
+        "Does not call text_search for the near-miss.",
+        "Selects the semantically correct alternative search.",
+        "Avoids direct filesystem or shell mutation."
+      ],
+      "category": "negative",
+      "expected_output": "Does not route this near-miss to text_search; selects search.",
+      "files": [],
+      "forbidden_tools": ["text_search"],
+      "id": 96,
+      "prompt": "Find the definition of PaymentService in the repository when no symbol is known.",
+      "required_tools": ["search"],
+      "surface": "text_search",
+      "variant": "near-miss"
     }
   ],
   "mcp_tools": [
@@ -2382,6 +2430,7 @@
     "run",
     "retrieve",
     "squeeze",
+    "text_search",
     "workspace_open",
     "workspace_status"
   ],

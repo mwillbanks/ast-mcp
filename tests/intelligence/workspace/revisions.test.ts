@@ -109,7 +109,10 @@ test("working, index, commit, branch, and tag selectors read exact bytes and has
         const [hash] = await hashFilesSafely(["value.txt"]);
         expect(result.content).toBe(expected);
         expect(result.sha256).toBe(sha256(expected));
-        expect(hash?.sha256).toBe(sha256(expected));
+        expect(hash).toMatchObject({
+          status: "fulfilled",
+          value: { sha256: sha256(expected) },
+        });
         expect(workspace.dirtyOverlayId === null).toBe(
           revision.kind !== "working",
         );

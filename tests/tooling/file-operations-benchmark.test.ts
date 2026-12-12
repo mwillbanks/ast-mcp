@@ -57,8 +57,9 @@ test("benchmark workers validate every bounded operation in process and restore 
   const failedRead = await worker("read", 4096, "sparse", "blob", 3, 0);
   expect(failedRead.success).toBe(false);
   expect(failedRead.phase).toBe("operation");
-  expect(failedRead.error).toContain("file_read mode 'text' is unavailable");
-  expect(failedRead.error).toContain("available modes: none");
+  // Lean explicit-text reads skip capability (binary) inspection, so the
+  // sparse fixture fulfills and fails the dense-prefix contract instead.
+  expect(failedRead.error).toContain("read_contract_mismatch");
   const failedSetup = await worker("invalid", 4096, "dense", "blob", 3, 0);
   expect(failedSetup.success).toBe(false);
   expect(failedSetup.phase).toBe("setup");
@@ -170,7 +171,7 @@ test("worker attempts every disposer and removes its root without hiding operati
     expect(sample.error).toContain("cleanup: second disposer failed");
     expect(sample.error).toContain("cleanup: Error: disposer failed");
     if (operation === "read")
-      expect(sample.error).toContain("file_read mode 'text' is unavailable");
+      expect(sample.error).toContain("read_contract_mismatch");
     expect(summarize([sample]).mibPerSecond).toBeNull();
     expect(
       await stat(root).catch((error: NodeJS.ErrnoException) => error.code),
@@ -407,9 +408,6 @@ test("benchmark exits unsuccessfully when an operation fails", async () => {
   const report = JSON.parse(stdout);
   expect(report.samples[0].success).toBe(false);
   expect(report.samples[0].phase).toBe("operation");
-  expect(report.samples[0].error).toContain(
-    "file_read mode 'text' is unavailable",
-  );
-  expect(report.samples[0].error).toContain("available modes: none");
+  expect(report.samples[0].error).toContain("read_contract_mismatch");
   expect(report.summaries[0].mibPerSecond).toBeNull();
 }, 30000);

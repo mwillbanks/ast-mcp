@@ -32,7 +32,7 @@ Explicitly tests a bounded approval form and checks the latest release. Acceptan
 
 ## config_core
 
-Updates grouped core ast-mcp.toml sections (cli.output, workspace, safety, files, formatting, intelligence, http, dependencies, mcp.configuration). Does not rewrite the whole file or change [[paths]]. Configuration changes require user approval by default.
+Updates grouped core ast-mcp.toml sections (cli.output, workspace, safety, files, intelligence, http, mcp.configuration). Does not rewrite the whole file or change [[paths]]. Configuration changes require user approval by default.
 
 **Choose this tool:** Change grouped version 2 settings while preserving path rules and unrelated configuration.
 
@@ -96,15 +96,15 @@ Adds, updates, or removes [[paths]] rules in ast-mcp.toml as a batch. Does not c
 
 ## config_status
 
-Returns the redacted effective configuration, source provenance, generation, formatter selection order, and health-relevant metadata.
+Returns the redacted effective configuration, source provenance, generation, and health-relevant metadata.
 
-**Choose this tool:** Inspect effective settings, their provenance, and formatter selection before troubleshooting.
+**Choose this tool:** Inspect effective settings and their provenance before troubleshooting.
 
 **Side effects:** Reads configuration and reports redacted state.
 
 **Approval:** Workspace authorization applies. Indexing roots, storage, and generation capability remain separate from filesystem grants.
 
-**Output:** Returns configuration generation, health, diagnostics, sources, effective policy, and formatting. Tool failures use the existing structured error envelope; inspect its code, retryability, and suggested next call.
+**Output:** Returns configuration generation, health, diagnostics, sources, and effective policy. Tool failures use the existing structured error envelope; inspect its code, retryability, and suggested next call.
 
 **Important failures:** Invalid configuration is reported as unhealthy. A stale selected workspace requires reopening.
 

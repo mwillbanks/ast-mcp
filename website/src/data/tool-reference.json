@@ -6,7 +6,7 @@
       "openWorldHint": true,
       "readOnlyHint": true
     },
-    "description": "Explicitly tests a bounded approval form and checks the latest release. Acceptance grants no filesystem permission and persists no configuration.",
+    "description": "Tests bounded approval form; checks latest release. Grants no filesystem permission, persists nothing.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -23,7 +23,7 @@
       "openWorldHint": false,
       "readOnlyHint": true
     },
-    "description": "Returns native AST call targets for a symbol. Bulk budget omissions return incomplete, truncated coverage with bounded reasons and paths; narrow scope before treating absent results as complete.",
+    "description": "Returns native AST call targets for a symbol. Incomplete/truncated on bulk omissions; narrow scope.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -123,7 +123,7 @@
       "openWorldHint": false,
       "readOnlyHint": true
     },
-    "description": "Returns native AST callers of a symbol. Bulk budget omissions return incomplete, truncated coverage with bounded reasons and paths; narrow scope before treating absent results as complete.",
+    "description": "Returns native AST callers of a symbol. Incomplete/truncated on bulk omissions; narrow scope.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -223,7 +223,7 @@
       "openWorldHint": false,
       "readOnlyHint": false
     },
-    "description": "Updates grouped core ast-mcp.toml sections (cli.output, workspace, safety, files, formatting, intelligence, http, dependencies, mcp.configuration). Does not rewrite the whole file or change [[paths]]. Configuration changes require user approval by default.",
+    "description": "Updates grouped core ast-mcp.toml sections; no whole-file rewrite, no [[paths]]. Approval required by default (top-level error).",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -244,16 +244,6 @@
                 }
               },
               "type": "object"
-            }
-          },
-          "type": "object"
-        },
-        "dependencies": {
-          "additionalProperties": false,
-          "properties": {
-            "dprint_binary": {
-              "minLength": 1,
-              "type": "string"
             }
           },
           "type": "object"
@@ -329,89 +319,6 @@
                 }
               },
               "type": "object"
-            }
-          },
-          "type": "object"
-        },
-        "formatting": {
-          "additionalProperties": false,
-          "properties": {
-            "dprint_config": {
-              "anyOf": [
-                {
-                  "minLength": 1,
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ]
-            },
-            "enabled": {
-              "type": "boolean"
-            },
-            "fallback": {
-              "enum": ["preserve", "dprint", "reject"],
-              "type": "string"
-            },
-            "formatters": {
-              "items": {
-                "additionalProperties": false,
-                "properties": {
-                  "args": {
-                    "items": {
-                      "maxLength": 4096,
-                      "type": "string"
-                    },
-                    "maxItems": 64,
-                    "type": "array"
-                  },
-                  "command": {
-                    "maxLength": 4096,
-                    "minLength": 1,
-                    "type": "string"
-                  },
-                  "enabled": {
-                    "type": "boolean"
-                  },
-                  "extensions": {
-                    "items": {
-                      "pattern": "^\\.[^./\\\\]+$",
-                      "type": "string"
-                    },
-                    "maxItems": 64,
-                    "type": "array"
-                  },
-                  "globs": {
-                    "items": {
-                      "maxLength": 4096,
-                      "minLength": 1,
-                      "type": "string"
-                    },
-                    "maxItems": 64,
-                    "type": "array"
-                  },
-                  "id": {
-                    "maxLength": 128,
-                    "minLength": 1,
-                    "type": "string"
-                  },
-                  "mode": {
-                    "default": "stdout",
-                    "enum": ["stdout", "in_place"],
-                    "type": "string"
-                  },
-                  "timeout_ms": {
-                    "exclusiveMinimum": 0,
-                    "maximum": 120000,
-                    "type": "integer"
-                  }
-                },
-                "required": ["command", "id"],
-                "type": "object"
-              },
-              "maxItems": 64,
-              "type": "array"
             }
           },
           "type": "object"
@@ -617,7 +524,7 @@
       "openWorldHint": false,
       "readOnlyHint": false
     },
-    "description": "Adds, updates, or removes [[paths]] rules in ast-mcp.toml as a batch. Does not change core sections. Configuration changes require user approval by default.",
+    "description": "Batch add/update/remove [[paths]] rules; core sections unchanged. Approval required by default (top-level error).",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -793,7 +700,7 @@
       "openWorldHint": false,
       "readOnlyHint": true
     },
-    "description": "Returns the redacted effective configuration, source provenance, generation, formatter selection order, and health-relevant metadata.",
+    "description": "Returns redacted effective config, provenance, generation, health metadata.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -894,7 +801,7 @@
       "openWorldHint": false,
       "readOnlyHint": true
     },
-    "description": "Returns token-budgeted native AST context for a symbol. Bulk budget omissions return incomplete, truncated coverage with bounded reasons and paths; narrow scope before treating absent results as complete.",
+    "description": "Returns token-budgeted native AST context for a symbol. Incomplete/truncated on bulk omissions; narrow scope.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -994,7 +901,7 @@
       "openWorldHint": false,
       "readOnlyHint": true
     },
-    "description": "Returns import cycles from the native dependency graph. Bulk budget omissions return incomplete, truncated coverage with bounded reasons and paths; narrow scope before treating absent results as complete.",
+    "description": "Returns import cycles from the native dependency graph. Incomplete/truncated on bulk omissions; narrow scope.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -1084,7 +991,7 @@
       "openWorldHint": false,
       "readOnlyHint": true
     },
-    "description": "Returns native forward import dependencies for a file. Bulk budget omissions return incomplete, truncated coverage with bounded reasons and paths; narrow scope before treating absent results as complete.",
+    "description": "Returns native forward import dependencies for a file. Incomplete/truncated on bulk omissions; narrow scope.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -1174,7 +1081,7 @@
       "openWorldHint": true,
       "readOnlyHint": true
     },
-    "description": "Reports sanitized runtime, approval, capability and configuration state before filesystem approval. Always checks the public npm latest release with a five-second deadline.",
+    "description": "Reports sanitized runtime/approval/capability/config state pre-approval; checks npm latest (5s).",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -1191,7 +1098,7 @@
       "openWorldHint": false,
       "readOnlyHint": true
     },
-    "description": "Returns a compact native AST module digest. Bulk budget omissions return incomplete, truncated coverage with bounded reasons and paths; narrow scope before treating absent results as complete.",
+    "description": "Returns a compact native AST module digest. Incomplete/truncated on bulk omissions; narrow scope or retry with top-level cursor.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -1200,6 +1107,11 @@
           "exclusiveMinimum": 0,
           "maximum": 1000000,
           "type": "integer"
+        },
+        "cursor": {
+          "maxLength": 8192,
+          "minLength": 1,
+          "type": "string"
         },
         "detail": {
           "enum": ["names", "signatures", "full"],
@@ -1284,7 +1196,7 @@
       "openWorldHint": false,
       "readOnlyHint": true
     },
-    "description": "Reads bounded values from JSON, JSONC, TOML, or YAML by RFC 6901 selectors and returns the whole-file hash.",
+    "description": "Reads JSON/JSONC/TOML/YAML values by RFC 6901 selectors; returns whole-file hash.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -1398,7 +1310,7 @@
       "openWorldHint": false,
       "readOnlyHint": true
     },
-    "description": "Reports the intrinsic and effective AST/text read, AST/Aider patch, and AST search capabilities for each file.",
+    "description": "Reports effective read/patch/search capabilities per file; settled outcomes in request order; all-rejected errors.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -1508,7 +1420,7 @@
       "openWorldHint": false,
       "readOnlyHint": false
     },
-    "description": "Applies guarded attributes through verified file handles to 1–50 files under deterministic locks; cancellation and incomplete rollback return structured failures.",
+    "description": "Applies guarded attributes via verified handles to 1-50 files under locks; cancellation/incomplete rollback: structured failure. Approval errors top-level.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -1654,7 +1566,7 @@
       "openWorldHint": false,
       "readOnlyHint": false
     },
-    "description": "Deletes 1–50 files after one reference inventory per root and removes only authorized empty ancestors. A fresh expectedSha256 is required by default; safety.require_hash=false makes it optional, but supplied hashes remain enforced.",
+    "description": "Deletes 1-50 files after reference inventory; removes authorized empty ancestors. expectedSha256 required unless safety.require_hash=false; supplied enforced. Approval top-level.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -1776,7 +1688,7 @@
       "openWorldHint": false,
       "readOnlyHint": true
     },
-    "description": "Batches streaming whole-file SHA-256 calculations without loading file contents into memory. Use this for fresh patch hashes, including AST-capable files. Accepts up to 50 paths.",
+    "description": "Streams whole-file SHA-256 per path; settled outcomes in request order; all-rejected errors.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -1886,7 +1798,7 @@
       "openWorldHint": false,
       "readOnlyHint": false
     },
-    "description": "Patches multiple files in one declared files batch. Each value contains a patchStrategy, ordered aiderBlocks or astRules, and optional preview mode. Every result, including a receipt commit, reports changedLines counts; set diff=true to also return a unified diff. A fresh expectedSha256 is required by default; safety.require_hash=false makes it optional, but supplied hashes remain enforced. Preview applies the strategy without formatting or committing; formatting runs only at commit, including previewReceipt commit. Receipts are reserved across the batch and consumed after mutation completion; confirmed no-change or verified rollback permits retry until expiry, while changed source or uncertain recovery requires a new preview.",
+    "description": "Patches 1-50 files (ast/aider_block); changedLines, diff=true adds diff. expectedSha256 required unless safety.require_hash=false; supplied enforced. Preview: no commit. Receipts reserved: retry after no-change/rollback confirmed, else re-preview. Approval top-level.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -2113,7 +2025,7 @@
       "openWorldHint": false,
       "readOnlyHint": true
     },
-    "description": "Reads files using an agent-selected auto, ast, or text mode. AST mode returns a source map/requested symbols or RFC 6901-selected structured-document values; text mode returns a bounded slice. Each result includes capabilities and a streaming whole-file SHA-256. Text slices default to lines [0, 100] and are capped at 1000 lines and 1048576 bytes.",
+    "description": "Reads auto/ast/text files; settled outcomes in request order w/ whole-file SHA-256; all-rejected errors. match=matching lines (text read; omit mode or mode:'text'). Default [0,100).",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -2125,12 +2037,15 @@
               "filePath": {
                 "type": "string"
               },
+              "includeCapabilities": {
+                "type": "boolean"
+              },
               "language": {
                 "minLength": 1,
                 "type": "string"
               },
               "lines": {
-                "description": "Zero-based, end-exclusive [start, end] line range",
+                "description": "Zero-based [start,end) lines",
                 "items": false,
                 "maxItems": 2,
                 "minItems": 2,
@@ -2147,6 +2062,33 @@
                   }
                 ],
                 "type": "array"
+              },
+              "match": {
+                "additionalProperties": false,
+                "properties": {
+                  "caseSensitive": {
+                    "type": "boolean"
+                  },
+                  "contextLines": {
+                    "maximum": 1000,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "maxMatches": {
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991,
+                    "type": "integer"
+                  },
+                  "pattern": {
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "regex": {
+                    "type": "boolean"
+                  }
+                },
+                "required": ["pattern"],
+                "type": "object"
               },
               "maxBytes": {
                 "exclusiveMinimum": 0,
@@ -2295,7 +2237,7 @@
       "openWorldHint": false,
       "readOnlyHint": false
     },
-    "description": "Renames 1–50 files without replacement and creates authorized missing destination parents without marker files. A fresh expectedSha256 is required by default; safety.require_hash=false makes it optional, but supplied hashes remain enforced.",
+    "description": "Renames 1-50 files without replacement; creates authorized parents. expectedSha256 required unless safety.require_hash=false; supplied enforced. Approval top-level.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -2419,7 +2361,7 @@
       "openWorldHint": false,
       "readOnlyHint": false
     },
-    "description": "Creates or replaces 1–50 files and creates authorized missing parents without marker files. Existing files require a fresh expectedSha256 by default; safety.require_hash=false makes it optional, but any supplied hash is still verified.",
+    "description": "Creates/replaces 1-50 files, creating parents. expectedSha256 required unless safety.require_hash=false; supplied hash always verified. Approval errors top-level.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -2568,7 +2510,7 @@
       "openWorldHint": false,
       "readOnlyHint": true
     },
-    "description": "Returns structurally related native index entries. Bulk budget omissions return incomplete, truncated coverage with bounded reasons and paths; narrow scope before treating absent results as complete.",
+    "description": "Returns structurally related native index entries. Incomplete/truncated on bulk omissions; narrow scope or retry with top-level cursor.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -2577,6 +2519,11 @@
           "exclusiveMinimum": 0,
           "maximum": 1000000,
           "type": "integer"
+        },
+        "cursor": {
+          "maxLength": 8192,
+          "minLength": 1,
+          "type": "string"
         },
         "file": {
           "minLength": 1,
@@ -2660,7 +2607,7 @@
       "openWorldHint": true,
       "readOnlyHint": true
     },
-    "description": "Optionally generates a cited answer from explicitly supplied, revision-scoped evidence.",
+    "description": "Cited answer from supplied revision-scoped evidence. May serve stale; strictRead waits.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -2828,7 +2775,7 @@
           "type": "string"
         },
         "strictRead": {
-          "description": "Wait within the request budget for scheduled refresh. Defaults to false and permits a stale result from the last complete generation.",
+          "description": "Wait for refresh; false (default) permits stale.",
           "type": "boolean"
         },
         "workspaceId": {
@@ -2854,7 +2801,7 @@
       "openWorldHint": false,
       "readOnlyHint": true
     },
-    "description": "Returns the native file dependency graph. Bulk budget omissions return incomplete, truncated coverage with bounded reasons and paths; narrow scope before treating absent results as complete.",
+    "description": "Returns the native file dependency graph. Incomplete/truncated on bulk omissions; narrow scope.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -2944,7 +2891,7 @@
       "openWorldHint": false,
       "readOnlyHint": true
     },
-    "description": "Compares two explicitly selected workspace generations and requires federation for cross-repository requests.",
+    "description": "Compares two selected generations; cross-repo needs federation.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -3058,7 +3005,7 @@
       "openWorldHint": false,
       "readOnlyHint": true
     },
-    "description": "Returns one graph node with paginated relationships and source evidence.",
+    "description": "One graph node + paginated relationships/evidence. May serve stale; strictRead waits.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -3130,7 +3077,7 @@
           "type": "integer"
         },
         "strictRead": {
-          "description": "Wait within the request budget for scheduled refresh. Defaults to false and permits a stale result from the last complete generation.",
+          "description": "Wait for refresh; false (default) permits stale.",
           "type": "boolean"
         },
         "workspaceId": {
@@ -3151,7 +3098,7 @@
       "openWorldHint": false,
       "readOnlyHint": true
     },
-    "description": "Finds a bounded shortest path with evidence-backed relationships.",
+    "description": "Bounded shortest path w/ evidence. May serve stale; strictRead waits for refresh.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -3253,7 +3200,7 @@
           "type": "string"
         },
         "strictRead": {
-          "description": "Wait within the request budget for scheduled refresh. Defaults to false and permits a stale result from the last complete generation.",
+          "description": "Wait for refresh; false (default) permits stale.",
           "type": "boolean"
         },
         "targetNodeId": {
@@ -3278,7 +3225,7 @@
       "openWorldHint": false,
       "readOnlyHint": true
     },
-    "description": "Traverses, expands impact, or finds components in the selected workspace generation.",
+    "description": "Traverses/impacts/components in selected generation. May serve stale; strictRead waits for refresh.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -3395,7 +3342,7 @@
           "type": "array"
         },
         "strictRead": {
-          "description": "Wait within the request budget for scheduled refresh. Defaults to false and permits a stale result from the last complete generation.",
+          "description": "Wait for refresh; false (default) permits stale.",
           "type": "boolean"
         },
         "workspaceId": {
@@ -3416,7 +3363,7 @@
       "openWorldHint": false,
       "readOnlyHint": true
     },
-    "description": "Returns callers, callees, dependents, and tests for a symbol. Bulk budget omissions return incomplete, truncated coverage with bounded reasons and paths; narrow scope before treating absent results as complete.",
+    "description": "Returns callers, callees, dependents, and tests for a symbol. Incomplete/truncated on bulk omissions; narrow scope.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -3514,7 +3461,7 @@
       "openWorldHint": false,
       "readOnlyHint": true
     },
-    "description": "Returns native inheritance and implementation relationships. Bulk budget omissions return incomplete, truncated coverage with bounded reasons and paths; narrow scope before treating absent results as complete.",
+    "description": "Returns native inheritance and implementation relationships. Incomplete/truncated on bulk omissions; narrow scope.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -3602,7 +3549,7 @@
       "openWorldHint": false,
       "readOnlyHint": false
     },
-    "description": "Builds, refreshes, verifies, collects, or inspects the LanceDB intelligence index.",
+    "description": "Builds/refreshes/verifies/collects/inspects LanceDB index.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -3644,7 +3591,7 @@
           "type": "object"
         },
         "strictRead": {
-          "description": "Wait within the request budget for scheduled refresh. Defaults to false and permits a stale result from the last complete generation.",
+          "description": "Wait for refresh; false (default) permits stale.",
           "type": "boolean"
         },
         "workspaceId": {
@@ -3665,7 +3612,7 @@
       "openWorldHint": false,
       "readOnlyHint": true
     },
-    "description": "Returns freshness, coverage, storage, and generation status for one workspace.",
+    "description": "Index freshness/coverage/storage/generation for workspace. May serve stale; strictRead waits.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -3676,7 +3623,7 @@
           "type": "integer"
         },
         "strictRead": {
-          "description": "Wait within the request budget for scheduled refresh. Defaults to false and permits a stale result from the last complete generation.",
+          "description": "Wait for refresh; false (default) permits stale.",
           "type": "boolean"
         },
         "timeoutMs": {
@@ -3702,7 +3649,7 @@
       "openWorldHint": false,
       "readOnlyHint": true
     },
-    "description": "Returns native AST symbols, imports, and diagnostics by file. Bulk budget omissions return incomplete, truncated coverage with bounded reasons and paths; narrow scope before treating absent results as complete.",
+    "description": "Returns native AST symbols, imports, and diagnostics by file. Incomplete/truncated on bulk omissions; narrow scope or retry with top-level cursor.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -3711,6 +3658,11 @@
           "exclusiveMinimum": 0,
           "maximum": 1000000,
           "type": "integer"
+        },
+        "cursor": {
+          "maxLength": 8192,
+          "minLength": 1,
+          "type": "string"
         },
         "detail": {
           "enum": ["names", "signatures", "full"],
@@ -3795,7 +3747,7 @@
       "openWorldHint": false,
       "readOnlyHint": true
     },
-    "description": "Explains the effective read, write, or delete decision for a batch of paths without performing the operation.",
+    "description": "Explains read/write/delete decision for paths without performing it.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -3917,7 +3869,7 @@
       "openWorldHint": false,
       "readOnlyHint": true
     },
-    "description": "Returns definitions and direct callers in request order. Incomplete scans cannot establish missing symbols. If details do not fit, returns compact truncated outcomes or rejects a budget that cannot fit all outcomes. Bulk budget omissions return incomplete, truncated coverage with bounded reasons and paths; narrow scope before treating absent results as complete.",
+    "description": "Returns definitions and direct callers in request order; incomplete scan is not proof of absence. Too-small budget may reject. Incomplete/truncated on bulk omissions; narrow scope.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -4012,7 +3964,7 @@
       "openWorldHint": false,
       "readOnlyHint": true
     },
-    "description": "Ranks revision-scoped exact, lexical, semantic, and graph evidence within explicit budgets.",
+    "description": "Ranks exact/lexical/semantic/graph evidence in budgets. May serve stale; strictRead waits.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -4127,7 +4079,7 @@
           "type": "boolean"
         },
         "strictRead": {
-          "description": "Wait within the request budget for scheduled refresh. Defaults to false and permits a stale result from the last complete generation.",
+          "description": "Wait for refresh; false (default) permits stale.",
           "type": "boolean"
         },
         "workspaceId": {
@@ -4148,7 +4100,7 @@
       "openWorldHint": false,
       "readOnlyHint": true
     },
-    "description": "Returns native reverse import dependencies for a file. Bulk budget omissions return incomplete, truncated coverage with bounded reasons and paths; narrow scope before treating absent results as complete.",
+    "description": "Returns native reverse import dependencies for a file. Incomplete/truncated on bulk omissions; narrow scope.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -4238,7 +4190,7 @@
       "openWorldHint": false,
       "readOnlyHint": true
     },
-    "description": "Finds native structural AST matches and previews rewrites; write=true is disabled; commit through file_patch. Bulk budget omissions return incomplete, truncated coverage with bounded reasons and paths; narrow scope before treating absent results as complete.",
+    "description": "Finds structural AST matches, previews rewrites; write=true is disabled; commit through file_patch. Incomplete/truncated on bulk omissions; narrow scope or retry with top-level cursor.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -4247,6 +4199,11 @@
           "exclusiveMinimum": 0,
           "maximum": 1000000,
           "type": "integer"
+        },
+        "cursor": {
+          "maxLength": 8192,
+          "minLength": 1,
+          "type": "string"
         },
         "file": {
           "minLength": 1,
@@ -4335,7 +4292,7 @@
       "openWorldHint": false,
       "readOnlyHint": true
     },
-    "description": "Searches native AST symbols and source text. Bulk budget omissions return incomplete, truncated coverage with bounded reasons and paths; narrow scope before treating absent results as complete.",
+    "description": "Searches native AST symbols and source text. Incomplete/truncated on bulk omissions; narrow scope or retry with top-level cursor.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -4344,6 +4301,11 @@
           "exclusiveMinimum": 0,
           "maximum": 1000000,
           "type": "integer"
+        },
+        "cursor": {
+          "maxLength": 8192,
+          "minLength": 1,
+          "type": "string"
         },
         "file": {
           "minLength": 1,
@@ -4427,7 +4389,7 @@
       "openWorldHint": false,
       "readOnlyHint": true
     },
-    "description": "Returns native AST source for selected symbols. Bulk budget omissions return incomplete, truncated coverage with bounded reasons and paths; narrow scope before treating absent results as complete.",
+    "description": "Returns native AST source for selected symbols. Incomplete/truncated on bulk omissions; narrow scope or retry with top-level cursor.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -4436,6 +4398,11 @@
           "exclusiveMinimum": 0,
           "maximum": 1000000,
           "type": "integer"
+        },
+        "cursor": {
+          "maxLength": 8192,
+          "minLength": 1,
+          "type": "string"
         },
         "detail": {
           "enum": ["names", "signatures", "full"],
@@ -4576,7 +4543,7 @@
       "openWorldHint": false,
       "readOnlyHint": true
     },
-    "description": "Returns exported native AST symbols. Bulk budget omissions return incomplete, truncated coverage with bounded reasons and paths; narrow scope before treating absent results as complete.",
+    "description": "Returns exported native AST symbols. Incomplete/truncated on bulk omissions; narrow scope or retry with top-level cursor.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -4585,6 +4552,11 @@
           "exclusiveMinimum": 0,
           "maximum": 1000000,
           "type": "integer"
+        },
+        "cursor": {
+          "maxLength": 8192,
+          "minLength": 1,
+          "type": "string"
         },
         "file": {
           "minLength": 1,
@@ -4660,7 +4632,169 @@
       "openWorldHint": false,
       "readOnlyHint": true
     },
-    "description": "Returns a bounded native call trace. Bulk budget omissions return incomplete, truncated coverage with bounded reasons and paths; narrow scope before treating absent results as complete.",
+    "description": "Literal text search (regex=true for regex); 1-based path:line:column matches. Paged via top-level cursor; oversized/binary omitted under scan by reason.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "caseSensitive": {
+          "type": "boolean"
+        },
+        "cursor": {
+          "maxLength": 8192,
+          "minLength": 1,
+          "type": "string"
+        },
+        "glob": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "lang": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "languages": {
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "maxItems": 64,
+          "type": "array"
+        },
+        "maxMatchesPerFile": {
+          "exclusiveMinimum": 0,
+          "maximum": 100000,
+          "type": "integer"
+        },
+        "maxMatchesTotal": {
+          "exclusiveMinimum": 0,
+          "maximum": 100000,
+          "type": "integer"
+        },
+        "paths": {
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "maxItems": 50,
+          "minItems": 1,
+          "type": "array"
+        },
+        "pattern": {
+          "maxLength": 8192,
+          "minLength": 1,
+          "type": "string"
+        },
+        "regex": {
+          "type": "boolean"
+        },
+        "revision": {
+          "oneOf": [
+            {
+              "additionalProperties": false,
+              "properties": {
+                "kind": {
+                  "const": "working",
+                  "type": "string"
+                }
+              },
+              "required": ["kind"],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "kind": {
+                  "const": "index",
+                  "type": "string"
+                }
+              },
+              "required": ["kind"],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "kind": {
+                  "const": "commit",
+                  "type": "string"
+                },
+                "oid": {
+                  "anyOf": [
+                    {
+                      "pattern": "^[a-f0-9]{64}$",
+                      "type": "string"
+                    },
+                    {
+                      "pattern": "^[a-f0-9]{40}$",
+                      "type": "string"
+                    }
+                  ]
+                }
+              },
+              "required": ["kind", "oid"],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "kind": {
+                  "const": "branch",
+                  "type": "string"
+                },
+                "name": {
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": ["kind", "name"],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "kind": {
+                  "const": "tag",
+                  "type": "string"
+                },
+                "name": {
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": ["kind", "name"],
+              "type": "object"
+            }
+          ]
+        },
+        "root": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "scan_limit": {
+          "exclusiveMinimum": 0,
+          "maximum": 10000,
+          "type": "integer"
+        },
+        "workspaceId": {
+          "pattern": "^workspace:v1:[a-f0-9]{64}$",
+          "type": "string"
+        }
+      },
+      "required": ["pattern"],
+      "type": "object"
+    },
+    "name": "text_search",
+    "title": "Text Search"
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": true
+    },
+    "description": "Returns a bounded native call trace. Incomplete/truncated on bulk omissions; narrow scope.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -4760,7 +4894,7 @@
       "openWorldHint": false,
       "readOnlyHint": true
     },
-    "description": "Opens an absolute checkout or repository directory for this server session and returns its validated workspace, Git revision, configuration, and storage identities.",
+    "description": "Opens absolute checkout/dir for session; returns validated workspace/Git/config/storage identities.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -4918,7 +5052,7 @@
       "openWorldHint": false,
       "readOnlyHint": true
     },
-    "description": "Returns workspace, repository, Git, revision, storage, and working-state identities for this server session.",
+    "description": "Returns session workspace/Git/revision/storage/working-state identities.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,

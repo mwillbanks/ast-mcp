@@ -13,12 +13,12 @@
 1. Preview each AST pattern with `run({ pattern, paths: [absolutePath], json: true })`.
 2. Inspect every match. Narrow capped results before proceeding.
 3. Preview the complete patch with `file_patch` and `preview: true` when a match is uncertain. Add `diff: true` to read the unified diff.
-4. Call `file_hash` immediately before mutation.
+4. Reuse the `sha256` from the preceding `file_read` as each file's `expectedSha256`. Call `file_hash` only with no prior read or a suspected-stale read.
 5. Supply each file's `expectedSha256` and ordered operations in one `files` object.
 6. Verify each keyed result, then inspect the changed content.
 
 `run.write: true` fails with `use_file_patch`. Never use it as a mutation escape hatch.
-Preview returns an unformatted candidate. Commit runs enabled formatters.
+Preview returns an unformatted candidate. Commit writes that candidate.
 Every result, including a receipt commit, reports `changedLines` with `added`, `removed`, and `startLine`. The counts include only changed lines.
 `changedLines.approximate` is `true` when a very large or slow diff stopped early. The counts can then include unchanged lines.
 A unified diff is returned only when the entry sets `diff: true`.
@@ -29,7 +29,7 @@ Changed sources or uncertain recovery invalidate receipts. Reinspect and preview
 
 Each file has one lock and an atomic replacement.
 Batch preflight checks all targets before committing entries. Do not assume crash atomicity across files.
-Existing hashes remain mandatory by default. Always supply a fresh hash for guarded edits.
+Existing hashes remain mandatory by default. Always use the preceding `file_read` `sha256` as `expectedSha256`; use a fresh `file_hash` only with no prior read or a suspected-stale read.
 
 ## Structural rules
 
@@ -86,21 +86,19 @@ Default cancellation returns the string error code `aborted`. Incomplete rollbac
 
 ## Rejection recovery
 
-| Result                 | Action                                                                                     |
-| ---------------------- | ------------------------------------------------------------------------------------------ |
-| Stale hash             | Hash and inspect again. Rebuild the patch against current bytes.                           |
-| Stale preview receipt  | Repeat inspection and preview. Commit the new receipt.                                     |
-| Unexpected match count | Inspect returned locations and narrow the rule.                                            |
-| Ambiguous Aider block  | Read more unique context and rebuild the block.                                            |
-| Unavailable method     | Inspect `file_capabilities` and select a supported method.                                 |
-| Capped output          | Narrow paths, patterns, ranges, or byte limits.                                            |
-| Policy denial          | Inspect `policy_check` and effective configuration. Request only authorized access.        |
-| OS permission failure  | Report the OS restriction. Unrestricted mode cannot bypass it.                             |
-| Formatter failure      | Inspect `config_status` and the installed formatter. Repair configuration before retrying. |
-| Missing file           | Confirm the path and workspace. Do not treat it as a permission error.                     |
+| Result                 | Action                                                                              |
+| ---------------------- | ----------------------------------------------------------------------------------- |
+| Stale hash             | Hash and inspect again. Rebuild the patch against current bytes.                    |
+| Stale preview receipt  | Repeat inspection and preview. Commit the new receipt.                              |
+| Unexpected match count | Inspect returned locations and narrow the rule.                                     |
+| Ambiguous Aider block  | Read more unique context and rebuild the block.                                     |
+| Unavailable method     | Inspect `file_capabilities` and select a supported method.                          |
+| Capped output          | Narrow paths, patterns, ranges, or byte limits.                                     |
+| Policy denial          | Inspect `policy_check` and effective configuration. Request only authorized access. |
+| OS permission failure  | Report the OS restriction. Unrestricted mode cannot bypass it.                      |
+| Missing file           | Confirm the path and workspace. Do not treat it as a permission error.              |
 
-Formatting defaults to disabled. File operations never download formatters.
-Load [configuration.md](configuration.md) for formatter selection, path rules, approvals, and immutable revisions.
+Load [configuration.md](configuration.md) for path rules, approvals, and immutable revisions.
 
 ## Optional SQL candidate validation
 

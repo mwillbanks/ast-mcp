@@ -156,23 +156,31 @@ async function exercisePackage(
     });
   }
   const astRead = toolData<{
-    files: Array<{ resolvedMode: string; content: unknown }>;
+    files: Array<{
+      status: string;
+      value?: { resolvedMode: string; content: unknown };
+    }>;
   }>(
     await callPackageTool(client, "file_read", {
       files: [{ filePath: "entry.ts", mode: "ast" }],
       workspaceId: id,
     }),
   );
-  expect(astRead.files[0]?.resolvedMode).toBe("ast");
+  expect(astRead.files[0]?.status).toBe("fulfilled");
+  expect(astRead.files[0]?.value?.resolvedMode).toBe("ast");
   expect(JSON.stringify(astRead)).toContain("publish");
 
   const sqlFile = `${writable}.sql`;
-  const sqlHash = toolData<{ files: Array<{ sha256: string }> }>(
+  const sqlHashOutcome = toolData<{
+    files: Array<{ status: string; value?: { sha256: string } }>;
+  }>(
     await callPackageTool(client, "file_hash", {
       filePaths: [sqlFile],
       workspaceId: id,
     }),
-  ).files[0]!.sha256;
+  ).files[0]!;
+  expect(sqlHashOutcome.status).toBe("fulfilled");
+  const sqlHash = sqlHashOutcome.value!.sha256;
   const sqlPreview = toolData<{
     files: Record<
       string,
@@ -222,12 +230,16 @@ async function exercisePackage(
       })
     ).structuredContent,
   );
-  const changedSqlHash = toolData<{ files: Array<{ sha256: string }> }>(
+  const changedSqlHashOutcome = toolData<{
+    files: Array<{ status: string; value?: { sha256: string } }>;
+  }>(
     await callPackageTool(client, "file_hash", {
       filePaths: [sqlFile],
       workspaceId: id,
     }),
-  ).files[0]!.sha256;
+  ).files[0]!;
+  expect(changedSqlHashOutcome.status).toBe("fulfilled");
+  const changedSqlHash = changedSqlHashOutcome.value!.sha256;
   const invalidSql = await callPackageTool(client, "file_patch", {
     files: {
       [sqlFile]: {
@@ -295,16 +307,20 @@ async function exercisePackage(
   );
   expect(retrieved.results.length).toBeGreaterThan(0);
 
-  const hashed = toolData<{ files: Array<{ sha256: string }> }>(
+  const hashed = toolData<{
+    files: Array<{ status: string; value?: { sha256: string } }>;
+  }>(
     await callPackageTool(client, "file_hash", {
       filePaths: [writable],
       workspaceId: id,
     }),
   );
+  expect(hashed.files[0]?.status).toBe("fulfilled");
+  const hashedSha256 = hashed.files[0]?.value?.sha256;
   const patch = {
     [writable]: {
       aiderBlocks: [{ replace: "updated\n", search: "original\n" }],
-      expectedSha256: hashed.files[0]?.sha256,
+      expectedSha256: hashedSha256,
       patchStrategy: "aider_block",
     },
   };
@@ -322,7 +338,7 @@ async function exercisePackage(
       files: {
         [writable]: {
           aiderBlocks: [{ replace: "updated\n", search: "original\n" }],
-          expectedSha256: hashed.files[0]?.sha256,
+          expectedSha256: hashedSha256,
           patchStrategy: "aider_block",
         },
       },

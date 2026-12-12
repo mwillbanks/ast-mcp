@@ -10,13 +10,11 @@ import {
 import os from "node:os";
 import path from "node:path";
 
-import { withConfig } from "../../src/config";
 import {
   commandForPlatform,
   npmNativeBinaries,
 } from "../../src/runtime/binary-resolution";
 import {
-  configuredDprintBinary,
   resolveDependencyBinary,
   resolveGlobalBinaryAlias,
 } from "../../src/runtime/dependencies";
@@ -24,7 +22,6 @@ import {
   commandForPlatform as skillCommandForPlatform,
   npmNativeBinaries as skillNativeBinaries,
 } from "../../templates/skills/ast-mcp/scripts/binary-resolution";
-import { hermeticConfig } from "../support/hermetic-config";
 
 const created: string[] = [];
 
@@ -297,35 +294,4 @@ test("reads string bin declarations and ignores packages without executable meta
   expect(await realpath(resolved!)).toBe(await realpath(binary));
   await writeFile(manifest, JSON.stringify({ name: "fixture" }));
   expect(resolveDependencyBinary("fixture", root, options)).toBeUndefined();
-});
-
-test("dprint resolution prefers explicit configuration, then environment, then its fallback", async () => {
-  const root = await mkdtemp(
-    path.join(os.tmpdir(), "ast-mcp-dprint-resolution-"),
-  );
-  created.push(root);
-  const previous = process.env.DPRINT_BINARY;
-  try {
-    process.env.DPRINT_BINARY = path.join(root, "environment-dprint");
-    await writeFile(
-      path.join(root, "ast-mcp.toml"),
-      'version = 2\n[dependencies]\ndprint_binary = "./configured-dprint"\n',
-    );
-    await withConfig(hermeticConfig(root), async () => {
-      expect(await configuredDprintBinary()).toBe(
-        path.join(root, "configured-dprint"),
-      );
-    });
-    await rm(path.join(root, "ast-mcp.toml"));
-    await withConfig(hermeticConfig(root), async () => {
-      expect(await configuredDprintBinary()).toBe(process.env.DPRINT_BINARY!);
-      delete process.env.DPRINT_BINARY;
-      expect(await configuredDprintBinary()).toBe(
-        resolveDependencyBinary("dprint", "dprint") ?? "dprint",
-      );
-    });
-  } finally {
-    if (previous === undefined) delete process.env.DPRINT_BINARY;
-    else process.env.DPRINT_BINARY = previous;
-  }
 });

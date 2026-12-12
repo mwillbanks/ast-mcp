@@ -29,7 +29,7 @@ If the block is no longer visible, load this skill again.
 - Load [issue-reporting.md](references/issue-reporting.md) before drafting or submitting an unexpected-behavior report.
 - Load [patch-state-machine.md](references/patch-state-machine.md) after a rejected patch, a stale receipt, or an ambiguous match.
 - Load [installation.md](references/installation.md) for missing tools, disconnections, upgrades, stale instructions, or configuration migration.
-- Load [configuration.md](references/configuration.md) for path rules, approvals, formatting, telemetry, and CLI output.
+- Load [configuration.md](references/configuration.md) for path rules, approvals, telemetry, and CLI output.
 
 ## Diagnose unexpected behavior
 
@@ -90,10 +90,10 @@ Each checkout has an independent content generation. Reopen after changes to con
 1. Inspect each target. Call `file_capabilities` when method support is uncertain.
 2. Select `ast` for structural patches or `aider_block` for small, uniquely anchored text changes.
 3. Preview AST matches with bounded `run` calls. Reject capped output.
-4. Use `file_patch` with `preview: true` for a guarded dry run when a match is uncertain.
+4. Patch directly by default. Use `file_patch` with `preview: true` only for AST rules or an uncertain match.
    Results report `changedLines`. Add `diff: true` only when you need the unified diff.
-5. Call `file_hash` immediately before the guarded mutation.
-6. Send one path-keyed `files` batch with each target's fresh `expectedSha256`.
+5. Reuse the `sha256` from the preceding `file_read` as each target's `expectedSha256`. Call `file_hash` only with no prior read or a suspected-stale read.
+6. Send one path-keyed `files` batch with each target's `expectedSha256`.
 7. Use ordered `astRules` or `aiderBlocks` with the selected `patchStrategy`.
 8. Use `file_write` for new files or permitted whole-file replacement.
 9. Use `file_rename` for guarded moves. Destinations must not exist.
@@ -102,14 +102,14 @@ Each checkout has an independent content generation. Reopen after changes to con
 
 `run` supports search and rewrite previews only. `write: true` fails with `use_file_patch`.
 Use narrow one-match AST rules where practical. `expectedMatches` is optional; explicit counts protect reviewed intent.
-Preview does not format. Commit applies enabled formatting, including receipt commits.
+Preview returns the unformatted candidate. Commit writes that candidate.
 Mutation batches contain at most 50 requests. Rename batches create authorized missing parents without marker files.
 Batch preflight checks all targets. Do not assume whole-batch crash atomicity.
 Inspect incomplete and truncated bulk intelligence coverage, including budget omissions. Narrow the scope before treating missing matches as evidence.
 
 ## Stop and recover
 
-Stop on stale hashes, ambiguous matches, stale receipts, capped reads, permission failures, or formatter failures.
+Stop on stale hashes, ambiguous matches, stale receipts, capped reads, permission failures.
 Reinspect the target and rebuild the operation through the supported route.
 Distinguish path policy from OS permissions. Do not broaden access without authorization.
 Change `ast-mcp.toml` through `config_core` and `config_paths`, never whole-file writers.

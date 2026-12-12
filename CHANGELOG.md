@@ -1,5 +1,20 @@
 # Changelog
 
+## NEXT_RELEASE
+
+- Add the `text_search` tool: literal (or regex) line search without AST parsing, returning 1-based `path:line:column` matches with scan coverage and a continuation cursor for truncated results. Oversized and binary files are reported under scan omitted paths by reason instead of failing the call. Available since NEXT_RELEASE.
+- Make `file_read` lean by default: capabilities are included only when `includeCapabilities` is true; every result still carries the streaming whole-file SHA-256. Available since NEXT_RELEASE.
+- Add `file_read` match-lines reads: `match` returns matching lines with optional context and a `matches` array (`{line, column, text}`), with zero matches returning empty `matches` instead of an error. Available since NEXT_RELEASE.
+- Return one settled outcome per request for `file_read`, `file_capabilities`, and `file_hash` (`{status:'fulfilled',value}` or `{status:'rejected',error:{message,code?,suggestedNextCall?}}`), so one bad file never loses sibling results. If every item rejects, the call itself errors with the first item's error. Available since NEXT_RELEASE.
+- Supporting scans carry only a top-level `cursor` when truncated or windowed, instead of re-scanning from zero. Available since NEXT_RELEASE.
+- Surface a best-effort index summary on `workspace_open` (`workspace.index`) without blocking the open, kicking a background refresh when stale or pending. Available since NEXT_RELEASE.
+- Emit repo-relative scan, intelligence, and file-tool result paths (batch keys, `filePath` fields, `file_hash`, capabilities, rename destinations, and created/removed directory lists) when a workspace is selected, with no `../` segments, and resolved-absolute paths without one; file-tool results under a workspace also echo `workspaceId` so relative paths can be re-supplied on the next call. Available since NEXT_RELEASE.
+- The top-level `cursor` is absent when the page itself was truncated, so following it cannot skip lost items. Available since NEXT_RELEASE.
+- Note bare `ast-mcp` with piped stdin now prints a stderr hint to use `ast-mcp mcp`; stdout help is unchanged. Available since NEXT_RELEASE.
+- Breaking: remove source formatting (`[formatting]`, `[dependencies] dprint_binary`, and related environment overrides); patches and writes no longer auto-format, and removed keys are silently stripped at load. V1 migration deletes removed sections with a warning. Removed since NEXT_RELEASE.
+- Remove the unused direct `sharp` dependency and override. Removed since NEXT_RELEASE.
+- Preserve comments when the installer edits commented JSONC host configs. Available since NEXT_RELEASE.
+
 ## 0.9.3
 
 - Scan package and website installs with Socket and audit both dependency lockfiles in CI. Available since 0.9.3.

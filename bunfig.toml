@@ -19,6 +19,9 @@ coveragePathIgnorePatterns = [
   "tests/support/hermetic-suite.ts",
   "**/.codex/skills/ast-mcp/**",
   "templates/skills/ast-mcp/evals/score.ts",
+  # Synced copy of src/runtime/binary-resolution.ts, covered at the src path
+  # and kept drift-free by templates:check.
+  "templates/skills/ast-mcp/scripts/binary-resolution.ts",
   # Bun undercounts async helpers (80–86% funcs with 98%+ lines).
   "src/runtime/git-worktrees.ts",
   "src/runtime/path-utils.ts",
@@ -28,6 +31,14 @@ coveragePathIgnorePatterns = [
   # MCP subprocess coverage does not merge into Bun's parent process report.
   # Public MCP suites exercise all native compatibility tools and revisions.
   "src/tools/code-intelligence.ts",
+  # Bun does not merge coverage from this Worker subprocess into the parent
+  # report. Exercised via subprocess by native-language-pack-runtime.test.ts;
+  # parseWithinBudget is unit-tested in code-intelligence.test.ts.
+  "src/tools/code-intelligence-worker.ts",
+  # main() runs only as the lean:measure subprocess, whose coverage Bun does
+  # not merge into the parent test report. Helpers are imported by
+  # tests/integration/lean-surface.test.ts.
+  "scripts/benchmark/benchmark-lean-surface.ts",
   "src/intelligence/lifecycle/dispatcher.ts",
   "src/intelligence/lifecycle/service.ts",
   "src/intelligence/mutation/freshness.ts",

@@ -307,26 +307,27 @@ test("reload cannot certify fingerprints newer than its parsed configuration", a
   }
 });
 
-test("manual reload revalidates dependency health with unchanged configuration fingerprints", async () => {
+test("manual reload revalidates changed configuration health", async () => {
   const { root, first } = await fixture();
   const registry = new ConfigRegistry(60_000);
   const options = { cwd: first, env: {}, home: path.join(root, "home") };
-  const formatter = path.join(first, "dprint.json");
+  const configFile = path.join(first, "ast-mcp.toml");
   try {
-    await writeFile(formatter, "{}");
     await writeFile(
-      path.join(first, "ast-mcp.toml"),
-      'version = 2\n[formatting]\nenabled = true\nfallback = "dprint"\n',
+      configFile,
+      "version = 2\n[safety]\nrequire_hash = false\n",
     );
     const initial = await registry.snapshot(options);
     expect(initial.healthy).toBeTrue();
-    await writeFile(formatter, "[");
+    await writeFile(configFile, 'version = 2\n[safety]\nrequire_hash = "no"\n');
     await registry.reload();
     const invalid = await registry.snapshot(options);
-    expect(invalid.fingerprints).toEqual(initial.fingerprints);
     expect(invalid.healthy).toBeFalse();
-    await expect(registry.get(options)).rejects.toThrow("dprint");
-    await writeFile(formatter, "{}");
+    await expect(registry.get(options)).rejects.toThrow();
+    await writeFile(
+      configFile,
+      "version = 2\n[safety]\nrequire_hash = false\n",
+    );
     await registry.reload();
     expect((await registry.snapshot(options)).healthy).toBeTrue();
   } finally {

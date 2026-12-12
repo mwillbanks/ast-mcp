@@ -1,4 +1,4 @@
-import { realpathSync, statSync } from "node:fs";
+import { readdirSync, realpathSync, statSync } from "node:fs";
 import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
@@ -215,7 +215,33 @@ export function executableCandidate(
   candidates: string[],
   platform: NodeJS.Platform,
 ) {
-  return candidates.find((candidate) => isExecutable(candidate, platform));
+  const direct = candidates.find((candidate) =>
+    isExecutable(candidate, platform),
+  );
+  if (direct || platform !== "win32") return direct;
+  // Win32 names are case-insensitive: PATHEXT yields ".EXE" while packages
+  // ship "ast-mcp.exe"/"ast-mcp.cmd", so match on-disk casing when a
+  // POSIX host simulates win32 (direct statSync is case-sensitive there).
+  const listings = new Map<string, string[]>();
+  for (const candidate of candidates) {
+    const directory = path.dirname(candidate);
+    let entries = listings.get(directory);
+    if (!entries) {
+      try {
+        entries = readdirSync(directory);
+      } catch {
+        entries = [];
+      }
+      listings.set(directory, entries);
+    }
+    const wanted = path.basename(candidate).toLowerCase();
+    const actual = entries.find((entry) => entry.toLowerCase() === wanted);
+    if (actual) {
+      const resolved = path.join(directory, actual);
+      if (isExecutable(resolved, platform)) return resolved;
+    }
+  }
+  return undefined;
 }
 
 export function resolveLocalBinaryAlias(

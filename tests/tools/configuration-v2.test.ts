@@ -72,8 +72,6 @@ test("configuration tools expose health, policy, and bounded document selectors"
       path.join(root, "ast-mcp.toml"),
       [
         "version = 2",
-        "[formatting]",
-        'fallback = "preserve"',
         "[[paths]]",
         'id = "workspace"',
         'path = "."',

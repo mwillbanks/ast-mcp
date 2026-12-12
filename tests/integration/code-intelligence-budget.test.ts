@@ -153,11 +153,15 @@ for (const transportKind of ["stdio", "http"] as const) {
           arguments: { filePaths: [source] },
         }),
       );
-      const expectedSha256 = (
+      const hashOutcome = (
         sourceHash.structuredContent as {
-          data: { files: Array<{ sha256: string }> };
+          data: {
+            files: Array<{ status: string; value?: { sha256: string } }>;
+          };
         }
-      ).data.files[0]!.sha256;
+      ).data.files[0]!;
+      expect(hashOutcome.status, JSON.stringify(sourceHash)).toBe("fulfilled");
+      const expectedSha256 = hashOutcome.value!.sha256;
       const referenced = await deadline(
         client.callTool({
           name: "file_delete",
@@ -236,10 +240,15 @@ for (const transportKind of ["stdio", "http"] as const) {
           arguments: { paths: ["oversized.ts"] },
         }),
       );
-      expect(oversized.isError).toBeTrue();
-      expect(JSON.stringify(oversized.structuredContent)).toContain(
-        "intelligence_budget_exceeded",
-      );
+      expect(oversized.isError, JSON.stringify(oversized)).not.toBeTrue();
+      expect(oversized.structuredContent).toMatchObject({
+        data: {
+          exhaustive: false,
+          total: 0,
+          truncated: true,
+          scan: { omitted: { sourceSize: 1 } },
+        },
+      });
       expect((await hash()).isError).not.toBeTrue();
       const structural = await deadline(
         client.callTool({

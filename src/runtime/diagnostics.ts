@@ -102,7 +102,6 @@ export async function collectDiagnostics(options: DiagnosticsOptions = {}) {
         "unknown",
       requireHash: config?.safety.requireHash ?? null,
       hookEnabled: config?.safety.hook.enabled ?? null,
-      formattingEnabled: config?.formatting.enabled ?? null,
       sources: {
         global: Boolean(config?.sources.global),
         project: Boolean(config?.sources.project),

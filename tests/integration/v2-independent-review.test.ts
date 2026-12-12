@@ -32,9 +32,6 @@ async function workspace(prefix: string): Promise<string> {
     path.join(root, "ast-mcp.toml"),
     [
       "version = 2",
-      "[formatting]",
-      "enabled = false",
-      'fallback = "preserve"',
       "[[paths]]",
       'id = "workspace"',
       'path = "."',

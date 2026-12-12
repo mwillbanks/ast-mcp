@@ -110,8 +110,6 @@ for (const {
       `version = 2
 [telemetry]
 enabled = false
-[formatting]
-enabled = false
 [[paths]]
 id = "benchmark-workspace"
 path = "."
@@ -240,11 +238,19 @@ policies = { read = "allow", write = "allow", delete = "allow" }
       workspaceId,
     });
     assert(retrieved.results.length > 0);
-    const sha = await tool<{ files: Array<{ sha256: string }> }>("file_hash", {
+    const sha = await tool<{
+      files: Array<{ status: string; value?: { sha256: string } }>;
+    }>("file_hash", {
       filePaths,
       workspaceId,
     });
-    const hashes = sha.files.map(({ sha256 }) => sha256);
+    for (const outcome of sha.files)
+      assert.equal(
+        outcome.status,
+        "fulfilled",
+        `file_hash outcome was not fulfilled: ${JSON.stringify(outcome)}`,
+      );
+    const hashes = sha.files.map((outcome) => outcome.value!.sha256);
     assert.equal(hashes.length, filePaths.length);
     const preview = await tool<{
       files: Record<string, { previewReceipt: string }>;

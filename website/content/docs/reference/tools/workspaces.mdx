@@ -13,11 +13,11 @@ Opens an absolute checkout or repository directory for this server session and r
 
 **Choose this tool:** Open a checkout before a persistent query, a historical read, or selecting storage.
 
-**Side effects:** Creates a session-local handle. Resolves Git, configuration, and storage; does not build an index.
+**Side effects:** Creates a session-local handle. Resolves Git, configuration, and storage; does not build synchronously; may kick a background refresh when stale or pending.
 
 **Approval:** The checkout must satisfy trusted roots and path policy. Requested access requires host approval.
 
-**Output:** Returns a session-local `workspaceId` for the selected checkout. The selection remains usable as files, commits, or branches change in that checkout. `generationWorkspaceId` identifies the content snapshot used by index and evidence tools. Separate worktrees have independent content identities, even when they share a repository or index storage.
+**Output:** Returns a session-local `workspaceId` for the selected checkout. The selection remains usable as files, commits, or branches change in that checkout. `generationWorkspaceId` identifies the content snapshot used by index and evidence tools. Separate worktrees have independent content identities, even when they share a repository or index storage. The returned workspace also carries a best-effort `index` summary (`{available:true, generationId, status, stale}` or `{available:false}`) read without blocking the open; a stale or pending summary kicks a background refresh. Available since NEXT_RELEASE.
 
 **Important failures:** Invalid directories, inaccessible roots, and changing configuration reject the open. Reopen after configuration or storage changes. A normal edit or HEAD change within the selected working checkout does not require reopening. Explicit historical revisions remain read-only and tied to their selected revision.
 

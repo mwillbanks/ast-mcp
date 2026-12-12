@@ -777,9 +777,18 @@ async function isolation(root: string) {
       name: "file_hash",
     });
     const hashData = hash.structuredContent as {
-      data?: { files?: Array<{ sha256?: string }> };
+      data?: {
+        files?: Array<{
+          status?: string;
+          value?: { sha256?: string };
+        }>;
+      };
     };
-    const expectedSha256 = hashData.data?.files?.[0]?.sha256;
+    const hashOutcome = hashData.data?.files?.[0];
+    const expectedSha256 =
+      hashOutcome?.status === "fulfilled"
+        ? hashOutcome.value?.sha256
+        : undefined;
     if (!expectedSha256)
       throw new Error(
         `Native file_hash omitted sha256: ${JSON.stringify(hash.structuredContent)}`,
@@ -820,7 +829,21 @@ async function isolation(root: string) {
       readFile(path.join(first, "scope.ts"), "utf8"),
       readFile(path.join(second, "scope.ts"), "utf8"),
     ]);
-    const crossScopeViolations = outsideDenied.isError ? 0 : 1;
+    // A denied file_read may settle as a rejected per-item outcome
+    // instead of a top-level tool error.
+    const fileReadDenied = (reply: {
+      isError?: boolean;
+      structuredContent?: unknown;
+    }) => {
+      const files = (
+        reply.structuredContent as
+          | { data?: { files?: Array<{ status?: string }> } }
+          | undefined
+      )?.data?.files;
+      return Boolean(reply.isError || files?.[0]?.status === "rejected");
+    };
+    const siblingWasDenied = fileReadDenied(siblingDenied);
+    const crossScopeViolations = fileReadDenied(outsideDenied) ? 0 : 1;
     const guardedWriteSuccess = !write.isError;
     const wrongWorktreeWrites =
       firstText.includes("changed") && secondText.includes("second") ? 0 : 1;
@@ -830,7 +853,7 @@ async function isolation(root: string) {
       firstMapSuccess: !firstMap.isError,
       gatePassed:
         guardedWriteSuccess &&
-        siblingDenied.isError &&
+        siblingWasDenied &&
         crossScopeViolations === 0 &&
         wrongWorktreeWrites === 0,
       guardedWriteError: write.isError
@@ -845,7 +868,7 @@ async function isolation(root: string) {
         firstIdentity !== secondIdentity &&
         firstIdentity.includes(path.basename(first)) &&
         secondIdentity.includes(path.basename(second)),
-      siblingDenied: siblingDenied.isError,
+      siblingDenied: siblingWasDenied,
       wrongWorktreeWrites,
     };
   } finally {

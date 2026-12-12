@@ -1,6 +1,13 @@
 import { expect, test } from "bun:test";
 import { spyOn } from "bun:test";
-import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import {
+  mkdtemp,
+  readFile,
+  readdir,
+  realpath,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 
@@ -37,7 +44,9 @@ async function project(
   work: (root: string, source: string, file: string) => Promise<void>,
   extra = "",
 ) {
-  const root = await mkdtemp(path.join(os.tmpdir(), "ast-mcp-sql-patch-"));
+  const root = await realpath(
+    await mkdtemp(path.join(os.tmpdir(), "ast-mcp-sql-patch-")),
+  );
   const source = "SELECT 1;\n";
   const file = path.join(root, "migration.sql");
   await writeFile(
@@ -60,22 +69,10 @@ policies = { read = "allow", write = "allow" }
   }
 }
 
-function sqlFormatterConfiguration(
-  policy: "advisory" | "required",
-  script = 'process.stdout.write("SELECT FROM;\\n")',
-) {
+function sqlConfiguration(policy: "advisory" | "required") {
   return `[files.patch.sql]
 policy = "${policy}"
 dialect = "${dialect}"
-[formatting]
-enabled = true
-fallback = "reject"
-[[formatting.formatters]]
-id = "sql-fixture"
-extensions = [".sql"]
-command = ${JSON.stringify(process.execPath)}
-args = ["-e", ${JSON.stringify(script)}, "{source_file}"]
-mode = "stdout"
 `;
 }
 
@@ -314,7 +311,7 @@ for (const patch of [
   );
 }
 
-test("formatter candidates use the same required SQL policy before replacement", async () => {
+test("receipt commits use the same required SQL policy before replacement", async () => {
   await project(async (_root, source, file) => {
     const preview = result(
       await patchFiles({
@@ -328,16 +325,18 @@ test("formatter candidates use the same required SQL policy before replacement",
       file,
     );
     expect(preview.sql.validation.status).toBe("valid");
-    await expect(
-      patchFiles({
+    const committed = result(
+      await patchFiles({
         [file]: {
           expectedSha256: sha256(source),
           previewReceipt: preview.previewReceipt,
         },
       }),
-    ).rejects.toMatchObject({ code: "sql_validation_rejected" });
-    expect(await readFile(file, "utf8")).toBe(source);
-  }, sqlFormatterConfiguration("required"));
+      file,
+    );
+    expect(committed.sql.validation.status).toBe("valid");
+    expect(await readFile(file, "utf8")).toBe("SELECT 2;\n");
+  }, sqlConfiguration("required"));
 });
 
 test("SQL overrides never suppress TypeScript or document validation", async () => {
@@ -556,7 +555,7 @@ test("expired SQL preview receipts reject without replacement", async () => {
 });
 
 for (const policy of ["advisory", "skip", "not_requested"] as const) {
-  test("formatter SQL errors respect " + policy + " policy", async () => {
+  test("SQL candidate validation respects " + policy + " policy", async () => {
     await project(async (root, source, file) => {
       const before = loads;
       const changed = result(
@@ -572,45 +571,42 @@ for (const policy of ["advisory", "skip", "not_requested"] as const) {
       );
       expect(changed.sql.validation.status).toBe(
         policy === "advisory"
-          ? "invalid"
+          ? "valid"
           : policy === "skip"
             ? "skipped"
             : "not_requested",
       );
       if (policy !== "advisory") expect(loads).toBe(before);
-      expect(await readFile(file, "utf8")).toBe("SELECT FROM;\n");
+      expect(await readFile(file, "utf8")).toBe("SELECT 2;\n");
       await expectNoCandidates(root);
-    }, sqlFormatterConfiguration("advisory"));
+    }, sqlConfiguration("advisory"));
   });
 }
 
-test("later required SQL formatter rejection prevents all batch commits", async () => {
-  const script = `const source = await Bun.stdin.text();
-if (process.argv[1].endsWith("z-later.sql")) {
-  if ((await Bun.file(process.argv[1].replace("z-later.sql", "migration.sql")).text()) !== "SELECT 1;\\n")
-    throw new Error("earlier file committed before staged validation");
-  process.stdout.write("SELECT FROM;\\n");
-} else process.stdout.write(source);`;
-  await project(
-    async (root, source, file) => {
-      const later = path.join(root, "z-later.sql");
-      await writeFile(later, source);
-      const request = {
-        expectedSha256: sha256(source),
-        patchStrategy: "aider_block" as const,
-        aiderBlocks: [{ search: "SELECT 1", replace: "SELECT 2" }],
-      };
-      await expect(
-        patchFiles({ [file]: request, [later]: request }),
-      ).rejects.toMatchObject({ code: "sql_validation_rejected" });
-      expect(await readFile(file, "utf8")).toBe(source);
-      expect(await readFile(later, "utf8")).toBe(source);
-      await expectNoCandidates(root);
-      const retry = result(await patchFiles({ [file]: request }), file);
-      expect(retry.sql.validation.status).toBe("valid");
-    },
-    sqlFormatterConfiguration("required", script),
-  );
+test("later required SQL rejection prevents all batch commits", async () => {
+  await project(async (root, source, file) => {
+    const later = path.join(root, "z-later.sql");
+    await writeFile(later, source);
+    const request = {
+      expectedSha256: sha256(source),
+      patchStrategy: "aider_block" as const,
+      aiderBlocks: [{ search: "SELECT 1", replace: "SELECT 2" }],
+    };
+    await expect(
+      patchFiles({
+        [file]: request,
+        [later]: {
+          ...request,
+          aiderBlocks: [{ search: "SELECT 1", replace: "SELECT FROM" }],
+        },
+      }),
+    ).rejects.toMatchObject({ code: "sql_validation_rejected" });
+    expect(await readFile(file, "utf8")).toBe(source);
+    expect(await readFile(later, "utf8")).toBe(source);
+    await expectNoCandidates(root);
+    const retry = result(await patchFiles({ [file]: request }), file);
+    expect(retry.sql.validation.status).toBe("valid");
+  }, sqlConfiguration("required"));
 });
 
 test("the single-file API forwards optional SQL policy", async () => {

@@ -84,23 +84,16 @@ test("configuration identity captures ambient inputs without derived workspace i
         home: path.join(root, "other"),
       }),
     ).not.toBe(key);
-    for (const env of [
-      { AST_MCP_DPRINT_CONFIG: "./format.json" },
-      { DPRINT_BINARY: "./bin/dprint" },
-      { DPRINT_BINARY: "bin\\dprint" },
-    ]) {
-      expect(
-        configurationResolutionKey({ ...options, env, cwd: root }),
-      ).not.toBe(configurationResolutionKey({ ...options, env }));
-    }
-    for (const env of [
-      { DPRINT_BINARY: "dprint" },
-      { AST_MCP_DPRINT_CONFIG: path.join(root, "format.json") },
-    ]) {
-      expect(configurationResolutionKey({ ...options, env, cwd: root })).toBe(
-        configurationResolutionKey({ ...options, env }),
-      );
-    }
+    expect(
+      configurationResolutionKey({
+        ...options,
+        env: {
+          DPRINT_BINARY: "./bin/dprint",
+          AST_MCP_DPRINT_CONFIG: "./f.json",
+        },
+        cwd: root,
+      }),
+    ).toBe(configurationResolutionKey({ ...options, env: {}, cwd: root }));
     expect(
       configurationResolutionKey({
         ...options,

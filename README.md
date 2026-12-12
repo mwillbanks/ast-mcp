@@ -26,7 +26,7 @@ Coding agents need more than a text editor. They need a way to understand code r
 - **Structural intelligence:** Directory digests, symbols, search, context, calls, dependencies, cycles, impact, and public API inspection.
 - **Guarded file operations:** Batched hashes, bounded reads, deterministic creation, exact patches, attributes, and reference-aware deletion.
 - **Local filesystem boundary:** File authorization applies to local files; intelligence workspace roots remain separate. Use web or connected tools for remote content, and apply normal file policy when saving it locally.
-- **Safe commits:** Fresh hashes, deterministic locks, candidate formatting, hash rechecks, and atomic replacement.
+- **Safe commits:** Fresh hashes, deterministic locks, hash rechecks, and atomic replacement.
 - **Agent routing:** Best-effort hooks, MCP-delivered skill instructions, and idempotent host configuration for Codex, Claude, Copilot, and VS Code.
 
 AST-capable files stay on the intelligence path instead of being retrieved as whole-file text. Unsupported formats use bounded reads and exact Aider search/replace blocks.
@@ -46,13 +46,13 @@ LanceDB stores metadata, graph records, lexical data, jobs, revisions, and vecto
 5. Apply ordered `astRules` or `aiderBlocks` through a keyed `file_patch` batch.
 6. Verify the resulting structure and run the repository's own quality gates.
 
-A stale hash, ambiguous match, capped preview, unsupported route, or lost MCP connection stops the write. Formatter failures preserve candidate content by default; explicit reject mode stops the write. ast-mcp never chooses a weaker editor path to force an edit through.
+A stale hash, ambiguous match, capped preview, unsupported route, or lost MCP connection stops the write. ast-mcp never chooses a weaker editor path to force an edit through.
 
 ## Distribution
 
 Available since 0.9.0. The npm package selects a compiled ESM bytecode executable on supported platforms. It embeds Bun and ships with its native runtime assets. On supported platforms, the npm-installed `ast-mcp` command starts the compiled executable with a Node launcher and requires no separate Bun installation. When the platform package is absent, the launcher runs the JavaScript bundle with an installed Bun runtime. Run `ast-mcp-bun` to invoke the bundle directly.
 
-Native Bun, tree-sitter, ast-grep, LanceDB, and Transformers components power code intelligence. JSON and JSONC configuration parsing uses Bun support without another parsing dependency. Formatting is optional and uses explicitly configured external commands; ast-mcp does not download formatters during file operations. Extracted-package tests exercise parse, index, status, retrieval, and guarded writes through both stdio and Streamable HTTP.
+Native Bun, tree-sitter, ast-grep, LanceDB, and Transformers components power code intelligence. JSON and JSONC configuration parsing uses Bun support without another parsing dependency. Extracted-package tests exercise parse, index, status, retrieval, and guarded writes through both stdio and Streamable HTTP.
 
 GitHub Releases also provides archives for macOS arm64, Linux arm64 and x64 (glibc and musl), and Windows x64. Keep the extracted `runtime/` directory beside the executable. Alpine arm64 requires `gcompat` for the bundled Markdown parser.
 
@@ -67,8 +67,6 @@ The hooks nudge common direct editor and manual mutation attempts toward ast-mcp
 ```npm
 npm install --save-dev @mwillbanks/ast-mcp
 ```
-
-Formatting is disabled by default. Install and configure a formatter separately only when you choose to enable formatting; ast-mcp does not download formatter binaries during file operations.
 
 ```bash
 ./node_modules/.bin/ast-mcp install \
@@ -89,7 +87,7 @@ Stdio remains the default. To generate Streamable HTTP entries instead, select H
 
 Add `--service` to create and start a macOS LaunchAgent or Linux systemd user unit. Local services require an explicit port. Without `--service`, the installer prints the manual `ast-mcp mcp --transport http` startup command. Windows supports manual HTTP startup but not managed services.
 
-npm, pnpm, Yarn Classic, and Yarn 2+ project installations are supported. The runtime resolves native dependencies from the installed package; any configured formatter must already be available on the server.
+npm, pnpm, Yarn Classic, and Yarn 2+ project installations are supported. The runtime resolves native dependencies from the installed package.
 
 Targets are `codex`, `claude`, `copilot`, or `all`. Local stdio definitions use absolute Bun runtime and CLI entry paths, pass `mcp`, and set the project directory as `cwd`; global definitions use a recognized Bun, npm, pnpm, or Yarn global-bin alias. The installer creates version 2 configuration and omits MCP environment fields. Uninstall preserves configuration.
 
@@ -165,9 +163,6 @@ excludes = [".git/**"]
 [safety.hook]
 enabled = true
 
-[formatting]
-enabled = false
-
 [telemetry]
 enabled = true
 
@@ -180,9 +175,9 @@ Resolution is deterministic: environment overrides, project `ast-mcp.toml`, the 
 
 User-facing config, installer, and skills commands default to `human` when stdout is a terminal and `json` when redirected. Set `[cli.output]` defaults or override them with `--output human|json|yaml|toml`. See the [commands reference](https://mwillbanks.github.io/ast-mcp/docs/reference/commands/#output-formats).
 
-Formatting is disabled by default. Enable it only with an installed external formatter configured for the target files. See the [formatting guide](https://mwillbanks.github.io/ast-mcp/docs/guides/formatting/) for dprint, Prettier, oxfmt, Biome, and other formatter setups. File access is restricted by default; see [filesystem access modes](https://mwillbanks.github.io/ast-mcp/docs/guides/filesystem-access/) before enabling unrestricted access. Unrestricted file access does not change intelligence workspace roots. Mutation tools expose a declared `files` batch. In restricted mode, version 2 requires explicit `[[paths]]` rules for file access outside the host baseline, including temporary paths.
+File access is restricted by default; see [filesystem access modes](https://mwillbanks.github.io/ast-mcp/docs/guides/filesystem-access/) before enabling unrestricted access. Unrestricted file access does not change intelligence workspace roots. Mutation tools expose a declared `files` batch. In restricted mode, version 2 requires explicit `[[paths]]` rules for file access outside the host baseline, including temporary paths.
 
-Inspect the result with `ast-mcp config validate` and `ast-mcp config show`. See the [configuration reference](https://mwillbanks.github.io/ast-mcp/docs/reference/configuration/) for the full schema, discovery rules, cache behavior, formatter contract, safety semantics, and migration guidance.
+Inspect the result with `ast-mcp config validate` and `ast-mcp config show`. See the [configuration reference](https://mwillbanks.github.io/ast-mcp/docs/reference/configuration/) for the full schema, discovery rules, cache behavior, safety semantics, and migration guidance.
 
 ## Telemetry
 
@@ -206,7 +201,7 @@ Start HTTP manually with `ast-mcp mcp --transport http [--host <address>] [--por
 
 ## Documentation
 
-The full documentation covers installation, host surfaces, MCP Skills delivery and export, telemetry and error reporting, code-intelligence selection, file tools, root isolation, optional formatting, filesystem access modes, connection diagnosis, the write state machine, Streamable HTTP, evaluation workflows, configuration, and limitations.
+The full documentation covers installation, host surfaces, MCP Skills delivery and export, telemetry and error reporting, code-intelligence selection, file tools, root isolation, filesystem access modes, connection diagnosis, the write state machine, Streamable HTTP, evaluation workflows, configuration, and limitations.
 
 **[Open the documentation website →](https://mwillbanks.github.io/ast-mcp/)**
 

@@ -1,5 +1,12 @@
 import { expect, test } from "bun:test";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  realpath,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 
@@ -8,7 +15,9 @@ import { patchFiles } from "../../src/patch/engine";
 import { sha256 } from "../../src/runtime/hash";
 
 test("AST batch preflight preserves bounded match locations before commit", async () => {
-  const root = await mkdtemp(path.join(os.tmpdir(), "ast-mcp-ast-batch-"));
+  const root = await realpath(
+    await mkdtemp(path.join(os.tmpdir(), "ast-mcp-ast-batch-")),
+  );
   const source = path.join(root, "value.ts");
   const original =
     "export const add = (left: number, right: number) => left + right;\n";
@@ -18,9 +27,6 @@ test("AST batch preflight preserves bounded match locations before commit", asyn
     path.join(root, "ast-mcp.toml"),
     [
       "version = 2",
-      "[formatting]",
-      "enabled = false",
-      'fallback = "preserve"',
       "[[paths]]",
       'id = "workspace"',
       'path = "."',

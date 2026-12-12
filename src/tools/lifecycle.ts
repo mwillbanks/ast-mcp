@@ -31,6 +31,7 @@ import {
   readFileChattrSnapshot,
   FileChattrSnapshots,
 } from "../runtime/attributes";
+import { resultPathFor, workspaceIdForResult } from "../runtime/display-path";
 import { deleteFilesSafely } from "../runtime/file-delete";
 import { renameFilesSafely } from "../runtime/file-rename";
 import { withFileLocks } from "../runtime/locks";
@@ -64,7 +65,7 @@ export default function registerLifecycleTools(
         readOnlyHint: false,
       },
       description:
-        "Applies guarded attributes through verified file handles to 1–50 files under deterministic locks; cancellation and incomplete rollback return structured failures.",
+        "Applies guarded attributes via verified handles to 1-50 files under locks; cancellation/incomplete rollback: structured failure. Approval errors top-level.",
       inputSchema: boundedFileBatch(
         z.object({
           chattr,
@@ -84,6 +85,7 @@ export default function registerLifecycleTools(
               withLanceMutationLifecycle(
                 async () => {
                   signal?.throwIfAborted();
+                  const echoedWorkspaceId = workspaceIdForResult();
                   const entries = await Promise.all(
                     Object.entries(requests).map(
                       async ([inputPath, request]) => ({
@@ -92,6 +94,17 @@ export default function registerLifecycleTools(
                       }),
                     ),
                   );
+                  const seenTargets = new Set<string>();
+                  for (const { filePath } of entries) {
+                    if (seenTargets.has(filePath))
+                      throw Object.assign(
+                        new Error(
+                          `file_chattr target appears more than once: ${filePath}`,
+                        ),
+                        { code: "duplicate_target", retryable: false },
+                      );
+                    seenTargets.add(filePath);
+                  }
                   const files: Record<string, unknown> = {};
                   await withFileLocks(
                     entries.map(({ filePath }) => filePath),
@@ -166,7 +179,7 @@ export default function registerLifecycleTools(
                             filePath,
                             sha256: snapshot.sha256,
                           });
-                          files[filePath] = {
+                          files[resultPathFor(filePath)] = {
                             chattr: await applyFileChattr(
                               filePath,
                               request.chattr as FileChattr,
@@ -242,7 +255,12 @@ export default function registerLifecycleTools(
                       signal,
                     },
                   );
-                  return { files };
+                  return {
+                    files,
+                    ...(echoedWorkspaceId
+                      ? { workspaceId: echoedWorkspaceId }
+                      : {}),
+                  };
                 },
                 { signal },
               ),
@@ -266,7 +284,7 @@ export default function registerLifecycleTools(
         readOnlyHint: false,
       },
       description:
-        "Deletes 1–50 files after one reference inventory per root and removes only authorized empty ancestors. A fresh expectedSha256 is required by default; safety.require_hash=false makes it optional, but supplied hashes remain enforced.",
+        "Deletes 1-50 files after reference inventory; removes authorized empty ancestors. expectedSha256 required unless safety.require_hash=false; supplied enforced. Approval top-level.",
       inputSchema: boundedFileBatch(
         z.object({
           expectedSha256: z.string().length(64).optional(),
@@ -281,7 +299,13 @@ export default function registerLifecycleTools(
       executeFileMutation(
         execute,
         { files, revision, workspaceId },
-        (signal) => deleteFilesSafely(files, signal),
+        async (signal) => {
+          const echoedWorkspaceId = workspaceIdForResult();
+          const result = await deleteFilesSafely(files, signal);
+          return echoedWorkspaceId
+            ? { ...result, workspaceId: echoedWorkspaceId }
+            : result;
+        },
         context,
         "file_delete",
       ),
@@ -296,7 +320,7 @@ export default function registerLifecycleTools(
         readOnlyHint: false,
       },
       description:
-        "Renames 1–50 files without replacement and creates authorized missing destination parents without marker files. A fresh expectedSha256 is required by default; safety.require_hash=false makes it optional, but supplied hashes remain enforced.",
+        "Renames 1-50 files without replacement; creates authorized parents. expectedSha256 required unless safety.require_hash=false; supplied enforced. Approval top-level.",
       inputSchema: boundedFileBatch(
         z.object({
           destination: z.string().min(1),
@@ -311,7 +335,13 @@ export default function registerLifecycleTools(
       executeFileMutation(
         execute,
         { files, revision, workspaceId },
-        (signal) => renameFilesSafely(files, signal),
+        async (signal) => {
+          const echoedWorkspaceId = workspaceIdForResult();
+          const result = await renameFilesSafely(files, signal);
+          return echoedWorkspaceId
+            ? { ...result, workspaceId: echoedWorkspaceId }
+            : result;
+        },
         context,
         "file_rename",
       ),

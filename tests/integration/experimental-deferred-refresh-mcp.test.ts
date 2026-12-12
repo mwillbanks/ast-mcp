@@ -137,6 +137,20 @@ async function runFixture(root: string, mode: FixtureMode): Promise<void> {
       releaseParse: releaseParse.resolve,
     };
   }
+  // Wait for the workspace_open background refresh kick to publish. When
+  // the pre-open marker is already clean, require a fresh clean epoch so
+  // the pre-kick state is not mistaken for the kick's publication.
+  async function settleOpenKick(previousEpoch?: string) {
+    const deadline = Date.now() + 20_000;
+    for (;;) {
+      const state = await deferredRefresh.readRefreshState(transactionPath);
+      if (state?.kind === "clean" && state.epoch !== previousEpoch)
+        return state;
+      if (Date.now() > deadline)
+        throw new Error("Open-time refresh kick did not settle");
+      await Bun.sleep(25);
+    }
+  }
   try {
     await server.connect(serverTransport);
     await client.connect(clientTransport);
@@ -290,7 +304,10 @@ async function runFixture(root: string, mode: FixtureMode): Promise<void> {
         },
       }),
     );
-    const previewReceipt = files[source]?.previewReceipt;
+    // Write-side batch results key by displayPath under a selected workspace.
+    const previewReceipt =
+      files[path.relative(checkout, source).split(path.sep).join("/")]
+        ?.previewReceipt;
     expect(previewReceipt).toBeDefined();
     expect(await readFile(source, "utf8")).toBe(previous + "\n");
     expect(await deferredRefresh.readRefreshState(transactionPath)).toEqual(
@@ -318,6 +335,25 @@ async function runFixture(root: string, mode: FixtureMode): Promise<void> {
     if (git) {
       workspaceId = await openWorkspace();
       expect(workspaceId).toBe(openedWorkspaceId);
+      // workspace_open kicks a background refresh on pending (surfaceIndex)
+      // in the project-runtime module graph, outside the schedule spy. Let
+      // it settle, then restore the pending marker this fixture drives
+      // manually (published generation preserved across scope transitions).
+      const settled = await settleOpenKick();
+      await deferredRefresh.markRefreshPending(
+        transactionPath,
+        [],
+        "a".repeat(64),
+        settled.storageScope,
+        { publishedGenerationId: originalGeneration },
+      );
+      await deferredRefresh.markRefreshPending(
+        transactionPath,
+        [],
+        settled.scope,
+        settled.storageScope,
+        { publishedGenerationId: originalGeneration },
+      );
     }
     const live = success<{
       files: Array<{ symbols: Array<{ name: string }> }>;
@@ -548,6 +584,16 @@ async function runFixture(root: string, mode: FixtureMode): Promise<void> {
       await configRegistry.reload();
       const reconfigured = await openWorkspace();
       expect(reconfigured).not.toBe(workspaceId);
+      // Settle the open-time refresh kick, then restore a pending marker in
+      // the pre-drift scope so the retrieve below observes scope drift.
+      const settled = await settleOpenKick(refreshed.epoch);
+      await deferredRefresh.markRefreshPending(
+        transactionPath,
+        [],
+        refreshed.scope,
+        settled.storageScope,
+        { publishedGenerationId: refreshed.publishedGenerationId },
+      );
       schedule.mockClear();
       const pending = await call("retrieve", {
         workspaceId: reconfigured,
@@ -563,7 +609,13 @@ async function runFixture(root: string, mode: FixtureMode): Promise<void> {
         throw new Error("Config drift did not schedule a refresh");
       const [key, ticket, work, targetScope] = transition;
       if (!targetScope) throw new Error("Refresh target scope is missing");
-      expect(ticket.epoch).toBe(refreshed.epoch);
+      // workspace_open now kicks a background refresh on stale/pending
+      // (surfaceIndex); its marker transitions bump the epoch by design
+      // (markRefreshPending/markRefreshReady). The durable contract is
+      // that the scheduled ticket matches the current marker epoch.
+      const durable = await deferredRefresh.readRefreshState(key);
+      if (!durable) throw new Error("Refresh state is missing");
+      expect(ticket.epoch).toBe(durable.epoch);
       expect(targetScope).not.toBe(refreshed.scope);
       const buildCount = refreshSpy.mock.calls.length;
       const active = await acquireTransactionLock(key + ".refresh-job");
@@ -881,8 +933,6 @@ async function launchFixture(mode: FixtureMode): Promise<void> {
         [
           "version = 2",
           "[telemetry]",
-          "enabled = false",
-          "[formatting]",
           "enabled = false",
           "[[paths]]",
           'id = "fixture"',

@@ -1,0 +1,32 @@
+{
+  "literal-search-large-file": {
+    "calls": 1,
+    "wallMs": 7,
+    "outputBytes": 569
+  },
+  "broad-symbol-search": {
+    "calls": 1,
+    "wallMs": 155,
+    "outputBytes": 43152
+  },
+  "same-file-callers": {
+    "calls": 1,
+    "wallMs": 28,
+    "outputBytes": 348
+  },
+  "match-lines-read": {
+    "calls": 1,
+    "wallMs": 5,
+    "outputBytes": 597
+  },
+  "partial-batch": {
+    "calls": 1,
+    "wallMs": 2,
+    "outputBytes": 1345
+  },
+  "patch-from-read-sha": {
+    "calls": 2,
+    "wallMs": 56,
+    "outputBytes": 876
+  }
+}

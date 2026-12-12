@@ -28,7 +28,6 @@ type Command = [string, ...string[]];
 type FixturePolicy = {
   requireHash?: boolean;
   mutationLock?: boolean;
-  format?: boolean;
 };
 type Observation = {
   code?: string;
@@ -141,9 +140,6 @@ function options(args: string[]) {
       case "--mutation-lock":
         fixturePolicy.mutationLock = booleanOption(name, value);
         break;
-      case "--format":
-        fixturePolicy.format = booleanOption(name, value);
-        break;
       case "--command":
         command = launchCommand(value);
         break;
@@ -231,27 +227,11 @@ const policy = [
 ].join("\n");
 
 async function writeGlobalPolicy(configHome: string, config: FixturePolicy) {
-  const { requireHash, mutationLock, format } = config;
-  if (
-    requireHash === undefined &&
-    mutationLock === undefined &&
-    format === undefined
-  )
-    return;
+  const { requireHash, mutationLock } = config;
+  if (requireHash === undefined && mutationLock === undefined) return;
   const lines = ["version = 2", "[safety]"];
   if (requireHash !== undefined) lines.push("require_hash = " + requireHash);
   if (mutationLock !== undefined) lines.push("mutation_lock = " + mutationLock);
-  if (format !== undefined) lines.push("[formatting]", "enabled = " + format);
-  if (format)
-    lines.push(
-      'fallback = "reject"',
-      "[[formatting.formatters]]",
-      'id = "benchmark-identity"',
-      "command = " + JSON.stringify(process.execPath),
-      'args = ["-e", "process.stdout.write(await Bun.stdin.text());"]',
-      'extensions = [".ts"]',
-      'mode = "stdout"',
-    );
   const directory = path.join(configHome, "ast-mcp");
   await mkdir(directory, { recursive: true });
   await writeFile(
@@ -987,8 +967,6 @@ async function main() {
             "Wall clock from timed work through the final exact-byte check, including all strict working reads.",
           timing:
             "Start and join clients together per wave. Percentiles include failed attempts. Indexed workloads verify changed working evidence after quiescence, outside workflow timing, with a fixed 20 s tool budget.",
-          formatting:
-            "Enabled samples spawn a Bun pass-through formatter and keep the same byte oracle.",
           indexedDomains:
             "Indexed overlap uses immutable anchors in per-client explicit stores. Indexed-contention uses the working storage domain and reports rejected calls without marking them as success.",
         },

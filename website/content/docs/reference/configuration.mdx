@@ -15,7 +15,7 @@ The effective value of each field is selected in this order:
 
 The project file is the nearest `ast-mcp.toml` from the selected workspace root up to its Git boundary. The global file is `${XDG_CONFIG_HOME:-~/.config}/ast-mcp/ast-mcp.toml` on POSIX and `%APPDATA%\ast-mcp\ast-mcp.toml` on Windows. Project selection prefers roots advertised by the MCP client, then `AST_MCP_PROJECT_ROOT`, legacy `AST_MCP_ROOTS`, and finally the process working directory.
 
-Objects merge by field and arrays replace the lower-precedence array, except that global and project `[[paths]]` rules are both retained for policy evaluation. Workspace roots, path-rule anchors, dprint configuration, and relative executable paths resolve from the TOML file that declares them. Use an absolute embedding `local_path` to avoid process-working-directory ambiguity. Unknown sections or keys, unsupported versions, malformed TOML, and invalid values fail with the source path and dotted key instead of being ignored.
+Objects merge by field and arrays replace the lower-precedence array, except that global and project `[[paths]]` rules are both retained for policy evaluation. Workspace roots and path-rule anchors resolve from the TOML file that declares them. Use an absolute embedding `local_path` to avoid process-working-directory ambiguity. Unknown sections or keys, unsupported versions, malformed TOML, and invalid values fail with the source path and dotted key instead of being ignored.
 
 `config_status.safety.filesystemAuthority` and diagnostics `configuration.filesystemAuthority` report privilege authority separately from last-writer provenance. Repeating trusted global unrestricted access in a project preserves that authority. Project-only expansion first follows scoped rules; only unmatched baseline denial requests broad activation. `policy_check` reports the same route through `authorization`: `scoped`, `unrestricted_pending`, or `unrestricted`. After broad activation, existing unrestricted policy bypass remains in effect. Configuration changes or explicit invalidation revoke generation-bound session approvals.
 
@@ -40,10 +40,6 @@ modes = ["ast", "text"]
 [files.patch]
 strategies = ["ast", "aider_block"]
 aider_matchers = ["exact", "whitespace", "relative-indentation", "diff-match-patch"]
-
-[formatting]
-enabled = false
-fallback = "preserve"
 
 [telemetry]
 enabled = true # default; set false to opt out
@@ -141,25 +137,6 @@ The tables list every accepted version 2 field. Defaults apply when all configur
 
 Hook names contain letters, digits, underscores, dots, colons, or hyphens, with 1–200 characters each. File access modes do not grant operating-system permissions. See [Safety](#safety) for activation and protected configuration files.
 
-### Formatting and dependency binaries
-
-| Field                                | Default                              | Accepted values and behavior                                                                          |
-| ------------------------------------ | ------------------------------------ | ----------------------------------------------------------------------------------------------------- |
-| `formatting.enabled`                 | `false`                              | Master switch for formatting candidates.                                                              |
-| `formatting.fallback`                | `"preserve"`                         | `preserve`, `reject`, or `dprint`; applies to unmatched files and formatter failures.                 |
-| `formatting.dprint_config`           | Project-root `dprint.json`           | Nonempty path; relative paths resolve from the declaring file. No bundled configuration is installed. |
-| `formatting.formatters[].id`         | Required                             | Identifier, 1–128 characters; at most 64 entries.                                                     |
-| `formatting.formatters[].command`    | Required                             | Executable name or path, 1–4096 characters; invoked without a shell.                                  |
-| `formatting.formatters[].args`       | `[]`                                 | At most 64 arguments, each at most 4096 characters; supports documented placeholders.                 |
-| `formatting.formatters[].enabled`    | Enabled unless false                 | Per-entry switch, subordinate to the master switch.                                                   |
-| `formatting.formatters[].mode`       | `"stdout"`                           | `stdout` or staged `in_place`.                                                                        |
-| `formatting.formatters[].extensions` | `[]`                                 | At most 64 extensions beginning with a dot, such as `.ts`.                                            |
-| `formatting.formatters[].globs`      | `[]`                                 | At most 64 selectors, each 1–4096 characters.                                                         |
-| `formatting.formatters[].timeout_ms` | `30000`                              | Integer from 1 to 120000 milliseconds.                                                                |
-| `dependencies.dprint_binary`         | Automatic installed-binary discovery | Nonempty executable path override for dprint compatibility.                                           |
-
-Each formatter requires at least one extension or glob. Selectors use OR matching; the first enabled matching entry runs. See [Optional formatting](/docs/guides/formatting) for valid complete entries.
-
 ### Intelligence storage, retrieval, and generation
 
 | Field                                          | Default                                               | Accepted values and behavior                                                                                                 |
@@ -215,7 +192,7 @@ For MCP sampling, replace the provider table with `kind = "mcp"`, `model = "your
 
 Stop prior-version AST-MCP writers before upgrading on a shared checkout. Let the prior version recover any interrupted writes before starting writers from the new version.
 
-Set `safety.mutation_lock = false` in global configuration to skip the queue for an eligible patch. It must change one existing file without formatting or an index update. All patches still use an internal publication fence. Hash checks, approvals, and atomic writes remain in effect. A project can restore queuing with `mutation_lock = true`; AST-MCP ignores project `false`. Check `config_status.safety.mutationLock` for the effective value.
+Set `safety.mutation_lock = false` in global configuration to skip the queue for an eligible patch. It must change one existing file without an index update. All patches still use an internal publication fence. Hash checks, approvals, and atomic writes remain in effect. A project can restore queuing with `mutation_lock = true`; AST-MCP ignores project `false`. Check `config_status.safety.mutationLock` for the effective value.
 
 AST-MCP uses temporary, account-private coordination for account-owned roots on supported local POSIX filesystems. Windows, network filesystems, and other ineligible roots retain the interoperable write guards. Durable write recovery data stays in its existing location.
 
@@ -270,7 +247,7 @@ The server keeps existing data in place. A checkout's recovery marker takes prec
 
 Semantic retrieval is optional. The default pinned Granite embedding profile is small and CPU-oriented. Override the model, revision, dimensions, dtype, pooling, device, workers, queue, batch size, and local artifact path together. Generation is disabled by default and never blocks structural tools. MCP providers use the active host sampling capability; HTTP providers require an explicit endpoint, model, and optional environment-variable name for the API key.
 
-Client roots and `AST_MCP_PROJECT_ROOT` provide the host baseline but are not authorization. Server-side top-level `paths` rules remain authoritative. A request spanning multiple advertised roots is accepted only when their effective safety, formatting, and dependency policies agree.
+Client roots and `AST_MCP_PROJECT_ROOT` provide the host baseline but are not authorization. Server-side top-level `paths` rules remain authoritative. A request spanning multiple advertised roots is accepted only when their effective safety policies agree.
 
 `workspace.worktrees` defaults to `include`. Linked git worktrees of each configured root join the filesystem baseline and inherit relative `[[paths]]` directory anchors. `request` keeps those remapped rules but requires approval for sibling worktree paths. `ignore` restores the previous behavior, denying sibling worktrees unless an explicit absolute rule covers them. The selected `projectRoot` stays on the checkout that bears `ast-mcp.toml`.
 
@@ -291,10 +268,6 @@ Generic `run({ lang: "sql" })` searches structural SQL syntax without selecting 
 ## Telemetry
 
 Telemetry defaults to enabled. Set `enabled = false` in global configuration to prevent SDK initialization and analytics network activity, or in project configuration to suppress events for that project. The global setting is a ceiling, so project configuration cannot re-enable telemetry when global telemetry is off. An omitted setting defaults to `true`; unresolved request policies and configuration errors suppress reporting. See the [telemetry and error reporting guide](/docs/guides/telemetry) for collected fields, exclusions, and privacy behavior.
-
-## Formatting
-
-Formatting is disabled by default, and the master switch overrides individual formatter entries. When enabled, configure an already-installed external formatter; ast-mcp does not download one during file operations. Configure a command, argument array, mode, timeout, and extension or glob selectors. The first enabled matching formatter runs. In `stdout` mode, candidate content enters stdin and stdout becomes the formatted result. In `in_place` mode, ast-mcp stages the candidate beside the target, gives the formatter the staged path as `{file}`, reads its output, and removes the stage; the live target is never passed to the formatter. `{source_file}` names the logical target and `{project_root}` names the selected project. The default `fallback = "preserve"` keeps candidate content when a formatter fails or times out. `fallback = "reject"` stops the write, while `fallback = "dprint"` tries dprint. Staging cleanup failures always stop the write. See the [optional formatting guide](/docs/guides/formatting) for dprint, Prettier, oxfmt, Biome, and other formatters.
 
 ## Safety
 
@@ -318,7 +291,7 @@ require_hash = true
 | Mutation hashes and atomic operations               | Retained                         | Retained; `require_hash` still controls whether callers must supply hashes |
 | Intelligence workspace roots, indexing, and storage | Unchanged                        | Unchanged                                                                  |
 
-Unrestricted mode does not disable protected configuration-file approval or mutation capability checks. It does not disable deletion reference checks or configured formatting. Hook routing remains a separate host integration.
+Unrestricted mode does not disable protected configuration-file approval or mutation capability checks. It does not disable deletion reference checks. Hook routing remains a separate host integration.
 
 File access defaults to `filesystem = "restricted"`. Restricted mode applies the host baseline, top-level `[[paths]]` rules, and symlink checks. Global configuration can select `filesystem = "unrestricted"` as a host setting. Project configuration requires session-scoped host approval tied to the canonical project and effective safety configuration. Modern stateless HTTP has no trusted caller session for host approval, so approval-required operations fail closed; explicit global permissions remain usable. Use stdio or a legacy HTTP session for approval flows. Unrestricted mode bypasses ast-mcp path policies, boundaries, and symlink restrictions for file operations while preserving OS permissions, hash guards, atomic operations, and immutable revision protection. It does not change intelligence workspace roots, indexing, or storage. See the [filesystem access guide](/docs/guides/filesystem-access).
 
@@ -336,7 +309,7 @@ Project rules that broaden beyond the host baseline are reduced from `allow` to 
 
 Agents must use the grouped tools rather than rewriting `ast-mcp.toml` as a whole file:
 
-- `config_core` updates `cli.output`, `workspace`, `telemetry`, `safety`, `files`, `formatting`, `intelligence`, `http`, `dependencies`, and `mcp.configuration`. Batch every key that belongs to those sections in one call. It does not change `[[paths]]` or `[[formatting.formatters]]`.
+- `config_core` updates `cli.output`, `workspace`, `telemetry`, `safety`, `files`, `intelligence`, `http`, and `mcp.configuration`. Batch every key that belongs to those sections in one call. It does not change `[[paths]]`.
 - `config_paths` adds, updates, or removes `[[paths]]` rules in one operations batch. A single path rule can be fully specified in one add or update; partial `policies` updates merge with the existing rule. It does not change core sections.
 - `target` is `project` or `global` and defaults to `project`. Version 1 files must be migrated first.
 
@@ -344,7 +317,7 @@ A successful write validates version 2 schema, replaces the file atomically, inv
 
 ## Version 1 compatibility fields
 
-Version 1 accepts the shared output, workspace, dependency, HTTP, telemetry, hook, and filesystem settings. Its formatter entries have no `id`, `enabled`, or `mode`; migration adds these fields. Version 2 introduces explicit path rules, file methods, formatting fallback, intelligence, and MCP configuration-tool controls.
+Version 1 accepts the shared output, workspace, HTTP, telemetry, hook, and filesystem settings. Version 2 introduces explicit path rules, file methods, intelligence, and MCP configuration-tool controls.
 
 These additional safety fields are accepted only in version 1:
 
@@ -366,8 +339,6 @@ Version 2 rejects these legacy keys. See [configuration migration](/docs/guides/
 | `AST_MCP_ALLOW_ANY_PATH`            | v1 deprecated compatibility                 |
 | `AST_MCP_ALLOW_EXTERNAL_ROOTS`      | v1 deprecated compatibility                 |
 | `AST_MCP_ALLOW_TEMP_DIRECTORY`      | v1 deprecated compatibility                 |
-| `AST_MCP_DPRINT_CONFIG`             | `formatting.dprint_config`                  |
-| `DPRINT_BINARY`                     | `dependencies.dprint_binary`                |
 | `AST_MCP_HTTP_HOST`                 | `http.host`                                 |
 | `PORT`                              | `http.port`                                 |
 | `AST_MCP_SESSION_TIMEOUT_MS`        | `http.session_timeout_ms`                   |
@@ -385,10 +356,10 @@ ast-mcp config migrate --check  # 0 current, 2 required, 1 invalid
 ast-mcp config migrate --write  # atomic write plus .v1.bak
 ```
 
-The `config_status` tool returns redacted effective configuration, including telemetry and `mcp.configuration`, provenance, generation, formatter order, and health. `policy_check` reports side-effect-free decisions. A process-wide registry watches global and discovered project configuration, debounces atomic reloads, and periodically reconciles fingerprints. Ordinary tool calls use immutable in-memory snapshots. Passive reloads preserve the generation when configuration identity is unchanged; changed identity advances it. Explicit invalidation advances the generation even when configuration is unchanged, revoking generation-bound approvals and workspace bindings. `config_core` and `config_paths` invalidate the registry after a successful write so later calls use the new snapshot. Invalid reloads mark the root unhealthy and fail closed while retaining the last valid snapshot only for diagnostics.
+The `config_status` tool returns redacted effective configuration, including telemetry and `mcp.configuration`, provenance, generation, and health. `policy_check` reports side-effect-free decisions. A process-wide registry watches global and discovered project configuration, debounces atomic reloads, and periodically reconciles fingerprints. Ordinary tool calls use immutable in-memory snapshots. Passive reloads preserve the generation when configuration identity is unchanged; changed identity advances it. Explicit invalidation advances the generation even when configuration is unchanged, revoking generation-bound approvals and workspace bindings. `config_core` and `config_paths` invalidate the registry after a successful write so later calls use the new snapshot. Invalid reloads mark the root unhealthy and fail closed while retaining the last valid snapshot only for diagnostics.
 
 Local installer definitions omit environment fields and use project `ast-mcp.toml`. Global definitions remain project-neutral. `AST_MCP_PROJECT_ROOT`, `AST_MCP_ROOTS`, and `--root` remain deprecated for one release.
 
 ## Extension policy
 
-The strict top-level namespaces separate workspace selection, safety, formatting, dependency binaries, and transport settings so later hook, formatter, safety, and plugin features can extend their owning section without weakening validation. Keys are added only when runtime behavior exists; the loader does not accept misleading no-op placeholders.
+The strict top-level namespaces separate workspace selection, safety, and transport settings so later hook, safety, and plugin features can extend their owning section without weakening validation. Keys are added only when runtime behavior exists; the loader does not accept misleading no-op placeholders.

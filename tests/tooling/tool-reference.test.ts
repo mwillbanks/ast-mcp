@@ -58,7 +58,7 @@ test("canonical pages cover each registration once and every example satisfies i
         (match) => match[1],
       ),
     ).toEqual([...page.matchAll(/^## (\w+)$/gm)].map((match) => match[1]));
-  expect(actual).toHaveLength(44);
+  expect(actual).toHaveLength(45);
   expect(
     actual.find((tool) => tool.name === "read_symbols")?.inputSchema,
   ).toMatchObject({
@@ -82,6 +82,47 @@ test("canonical pages cover each registration once and every example satisfies i
   expect(() => captureToolReference(empty)).toThrow(
     "Missing documentation example",
   );
+});
+
+test("cursor is advertised only on native continuation tools", () => {
+  const continuation = new Set([
+    "digest",
+    "find_related",
+    "map",
+    "run",
+    "search",
+    "show",
+    "surface",
+  ]);
+  const native = [
+    "map",
+    "digest",
+    "show",
+    "read_symbols",
+    "implements",
+    "surface",
+    "deps",
+    "reverse_deps",
+    "cycles",
+    "graph",
+    "search",
+    "find_related",
+    "callers",
+    "callees",
+    "trace",
+    "impact",
+    "context",
+    "run",
+    "squeeze",
+  ];
+  const actual = captureToolReference();
+  for (const tool of actual.filter((entry) => native.includes(entry.name))) {
+    const properties = (tool.inputSchema.properties ?? {}) as Record<
+      string,
+      unknown
+    >;
+    expect("cursor" in properties, tool.name).toBe(continuation.has(tool.name));
+  }
 });
 
 test("documentation examples stay beneath their tool heading", () => {

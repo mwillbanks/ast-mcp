@@ -466,7 +466,7 @@ describe("guarded patch integration", () => {
       ),
     );
     const receipt = (preview.files as Record<string, Record<string, unknown>>)[
-      file
+      "notes.txt"
     ]?.previewReceipt as string;
     try {
       await expect(
@@ -484,7 +484,7 @@ describe("guarded patch integration", () => {
       expect(await readFile(file, "utf8")).toBe("before\n");
     } finally {
       const expiresAt = Date.parse(
-        (preview.files as Record<string, Record<string, unknown>>)[file]!
+        (preview.files as Record<string, Record<string, unknown>>)["notes.txt"]!
           .receiptExpiresAt as string,
       );
       await time.advanceBy(Math.max(0, expiresAt - time.now()));

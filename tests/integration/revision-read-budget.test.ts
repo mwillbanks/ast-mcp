@@ -267,10 +267,32 @@ for (const transportKind of ["stdio", "http"] as const) {
           name: "map",
           arguments: { workspaceId, paths: ["large.ts"], timeout_ms: 2_000 },
         });
-        expect(oversized.isError, JSON.stringify(oversized)).toBeTrue();
-        expect(JSON.stringify(oversized.structuredContent)).toContain(
+        // Oversized scans return partial data, never a top-level budget error.
+        expect(oversized.isError, JSON.stringify(oversized)).not.toBeTrue();
+        expect(JSON.stringify(oversized.structuredContent)).not.toContain(
           "intelligence_budget_exceeded",
         );
+        expect(oversized.structuredContent).toMatchObject({
+          data: {
+            exhaustive: false,
+            files: [],
+            scan: {
+              omitted: { sourceSize: 1 },
+              paths: { sourceSize: ["large.ts"] },
+              truncated: true,
+            },
+            total: 0,
+            truncated: true,
+          },
+          ok: true,
+        });
+        expect(
+          (
+            oversized.structuredContent as {
+              data: { suggestedNextCall?: string };
+            }
+          ).data.suggestedNextCall,
+        ).toContain("Retry with narrower paths");
         const normal = await client.callTool({
           name: "map",
           arguments: { workspaceId, paths: ["small.ts"], timeout_ms: 2_000 },

@@ -206,6 +206,16 @@ test("successful lifecycle batches retain workspace identity and hash-guard move
       withMutationLifecycle(lifecycle, async () => {
         const attributed = await handlers.get("file_chattr")!({ files });
         expect(attributed.isError).not.toBe(true);
+        const attributedData = attributed.structuredContent as {
+          data: { files: Record<string, unknown>; workspaceId?: string };
+        };
+        expect(Object.keys(attributedData.data.files)).toEqual([
+          "first.txt",
+          "second.txt",
+        ]);
+        expect(attributedData.data.workspaceId).toBe(
+          selected.selectionWorkspaceId ?? selected.workspaceId,
+        );
         if (process.platform !== "win32")
           expect((await stat(second)).mode & 0o777).toBe(0o600);
         const destination = join(root, "moved.txt");
@@ -218,6 +228,13 @@ test("successful lifecycle batches retain workspace identity and hash-guard move
           },
         });
         expect(moved.isError).not.toBe(true);
+        expect(
+          (
+            moved.structuredContent as {
+              data: { workspaceId?: string };
+            }
+          ).data.workspaceId,
+        ).toBe(selected.selectionWorkspaceId ?? selected.workspaceId);
         expect(await Bun.file(first).exists()).toBe(false);
         expect(await Bun.file(destination).text()).toBe("first");
         const deleted = await handlers.get("file_delete")!({
@@ -226,12 +243,49 @@ test("successful lifecycle batches retain workspace identity and hash-guard move
           },
         });
         expect(deleted.isError).not.toBe(true);
+        expect(
+          (
+            deleted.structuredContent as {
+              data: { workspaceId?: string };
+            }
+          ).data.workspaceId,
+        ).toBe(selected.selectionWorkspaceId ?? selected.workspaceId);
         expect(await Bun.file(destination).exists()).toBe(false);
       }),
     );
     expect(events).toEqual(["file_chattr", "file_rename", "file_delete"]);
   } finally {
     await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("file_chattr rejects duplicate resolved targets without changing metadata", async () => {
+  const { root, first, handlers } = await fixture();
+  try {
+    const alias = `${root}/nested/../first.txt`;
+    const result = await handlers.get("file_chattr")!({
+      files: {
+        [first]: {
+          chattr: { chmod: 0o600 },
+          expectedSha256: new Bun.CryptoHasher("sha256")
+            .update("first")
+            .digest("hex"),
+        },
+        [alias]: {
+          chattr: { chmod: 0o664 },
+          expectedSha256: new Bun.CryptoHasher("sha256")
+            .update("first")
+            .digest("hex"),
+        },
+      },
+    });
+    expect(result.isError).toBe(true);
+    expect(result.structuredContent).toMatchObject({
+      error: { code: "duplicate_target" },
+    });
+    expect(await Bun.file(first).text()).toBe("first");
+  } finally {
+    await rm(root, { force: true, recursive: true });
   }
 });
 
