@@ -520,3 +520,53 @@ test("live search reflects dirty-tree edits made after an earlier scan", async (
     await rm(root, { recursive: true, force: true });
   }
 }, 30_000);
+
+test("cursor is honoured only for continuation tools", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "ast-bulk-cursor-gate-"));
+  const api = harness(root);
+  try {
+    for (const name of ["markerA", "markerB", "markerC"])
+      await writeFile(
+        path.join(root, `${name.slice(-1).toLowerCase()}.ts`),
+        `export const ${name} = 1;\n`,
+      );
+    const searched = await api.call("search", {
+      query: "marker",
+      scan_limit: 2,
+    });
+    expect(searched.isError, JSON.stringify(searched)).not.toBeTrue();
+    const validCursor =
+      searched.structuredContent.data.scan.continuation?.cursor;
+    expect(validCursor?.length).toBeGreaterThan(0);
+
+    // A valid cursor still pages a continuation (unionable) tool.
+    const resumed = await api.call("search", {
+      query: "marker",
+      scan_limit: 2,
+      cursor: validCursor,
+    });
+    expect(resumed.isError, JSON.stringify(resumed)).not.toBeTrue();
+    expect(resumed.structuredContent.data.scan).toMatchObject({
+      candidates: 3,
+      parsed: 1,
+      exhaustive: true,
+    });
+    expect(resumed.structuredContent.data.scan.continuation).toBeUndefined();
+
+    // A malformed cursor on a continuation tool gets the typed envelope.
+    const malformed = await api.call("search", {
+      query: "marker",
+      cursor: "not-a-cursor",
+    });
+    expect(malformed.isError, JSON.stringify(malformed)).toBeTrue();
+    expect(malformed.structuredContent.error?.code).toBe("invalid_scan_cursor");
+
+    // The same valid cursor on a transitive tool is rejected, not windowed.
+    const graphed = await api.call("graph", { cursor: validCursor });
+    expect(graphed.isError, JSON.stringify(graphed)).toBeTrue();
+    expect(graphed.structuredContent.error?.code).toBe("invalid_scan_cursor");
+  } finally {
+    await api.close();
+    await rm(root, { recursive: true, force: true });
+  }
+}, 30_000);

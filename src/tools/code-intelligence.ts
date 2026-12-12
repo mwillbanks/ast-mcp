@@ -707,6 +707,14 @@ async function loadFiles(
   name: ToolName,
 ): Promise<{ files: NativeFile[]; root: string; scan: ScanCoverage }> {
   throwIfAborted(signal);
+  // Only continuation tools may resume by cursor; a hand-supplied cursor on
+  // a transitive tool would window the scan and misreport tail-only coverage.
+  if (input.cursor && !CONTINUATION_TOOLS.has(name))
+    throw Object.assign(new Error("Invalid scan continuation cursor"), {
+      code: "invalid_scan_cursor",
+      retryable: false,
+      suggestedNextCall: "Retry without cursor",
+    });
   const explicit = explicitPaths(input);
   const exactCandidate = !input.glob && explicit.length === 1;
   // Start a dedicated worker during inventory for known broad scans.
