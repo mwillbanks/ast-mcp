@@ -10,13 +10,15 @@ File operations are batch-oriented and explicit about state. Mutation tools decl
 
 ## file_hash
 
-Streams up to 50 complete files into SHA-256 without returning their contents. Use it immediately before guarded changes, including AST-capable files.
+Streams up to 50 complete files into SHA-256 without returning their contents. Each path settles independently in request order, so one missing path rejects only its own entry. After a `file_read`, reuse the `sha256` it returned as `expectedSha256` instead of a separate `file_hash` call; use `file_hash` for standalone hashing, including AST-capable files. Available since NEXT_RELEASE.
 
 ## file_capabilities and file_read
 
-`file_capabilities({ filePaths })` reports file kind, language, parse health, configuration generation, intrinsic AST/text/Aider support, and effective methods after configuration filtering.
+`file_capabilities({ filePaths })` reports file kind, language, parse health, configuration generation, intrinsic AST/text/Aider support, and effective methods after configuration filtering. Each path settles independently in request order: a missing or unreadable path rejects only its own entry.
 
-`file_read` accepts `mode: "auto" | "ast" | "text"`. AST mode returns a source map/requested `symbols` or RFC 6901-selected JSON, JSONC, TOML, or YAML values through `selectors`; text mode returns bounded exact content; auto prefers AST when available. Text requests use `range: { start, end }`, while the numeric zero-based, end-exclusive `lines: [start, end]` tuple remains a permanent compatibility alias. Results include the whole-file hash, size, resolved mode, and capabilities.
+`file_read` accepts `mode: "auto" | "ast" | "text"`. AST mode returns a source map/requested `symbols` or RFC 6901-selected JSON, JSONC, TOML, or YAML values through `selectors`; text mode returns bounded exact content; auto prefers AST when available. Text requests use `range: { start, end }`, while the numeric zero-based, end-exclusive `lines: [start, end]` tuple remains a permanent compatibility alias. Reads are lean by default: each result includes the whole-file hash, size, resolved mode, and slice coverage, and includes capabilities only when the request sets `includeCapabilities: true`. Available since NEXT_RELEASE. A batch returns one settled outcome per request in request order (`{status:'fulfilled',value}` or `{status:'rejected',error:{message,code?,suggestedNextCall?}}`), so one bad file never loses sibling reads; abort rejects the whole call.
+
+For a large file, set `match: { pattern, regex?, caseSensitive?, contextLines?, maxMatches? }` instead of paging blind slices. A match-lines read returns the matching lines with `contextLines` of surrounding context plus a `matches` array of `{line, column, text}` (1-based); zero matches returns empty `matches`, not an error. `match` cannot be combined with `selectors` or `symbols`, and an invalid regular expression fails with `invalid_pattern` (retry with `match.regex=false` for literal mode). Available since NEXT_RELEASE.
 
 ## file_write
 

@@ -23,6 +23,7 @@ ast-mcp exposes native intelligence tools directly. There is no generic proxy an
 | Tool           | Question                                                            |
 | -------------- | ------------------------------------------------------------------- |
 | `search`       | Where is this concept or symbol implemented?                        |
+| `text_search`  | Where does this literal text (or regex) occur, at path:line:column? |
 | `find_related` | What code is structurally or semantically similar to this location? |
 | `callers`      | Who calls this symbol?                                              |
 | `callees`      | What does this symbol call?                                         |
@@ -48,5 +49,7 @@ Guarded structural patches require a fresh hash by default. Supply an explicit e
 ## Bounded coverage
 
 Bulk scans return available results when source-size, aggregate source-byte, or parsed-data budgets omit files. Coverage reports omission reasons, total counts, and bounded example paths. Inspect `incomplete`, `exhaustive`, and `truncated` before interpreting absent search matches or graph edges. Dependency, digest, search, and graph consumers preserve incomplete status. Narrow the root or paths to obtain complete evidence.
+
+When a scan is windowed or truncated, its coverage can carry a `continuation` (`{cursor, remaining}`); pass that opaque cursor back as `cursor` to page the remainder instead of re-scanning from zero. Available since NEXT_RELEASE. `text_search` scans line by line without AST parsing and reports oversized and binary files under scan omitted paths by reason instead of failing the call; its `total` counts only the items returned by that call.
 
 An oversized exact-file request still returns a typed error. Mutation reference verification remains strict and does not treat partial intelligence as proof of safety.

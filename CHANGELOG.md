@@ -1,5 +1,15 @@
 # Changelog
 
+## NEXT_RELEASE
+
+- Add the `text_search` tool: literal (or regex) line search without AST parsing, returning 1-based `path:line:column` matches with scan coverage and a continuation cursor for truncated results. Oversized and binary files are reported under scan omitted paths by reason instead of failing the call. Available since NEXT_RELEASE.
+- Make `file_read` lean by default: capabilities are included only when `includeCapabilities` is true; every result still carries the streaming whole-file SHA-256. Available since NEXT_RELEASE.
+- Add `file_read` match-lines reads: `match` returns matching lines with optional context and a `matches` array (`{line, column, text}`), with zero matches returning empty `matches` instead of an error. Available since NEXT_RELEASE.
+- Return one settled outcome per request for `file_read`, `file_capabilities`, and `file_hash` (`{status:'fulfilled',value}` or `{status:'rejected',error:{message,code?,suggestedNextCall?}}`), so one bad file never loses sibling results. Available since NEXT_RELEASE.
+- Page truncated or windowed scans with a `scan.continuation` cursor (`{cursor, remaining}`) instead of re-scanning from zero. Available since NEXT_RELEASE.
+- Surface a best-effort index summary on `workspace_open` (`workspace.index`) without blocking the open, kicking a background refresh when stale or pending. Available since NEXT_RELEASE.
+- Emit repo-relative result paths when a workspace or root is known, with no `../` segments. Available since NEXT_RELEASE.
+
 ## 0.9.3
 
 - Scan package and website installs with Socket and audit both dependency lockfiles in CI. Available since 0.9.3.

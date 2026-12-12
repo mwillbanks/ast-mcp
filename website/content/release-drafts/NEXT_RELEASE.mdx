@@ -1,0 +1,26 @@
+---
+title: NEXT_RELEASE
+description: Search literal text in one call, read lean by default, and page truncated scans instead of re-scanning.
+---
+
+## Text search
+
+The new `text_search` tool finds literal text line by line without AST parsing, returning 1-based `path:line:column` matches with scan coverage. Set `regex: true` for a regular expression; matching is case-sensitive by default. Oversized and binary files are reported under scan omitted paths by reason instead of failing the call. Available since NEXT_RELEASE.
+
+## Lean reads, match lines, and per-item batch outcomes
+
+`file_read` is lean by default: results carry content, the streaming whole-file SHA-256, size, and slice coverage, and include capabilities only when the request sets `includeCapabilities: true`. Available since NEXT_RELEASE.
+
+For large files, a `match` request returns only the matching lines (with optional `contextLines`) plus a `matches` array instead of a blind slice; zero matches returns empty `matches`, not an error. Available since NEXT_RELEASE.
+
+`file_read`, `file_capabilities`, and `file_hash` return one settled outcome per request in request order (`{status:'fulfilled',value}` or `{status:'rejected',error:{message,code?,suggestedNextCall?}}`), so one bad file never loses sibling results. Abort still rejects the whole call. Available since NEXT_RELEASE.
+
+Reuse the `sha256` returned by `file_read` directly as `expectedSha256` when patching; `file_hash` remains for standalone hashing. Available since NEXT_RELEASE.
+
+## Continuation paging and index surfacing
+
+Truncated or windowed scans carry a `scan.continuation` cursor (`{cursor, remaining}`) so callers can page the remainder in one follow-up instead of re-scanning from zero. Available since NEXT_RELEASE.
+
+`workspace_open` returns a best-effort `workspace.index` summary without blocking on indexing, and kicks a background refresh when the index is stale or pending. Available since NEXT_RELEASE.
+
+Result paths are repo-relative when a workspace or root is known, with no `../` segments. Available since NEXT_RELEASE.

@@ -468,6 +468,32 @@ Returns exported native AST symbols. Bulk budget omissions return incomplete, tr
 }
 ```
 
+## text_search
+
+Searches literal text (regex=true for a regular expression) line by line without AST parsing. Returns 1-based path:line:column matches (total counts this call's items) with scan coverage; truncated or windowed results carry a continuation cursor for the remaining matches. Oversized and binary files are reported under scan omitted paths by reason instead of failing the call. Available since NEXT_RELEASE.
+
+**Choose this tool:** Find every literal occurrence of a string, or a regular-expression match when `regex: true`, without parsing ASTs. Supply `pattern`; matching is case-sensitive unless `caseSensitive: false`.
+
+**Side effects:** Reads source line by line without AST parsing. Does not edit files or publish a persistent index generation.
+
+**Approval:** Read, write, and delete policies apply independently. A request decision requires host approval; scoped grants do not activate unrestricted access.
+
+**Output:** Returns `items` with `path`, 1-based `line`, 1-based `column`, and `text`, plus `total` counting this call's items and scan coverage (`candidates`, `eligible`, `parsed`, `exhaustive`, `truncated`, omissions by reason, and bounded omitted paths). When matches or the file window are cut short, `scan.continuation` carries an opaque `cursor` and `remaining` count; pass the cursor as `cursor` to continue. Tool failures use the existing structured error envelope; inspect its code, retryability, and suggested next call.
+
+**Important failures:** An invalid regular expression fails with `invalid_pattern`; retry in literal mode. An invalid or out-of-range continuation cursor fails with `invalid_scan_cursor`; retry without a cursor. Oversized and binary files do not fail the call; they are reported under scan omitted paths (`sourceSize`, `unsupported`) instead. Inspect `exhaustive` and `truncated` before treating absence as proof that no match exists.
+
+<ToolParameters name="text_search" />
+
+```json
+{
+  "name": "text_search",
+  "arguments": {
+    "pattern": "currentConfig",
+    "paths": ["src"]
+  }
+}
+```
+
 ## trace
 
 Returns a bounded native call trace. Bulk budget omissions return incomplete, truncated coverage with bounded reasons and paths; narrow scope before treating absent results as complete.

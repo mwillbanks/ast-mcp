@@ -58,7 +58,7 @@ test("canonical pages cover each registration once and every example satisfies i
         (match) => match[1],
       ),
     ).toEqual([...page.matchAll(/^## (\w+)$/gm)].map((match) => match[1]));
-  expect(actual).toHaveLength(44);
+  expect(actual).toHaveLength(45);
   expect(
     actual.find((tool) => tool.name === "read_symbols")?.inputSchema,
   ).toMatchObject({
