@@ -1,0 +1,28 @@
+src/intelligence/workspace/tools.ts
+  h_0d88d2d82561a7 108,159
+src/tools/code-intelligence.ts
+  h_0d88d2d82561a7 235,237,244-248
+src/tools/configuration.ts
+  h_0d88d2d82561a7 367,410,466,552,726
+src/tools/diagnostics.ts
+  h_0d88d2d82561a7 36,61
+src/tools/files.ts
+  h_0d88d2d82561a7 44,131,173,216-217,259,293
+src/tools/intelligence.ts
+  h_0d88d2d82561a7 76,1513,1525,1537,1553,1600,1616,1648,1660
+src/tools/lifecycle.ts
+  h_0d88d2d82561a7 68,287,323
+src/tools/text-search.ts
+  h_0d88d2d82561a7 381
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "5cd4c775beaa7480413ea358c2067218165df252",
+  "prompts": {},
+  "humans": {
+    "h_0d88d2d82561a7": {
+      "author": "Mike Willbanks <me@mike.engineer>"
+    }
+  }
+}
