@@ -1,0 +1,14 @@
+src/patch/engine.ts
+  h_0d88d2d82561a7 211
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "1c61b48a4bf9711a1e99eef56da2e57b1d6c6449",
+  "prompts": {},
+  "humans": {
+    "h_0d88d2d82561a7": {
+      "author": "Mike Willbanks <me@mike.engineer>"
+    }
+  }
+}
