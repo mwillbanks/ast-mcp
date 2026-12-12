@@ -1,0 +1,14 @@
+src/runtime/telemetry.ts
+  h_0d88d2d82561a7 87
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "220b6fd15156e234a755743da5f9546dd4cdfcc0",
+  "prompts": {},
+  "humans": {
+    "h_0d88d2d82561a7": {
+      "author": "Mike Willbanks <me@mike.engineer>"
+    }
+  }
+}
