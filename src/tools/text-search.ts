@@ -378,7 +378,7 @@ export default function registerTextSearchTools(
         readOnlyHint: true,
       },
       description:
-        "Searches literal text (regex=true for a regular expression) line by line without AST parsing. Returns 1-based path:line:column matches (total counts this call's items) with scan coverage; truncated or windowed results carry a continuation cursor for the remaining matches. Oversized and binary files are reported under scan omitted paths by reason instead of failing the call.",
+        "Searches literal text (regex=true for a regular expression) without AST parsing. Returns 1-based path:line:column matches; paged results carry a top-level cursor for the remaining matches, and oversized/binary files are accounted under scan omitted paths by reason.",
       inputSchema,
       outputSchema: IntelligenceOutputSchemas.textSearch,
       title: "Text Search",

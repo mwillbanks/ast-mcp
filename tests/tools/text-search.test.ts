@@ -15,6 +15,7 @@ type Reply = {
   content: Array<{ text: string }>;
   structuredContent: {
     data: {
+      cursor?: string;
       exhaustive: boolean;
       generation: string | null;
       items: Array<{
@@ -118,6 +119,7 @@ test("literal hits in a >128KB file return in one call with exact line/column an
       },
     });
     expect(data.scan.continuation).toBeUndefined();
+    expect(data.cursor).toBeUndefined();
     expect(JSON.parse(result.content[0]!.text)).toMatchObject({
       total: 5,
       truncated: false,
@@ -315,11 +317,13 @@ test("match flood truncates with a continuation that returns the remainder", asy
     });
     expect(firstData.scan.continuation?.cursor.length).toBeGreaterThan(0);
     expect(firstData.scan.continuation?.remaining).toBe(2);
+    // Page 2 is driven only through the top-level cursor.
+    expect(firstData.cursor).toBe(firstData.scan.continuation?.cursor);
 
     const second = await api.call("text_search", {
       pattern: "hit",
       maxMatchesTotal: 100,
-      cursor: firstData.scan.continuation?.cursor,
+      cursor: firstData.cursor,
     });
     expect(second.isError, JSON.stringify(second)).not.toBeTrue();
     const secondData = second.structuredContent.data;
@@ -334,6 +338,8 @@ test("match flood truncates with a continuation that returns the remainder", asy
       total: 4,
       truncated: false,
     });
+    expect(() => TextSearchDataSchema.parse(firstData)).not.toThrow();
+    expect(secondData.cursor).toBeUndefined();
     expect(secondData.scan.continuation).toBeUndefined();
   } finally {
     await api.close();
@@ -362,11 +368,14 @@ test("per-file match cap pages through one file with continuation and no duplica
       const data = result.structuredContent.data;
       collected.push(...data.items.map((item) => item.text));
       if (!data.scan.continuation) {
+        expect(data.cursor).toBeUndefined();
         expect(data).toMatchObject({ exhaustive: true, truncated: false });
         break;
       }
       expect(data).toMatchObject({ exhaustive: false, truncated: true });
-      cursor = data.scan.continuation.cursor;
+      // Drive every page through the top-level cursor only.
+      expect(data.cursor).toBe(data.scan.continuation.cursor);
+      cursor = data.cursor;
       if (page === 4) throw new Error("continuation paging did not terminate");
     }
     expect(collected).toEqual(["hit 1", "hit 2", "hit 3", "hit 4", "hit 5"]);

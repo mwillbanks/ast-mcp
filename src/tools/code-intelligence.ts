@@ -1090,6 +1090,9 @@ export async function withScopeMetadata(
       : scan;
   return {
     ...payload,
+    ...(effectiveScan.continuation
+      ? { cursor: effectiveScan.continuation.cursor }
+      : {}),
     exhaustive,
     ...(await generationFor(workspace)),
     repository: workspace?.repositoryId ?? null,

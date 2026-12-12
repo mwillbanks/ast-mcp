@@ -69,6 +69,7 @@ type Reply = {
   content: Array<{ text: string }>;
   structuredContent: {
     data: {
+      cursor?: string;
       exhaustive: boolean;
       truncated: boolean;
       total?: number;
@@ -360,10 +361,12 @@ test("broad search stopped by the aggregate budget offers a continuation for the
     expect(firstData.suggestedNextCall).toContain(
       firstData.scan.continuation?.cursor,
     );
+    // Page 2 is driven only through the top-level cursor.
+    expect(firstData.cursor).toBe(firstData.scan.continuation?.cursor);
     const second = await api.call("search", {
       query: "dependency",
       limit: 10_000,
-      cursor: firstData.scan.continuation?.cursor,
+      cursor: firstData.cursor,
     });
     expect(second.isError, JSON.stringify(second)).not.toBeTrue();
     const secondData = second.structuredContent.data;
@@ -372,6 +375,7 @@ test("broad search stopped by the aggregate budget offers a continuation for the
       parsed: 2,
       exhaustive: true,
     });
+    expect(secondData.cursor).toBeUndefined();
     expect(secondData.scan.continuation).toBeUndefined();
     const remainingPaths = [
       ...new Set((secondData.items ?? []).map((item) => item.path)),
@@ -457,10 +461,17 @@ test("scan_limit continuation is gated to unionable tools", async () => {
       omitted: { scanLimit: 1 },
       continuation: { remaining: 1 },
     });
+    // Page 2 is driven only through the top-level cursor.
+    expect(searched.structuredContent.data.cursor).toBe(
+      searched.structuredContent.data.scan.continuation?.cursor,
+    );
+    expect(JSON.parse(searched.content[0]!.text).cursor).toBe(
+      searched.structuredContent.data.cursor,
+    );
     const resumed = await api.call("search", {
       query: "marker",
       scan_limit: 2,
-      cursor: searched.structuredContent.data.scan.continuation?.cursor,
+      cursor: searched.structuredContent.data.cursor,
     });
     expect(resumed.isError, JSON.stringify(resumed)).not.toBeTrue();
     expect(resumed.structuredContent.data.scan).toMatchObject({
@@ -468,7 +479,14 @@ test("scan_limit continuation is gated to unionable tools", async () => {
       parsed: 1,
       exhaustive: true,
     });
+    expect(resumed.structuredContent.data.cursor).toBeUndefined();
     expect(resumed.structuredContent.data.scan.continuation).toBeUndefined();
+    const pagedPaths = [
+      ...(searched.structuredContent.data.items ?? []).map((item) => item.path),
+      ...(resumed.structuredContent.data.items ?? []).map((item) => item.path),
+    ];
+    expect(new Set(pagedPaths).size).toBe(pagedPaths.length);
+    expect([...pagedPaths].sort()).toEqual(["a.ts", "b.ts", "c.ts"]);
     const graphed = await api.call("graph", { scan_limit: 2 });
     expect(graphed.isError, JSON.stringify(graphed)).not.toBeTrue();
     expect(graphed.structuredContent.data).toMatchObject({
