@@ -59,6 +59,30 @@ test("prints root help for no arguments and help aliases", async () => {
   }
 });
 
+test("bare piped invocation hints the mcp subcommand on stderr only", async () => {
+  const piped = harness();
+  piped.handlers.stdinIsTTY = false;
+  expect(await runCli([], piped.handlers)).toBe(0);
+  expect(piped.stdout).toEqual([getCliHelp()]);
+  expect(piped.stderr).toEqual([
+    'hint: run "ast-mcp mcp" to start the MCP server\n',
+  ]);
+
+  const tty = harness();
+  tty.handlers.stdinIsTTY = true;
+  expect(await runCli([], tty.handlers)).toBe(0);
+  expect(tty.stdout).toEqual([getCliHelp()]);
+  expect(tty.stderr).toEqual([]);
+
+  for (const args of [["--help"], ["-h"]]) {
+    const explicit = harness();
+    explicit.handlers.stdinIsTTY = false;
+    expect(await runCli(args, explicit.handlers)).toBe(0);
+    expect(explicit.stdout).toEqual([getCliHelp()]);
+    expect(explicit.stderr).toEqual([]);
+  }
+});
+
 test("prints the installed package version without dispatching", async () => {
   const { calls, handlers, stderr, stdout } = harness();
   expect(await runCli(["--version"], handlers)).toBe(0);
@@ -162,12 +186,16 @@ test("CLI executable prints help without a stack trace", () => {
   const result = Bun.spawnSync(["bun", "bin/ast-mcp.ts"], {
     cwd: process.cwd(),
     stderr: "pipe",
+    stdin: "ignore",
     stdout: "pipe",
   });
 
   expect(result.exitCode).toBe(0);
-  expect(result.stdout.toString()).toContain("Usage:");
-  expect(result.stderr.toString()).toBe("");
+  expect(result.stdout.toString()).toBe(getCliHelp());
+  expect(result.stdout.toString()).not.toContain("hint:");
+  expect(result.stderr.toString()).toBe(
+    'hint: run "ast-mcp mcp" to start the MCP server\n',
+  );
 });
 
 test("help validates topics and extra arguments before dispatch", async () => {
