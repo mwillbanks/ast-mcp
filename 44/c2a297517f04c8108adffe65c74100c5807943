@@ -1,0 +1,42 @@
+src/runtime/display-path.ts
+  s_21ecfa10cd6d61::t_0719ad45c0bcab 3-4,31-48
+src/runtime/file-read.ts
+  s_21ecfa10cd6d61::t_47613bd252bff7 16,604,611,633,905
+src/runtime/file-rename.ts
+  s_21ecfa10cd6d61::t_29668d1d162475 16,225-226
+tests/patch/ast-batch-preflight.test.ts
+  s_21ecfa10cd6d61::t_3885e4d53ded92 2-9,18-20
+tests/patch/batch-rollback.test.ts
+  s_21ecfa10cd6d61::t_97d4a34d1b77c6 7,24
+tests/patch/preview.test.ts
+  s_21ecfa10cd6d61::t_2652dbbec1a9d0 8,23-25,85-86,254-256,342-344
+tests/patch/receipt-retry.test.ts
+  s_21ecfa10cd6d61::t_ba23882e4519fc 2-9,40-42
+tests/patch/receipt-validation.test.ts
+  s_21ecfa10cd6d61::t_a0127174f91b5d 2,12-13
+tests/patch/sql-assistance.test.ts
+  s_21ecfa10cd6d61::t_27432f2e5824e2 3-10,47-49
+tests/tools/lifecycle-failures.test.ts
+  s_21ecfa10cd6d61::t_afc8db646b916e 209-218,231-237,246-252,262-291
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "44c2a297517f04c8108adffe65c74100c5807943",
+  "prompts": {},
+  "humans": {
+    "h_0d88d2d82561a7": {
+      "author": "Mike Willbanks <me@mike.engineer>"
+    }
+  },
+  "sessions": {
+    "s_21ecfa10cd6d61": {
+      "agent_id": {
+        "tool": "cursor",
+        "id": "cf6c44ff-bfb8-40b8-9f38-3e210cc716e3",
+        "model": "headless"
+      },
+      "human_author": "Mike Willbanks <me@mike.engineer>"
+    }
+  }
+}
