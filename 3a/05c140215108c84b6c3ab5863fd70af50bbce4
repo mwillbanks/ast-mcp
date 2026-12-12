@@ -1,0 +1,16 @@
+src/tools/code-intelligence.ts
+  h_0d88d2d82561a7 855,857-881,883-885,887-963,965-969,972-1002,1005-1006
+src/tools/text-search.ts
+  h_0d88d2d82561a7 222-228,230-246,248-258,285-286,295-296,307-309
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "3a05c140215108c84b6c3ab5863fd70af50bbce4",
+  "prompts": {},
+  "humans": {
+    "h_0d88d2d82561a7": {
+      "author": "Mike Willbanks <me@mike.engineer>"
+    }
+  }
+}
