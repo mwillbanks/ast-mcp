@@ -1,0 +1,16 @@
+src/intelligence/workspace/tools.ts
+  h_0d88d2d82561a7 49,59-63,136-139
+tests/integration/workspace-open-index-surface.test.ts
+  h_0d88d2d82561a7 68-69,91-95,105-112,251-279
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "9e7b0ae3cd57169559c75f1771c7c3e5c2cf70f1",
+  "prompts": {},
+  "humans": {
+    "h_0d88d2d82561a7": {
+      "author": "Mike Willbanks <me@mike.engineer>"
+    }
+  }
+}
