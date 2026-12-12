@@ -1,0 +1,16 @@
+src/runtime/file-delete.ts
+  h_0d88d2d82561a7 56-66,79-83,89,93-101,117,120-121,137-200,209-211,213,224-242,245-258,263,426-430,471
+tests/runtime/file-delete.test.ts
+  h_0d88d2d82561a7 275-318
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "5ca3e8c2518b5df3f8479049010b3259d87ed116",
+  "prompts": {},
+  "humans": {
+    "h_0d88d2d82561a7": {
+      "author": "Mike Willbanks <me@mike.engineer>"
+    }
+  }
+}
