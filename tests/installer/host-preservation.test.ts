@@ -145,6 +145,28 @@ test("commented JSONC config without an existing section gains the managed entry
   expect(parsed.mcpServers["ast-mcp"].command).toBeDefined();
 });
 
+test("commented JSONC with a trailing comment before the closing brace installs cleanly", async () => {
+  const options = await fixture();
+  const file = path.join(options.root, ".mcp.json");
+  await writeFile(
+    file,
+    [
+      "{",
+      '  "mcpServers": {',
+      '    "other": { "command": "keep" } // trailing comment',
+      "  }",
+      "}",
+      "",
+    ].join("\n"),
+  );
+  await install({ ...options, targets: ["claude"] });
+  const text = await readFile(file, "utf8");
+  expect(text).toContain("// trailing comment");
+  const parsed = Bun.JSONC.parse(text) as Record<string, any>;
+  expect(parsed.mcpServers.other.command).toBe("keep");
+  expect(parsed.mcpServers["ast-mcp"].command).toBeDefined();
+});
+
 test("custom legacy hook scripts survive refresh, uninstall and malformed settings", async () => {
   for (const target of ["codex", "claude", "copilot"] as const) {
     const options = await fixture();

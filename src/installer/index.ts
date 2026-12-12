@@ -520,10 +520,15 @@ function setJsoncValue(
   const memberIndent = object.members.length
     ? lineIndent(source, object.members[0]!.keyStart) || `${closingIndent}  `
     : `${closingIndent}  `;
-  const head = source.slice(0, object.closeStart).replace(/\s+$/u, "");
   const entry = `${JSON.stringify(insertKey)}: ${formatJsoncValue(insertValue, memberIndent)}`;
-  const comma = object.members.length ? "," : "";
-  return `${head}${comma}\n${memberIndent}${entry}\n${closingIndent}${source.slice(object.closeStart)}`;
+  const last = object.members.at(-1);
+  if (last) {
+    // Insert at the last member's value end so trailing trivia (including a
+    // line comment's terminating newline) stays intact after the new entry.
+    return `${source.slice(0, last.valueEnd)},\n${memberIndent}${entry}${source.slice(last.valueEnd, object.closeStart)}${source.slice(object.closeStart)}`;
+  }
+  const head = source.slice(0, object.closeStart).replace(/\s+$/u, "");
+  return `${head}\n${memberIndent}${entry}\n${closingIndent}${source.slice(object.closeStart)}`;
 }
 
 function deleteJsoncValue(source: string, segments: string[]): string {
@@ -552,6 +557,7 @@ function commentedPatch(
 ): string {
   try {
     const patched = patch(source);
+    Bun.JSONC.parse(patched);
     return patched.endsWith("\n") ? patched : `${patched}\n`;
   } catch (error) {
     throw new Error(
