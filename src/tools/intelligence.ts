@@ -984,13 +984,20 @@ export function createIntelligenceToolService(
             snapshot.scope.generationId,
             snapshot.scope.workspaceId,
           );
+          const stale =
+            before.pending ||
+            after.pending ||
+            before.epoch !== after.epoch ||
+            (workspace.selectedRevision.selector.kind === "working" &&
+              (snapshot.scope.revisionId !==
+                workspace.selectedRevision.revisionId ||
+                dirtyOverlayId !== workspace.dirtyOverlayId));
           return {
             ...result,
             snapshot,
-            freshness:
-              before.pending || after.pending || before.epoch !== after.epoch
-                ? { ...result.freshness, stale: true }
-                : result.freshness,
+            freshness: stale
+              ? { ...result.freshness, stale: true }
+              : result.freshness,
           };
         });
       const [
