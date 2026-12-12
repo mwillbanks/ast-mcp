@@ -208,13 +208,20 @@ export class WorkspaceRegistry {
     workspaceId: string,
     expectations: WorkspaceExpectations = {},
   ): Promise<WorkspaceHandle> {
-    const record =
-      this.#workspaces.get(workspaceId) ??
-      [...this.#workspaces.values()].find(
-        (entry) =>
+    let recordKey = workspaceId;
+    let record = this.#workspaces.get(workspaceId);
+    if (!record) {
+      for (const [key, entry] of this.#workspaces) {
+        if (
           entry.workspace.workspaceId === workspaceId ||
-          entry.openingWorkspaceId === workspaceId,
-      );
+          entry.openingWorkspaceId === workspaceId
+        ) {
+          record = entry;
+          recordKey = key;
+          break;
+        }
+      }
+    }
     if (!record) {
       throw new WorkspaceError(
         "workspace_not_found",
@@ -236,6 +243,12 @@ export class WorkspaceRegistry {
         true,
         "workspace_open",
       );
+    // Touch on use so eviction follows last use, not first open. Never
+    // resurrect a record superseded (or evicted) while revalidating.
+    if (this.#workspaces.get(recordKey) === record) {
+      this.#workspaces.delete(recordKey);
+      this.#workspaces.set(recordKey, record);
+    }
     return current;
   }
 
@@ -646,6 +659,7 @@ export class WorkspaceRegistry {
       openedAt: new Date().toISOString(),
       selectionWorkspaceId,
     };
+    this.#workspaces.delete(selectionWorkspaceId);
     this.#workspaces.set(selectionWorkspaceId, {
       checkoutDevice: metadata.dev,
       checkoutInode: metadata.ino,
