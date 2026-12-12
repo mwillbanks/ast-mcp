@@ -1,0 +1,28 @@
+src/tools/code-intelligence.ts
+  s_c71f881777fd9f::t_0b9ef3ab1c2795 1093-1095
+src/tools/intelligence-output.ts
+  s_c71f881777fd9f::t_251797a00155ee 61,394
+tests/tools/text-search.test.ts
+  s_c71f881777fd9f::t_c88bb544c1d4e4 18,122,320-321,326,341-342,371,376-378
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "63301af81b99571a7dd815a24f0d90baa80903db",
+  "prompts": {},
+  "humans": {
+    "h_0d88d2d82561a7": {
+      "author": "Mike Willbanks <me@mike.engineer>"
+    }
+  },
+  "sessions": {
+    "s_c71f881777fd9f": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2684c-eaa5-7910-bd48-7c9003750215",
+        "model": "gpt-6-sol"
+      },
+      "human_author": "Mike Willbanks <me@mike.engineer>"
+    }
+  }
+}
