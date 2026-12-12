@@ -42,27 +42,29 @@ type ParseJob = Extract<CpuJob, { kind: "parse" }>;
 
 // A single exact file must degrade to partial facts instead of losing the
 // whole reply: first drop the node/reference arrays the compute jobs never
-// read, then halve the node cap (which marks facts partial) until it fits.
-function parseWithinBudget(data: ParseJob) {
+// read, then slice the symbols/calls arrays (plain data, no re-parse) until
+// the serialized reply fits.
+export function parseWithinBudget(data: ParseJob) {
   const maxBytes = data.maxReplyBytes ?? 16 * 1024 * 1024;
-  let maxNodes = 100_000;
   let value = parseSource({
     languageId: data.languageId,
     source: data.source,
-    maxNodes,
+    maxNodes: 100_000,
   });
   let bytes = Buffer.byteLength(JSON.stringify(value));
   if (bytes <= maxBytes || !data.partialOnBudget) return { bytes, value };
   value = { ...value, nodes: [], references: [] };
   bytes = Buffer.byteLength(JSON.stringify(value));
-  while (bytes > maxBytes && maxNodes > 1_000) {
-    maxNodes = Math.max(1_000, Math.floor(maxNodes / 2));
-    const reparsed = parseSource({
-      languageId: data.languageId,
-      source: data.source,
-      maxNodes,
-    });
-    value = { ...reparsed, nodes: [], references: [] };
+  while (
+    bytes > maxBytes &&
+    (value.symbols.length > 0 || value.calls.length > 0)
+  ) {
+    value = {
+      ...value,
+      partial: true,
+      symbols: value.symbols.slice(0, Math.floor(value.symbols.length / 2)),
+      calls: value.calls.slice(0, Math.floor(value.calls.length / 2)),
+    };
     bytes = Buffer.byteLength(JSON.stringify(value));
   }
   return { bytes, value };

@@ -8,6 +8,7 @@ import {
   releaseWorker,
 } from "../../src/tools/code-intelligence-cache.ts";
 import { computeNative } from "../../src/tools/code-intelligence-compute.ts";
+import { parseWithinBudget } from "../../src/tools/code-intelligence-worker.ts";
 import {
   decodeScanCursor,
   displayPath,
@@ -110,6 +111,65 @@ describe("scan continuation cursor", () => {
         expect.objectContaining({ code: "invalid_scan_cursor" }),
       );
     }
+  });
+});
+
+describe("native parse worker budget", () => {
+  test("slices symbols and calls to fit instead of failing the reply", () => {
+    const heavy = Array.from(
+      { length: 500 },
+      (_, index) =>
+        `export function marker${index}() { return dependency(); }\n`,
+    ).join("");
+    const original = parseSource({ languageId: "typescript", source: heavy });
+    expect(original.partial).toBeFalse();
+    // Budget above the untouched remainder (exports etc.) but below the
+    // trimmed symbols+calls payload, so only slicing can make it fit.
+    const remainderBytes = Buffer.byteLength(
+      JSON.stringify({
+        ...original,
+        nodes: [],
+        references: [],
+        symbols: [],
+        calls: [],
+      }),
+    );
+    const maxReplyBytes = remainderBytes + 100_000;
+    expect(
+      Buffer.byteLength(
+        JSON.stringify({ ...original, nodes: [], references: [] }),
+      ),
+    ).toBeGreaterThan(maxReplyBytes);
+    const { bytes, value } = parseWithinBudget({
+      kind: "parse",
+      languageId: "typescript",
+      source: heavy,
+      maxReplyBytes,
+      partialOnBudget: true,
+    });
+    expect(bytes).toBeLessThanOrEqual(maxReplyBytes);
+    expect(bytes).toBe(Buffer.byteLength(JSON.stringify(value)));
+    expect(value.partial).toBeTrue();
+    expect(value.nodes).toEqual([]);
+    expect(value.references).toEqual([]);
+    expect(value.symbols.length).toBeLessThan(original.symbols.length);
+    expect(value.symbols.length).toBeGreaterThan(0);
+    expect(value.calls.length).toBeLessThan(original.calls.length);
+    expect(value.symbols).toEqual(
+      original.symbols.slice(0, value.symbols.length),
+    );
+    // Terminal case: even empty symbols/calls cannot fit a tiny budget, so
+    // the caller still sees bytes > max and raises the budget error.
+    const exhausted = parseWithinBudget({
+      kind: "parse",
+      languageId: "typescript",
+      source: heavy,
+      maxReplyBytes: 10,
+      partialOnBudget: true,
+    });
+    expect(exhausted.bytes).toBeGreaterThan(10);
+    expect(exhausted.value.symbols).toEqual([]);
+    expect(exhausted.value.calls).toEqual([]);
   });
 });
 
