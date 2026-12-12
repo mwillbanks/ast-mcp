@@ -12,6 +12,7 @@ import {
   currentWorkspace,
   readGitRevisionFile,
 } from "../intelligence/workspace/index.ts";
+import { InputRequiredSignal } from "./approval";
 import { displayPath } from "./display-path";
 import {
   parseStructuredDocument,
@@ -23,6 +24,7 @@ import {
   inspectFileCapabilities,
 } from "./file-capabilities";
 import { FILE_HASH_CHUNK_BYTES, sha256, sha256File } from "./hash";
+import { PathPolicyError } from "./path-policy";
 import { resolveWritablePath } from "./paths";
 
 const FILE_READ_DEFAULT_LINES = [0, 100] as const;
@@ -121,6 +123,7 @@ export interface FileReadResult {
 
 export interface BatchItemError {
   code?: string;
+  details?: unknown;
   message: string;
   suggestedNextCall?: string;
 }
@@ -134,17 +137,34 @@ function batchItemError(error: unknown): BatchItemError {
     typeof error === "object" && error !== null
       ? (error as Record<string, unknown>)
       : {};
+  const details = record.details ?? record.decision;
   return {
     message: error instanceof Error ? error.message : String(error),
     ...(typeof record.code === "string" ? { code: record.code } : {}),
+    ...(details !== undefined ? { details } : {}),
     ...(typeof record.suggestedNextCall === "string"
       ? { suggestedNextCall: record.suggestedNextCall }
       : {}),
   };
 }
 
+// Approval outcomes carry the elicitation round-trip (InputRequiredSignal)
+// or the host's verdict (approval_* errors with details); settling them
+// would swallow inputRequests and downgrade denial to a per-item entry.
+// PathPolicyError is excluded: it only arises with no approval scope, where
+// no elicitation is possible, and stays a settled per-item outcome.
+function isApprovalError(error: unknown): boolean {
+  if (error instanceof InputRequiredSignal) return true;
+  const code = (error as { code?: unknown } | null)?.code;
+  return (
+    typeof code === "string" &&
+    code.startsWith("approval_") &&
+    !(error instanceof PathPolicyError)
+  );
+}
+
 // Per-item failures settle in place; only abort/deadline (signal.aborted)
-// rejects the whole batch.
+// and approval errors reject the whole batch.
 async function mapConcurrently<Input, Output>(
   inputs: Input[],
   operation: (input: Input) => Promise<Output>,
@@ -164,7 +184,7 @@ async function mapConcurrently<Input, Output>(
             value: await operation(inputs[index] as Input),
           };
         } catch (error) {
-          if (signal?.aborted) throw error;
+          if (signal?.aborted || isApprovalError(error)) throw error;
           output[index] = {
             status: "rejected",
             error: batchItemError(error),

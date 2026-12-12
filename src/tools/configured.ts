@@ -85,6 +85,48 @@ export async function executeFileMutation<T>(
   }
 }
 
+const SETTLED_BATCH_TOOLS = new Set([
+  "file_read",
+  "file_hash",
+  "file_capabilities",
+]);
+
+// Settled per-item outcomes stand only for partial success. When every item
+// in a batch rejects, surface the first failure as a top-level tool error
+// (pre-branch envelope). Converted here, inside telemetry.run, so the
+// failure is recorded as operational_error rather than success.
+function settledBatchFailure(result: unknown): Error | undefined {
+  if (!Array.isArray(result) || result.length === 0) return undefined;
+  if (
+    !result.every(
+      (item) =>
+        item !== null &&
+        typeof item === "object" &&
+        (item as { status?: unknown }).status === "rejected" &&
+        (item as { error?: unknown }).error !== null &&
+        typeof (item as { error?: unknown }).error === "object",
+    )
+  )
+    return undefined;
+  const first = (
+    result[0] as {
+      error: {
+        code?: string;
+        details?: unknown;
+        message: string;
+        suggestedNextCall?: string;
+      };
+    }
+  ).error;
+  return Object.assign(new Error(first.message), {
+    ...(first.code !== undefined ? { code: first.code } : {}),
+    ...(first.details !== undefined ? { details: first.details } : {}),
+    ...(first.suggestedNextCall !== undefined
+      ? { suggestedNextCall: first.suggestedNextCall }
+      : {}),
+  });
+}
+
 function requestSignal(context?: ServerContext): AbortSignal | undefined {
   return (
     context?.mcpReq?.signal ??
@@ -312,6 +354,14 @@ export function configuredExecution(
     context,
     tool = "ast-mcp",
   ) => {
+    const runOperation = async () => {
+      const result = await operation(requestSignal(context));
+      if (SETTLED_BATCH_TOOLS.has(tool)) {
+        const failure = settledBatchFailure(result);
+        if (failure) throw failure;
+      }
+      return result;
+    };
     const roots = await clientRoots(context);
     const requestPaths = configRequestPaths(args);
     const request = registry.request(args);
@@ -370,7 +420,7 @@ export function configuredExecution(
         telemetry?.select(config);
         return withApprovalContext(
           { context, server, tool, requestScoped: options.requestScoped },
-          () => operation(requestSignal(context)),
+          runOperation,
         );
       });
     }
@@ -425,7 +475,7 @@ export function configuredExecution(
       return withWorkspaceContext(workspace, () =>
         withApprovalContext(
           { context, server, tool, requestScoped: options.requestScoped },
-          () => operation(requestSignal(context)),
+          runOperation,
         ),
       );
     });

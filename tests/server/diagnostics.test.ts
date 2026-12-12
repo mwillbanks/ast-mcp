@@ -542,7 +542,11 @@ test("modern request-scoped HTTP refuses filesystem approval but permits diagnos
     expect(scoped.isError).not.toBeTrue();
     expect(scoped.inputRequests).toBeUndefined();
     expect(scoped.structuredContent).toMatchObject({
-      data: { files: [{ content: "authorized value" }] },
+      data: {
+        files: [
+          { status: "fulfilled", value: { content: "authorized value" } },
+        ],
+      },
     });
     const rejected = await call("file_read", {
       files: [
