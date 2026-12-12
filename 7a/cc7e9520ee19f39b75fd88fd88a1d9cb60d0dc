@@ -1,0 +1,16 @@
+src/tools/code-intelligence-worker.ts
+  h_0d88d2d82561a7 45-47,52,58-67
+tests/tools/code-intelligence.test.ts
+  h_0d88d2d82561a7 11,117-175
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "7acc7e9520ee19f39b75fd88fd88a1d9cb60d0dc",
+  "prompts": {},
+  "humans": {
+    "h_0d88d2d82561a7": {
+      "author": "Mike Willbanks <me@mike.engineer>"
+    }
+  }
+}
