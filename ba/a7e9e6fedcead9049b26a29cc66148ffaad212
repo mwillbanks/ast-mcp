@@ -1,0 +1,44 @@
+tests/integration/patch-formatted-recovery.test.ts
+  s_21ecfa10cd6d61::t_47027e8bcb20f6 6,12,19,27-28,30-33,35-38,40-45,47-52
+tests/integration/public-batch-tools.test.ts
+  s_c9762c81404618::t_f776cc1bdc6b7b 29
+tests/patch/mutation-coverage.test.ts
+  s_21ecfa10cd6d61::t_ee94713cf949ab 18,27,30-31,33-39,59,63
+tests/patch/preview.test.ts
+  s_c9762c81404618::t_90eb4433e1e9d0 84,150-152,182,212-214
+tests/patch/receipt-retry.test.ts
+  s_21ecfa10cd6d61::t_02f27a47c3fc66 49
+tests/patch/rollback-concurrency.test.ts
+  s_21ecfa10cd6d61::t_be1624abeba103 25
+tests/patch/snapshot-cancellation.test.ts
+  s_21ecfa10cd6d61::t_1919a30e35c176 19
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "baa7e9e6fedcead9049b26a29cc66148ffaad212",
+  "prompts": {},
+  "humans": {
+    "h_0d88d2d82561a7": {
+      "author": "Mike Willbanks <me@mike.engineer>"
+    }
+  },
+  "sessions": {
+    "s_21ecfa10cd6d61": {
+      "agent_id": {
+        "tool": "cursor",
+        "id": "cf6c44ff-bfb8-40b8-9f38-3e210cc716e3",
+        "model": "headless"
+      },
+      "human_author": "Mike Willbanks <me@mike.engineer>"
+    },
+    "s_c9762c81404618": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a268c4-3d91-7492-92ed-59ed31d02fd0",
+        "model": "gpt-6-sol"
+      },
+      "human_author": "Mike Willbanks <me@mike.engineer>"
+    }
+  }
+}
