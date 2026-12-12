@@ -1,0 +1,20 @@
+CHANGELOG.md
+  h_0d88d2d82561a7 9,11
+website/content/docs/reference/tools/workspaces.mdx
+  h_0d88d2d82561a7 16
+website/content/docs/tools/code-intelligence.mdx
+  h_0d88d2d82561a7 55
+website/content/release-drafts/NEXT_RELEASE.mdx
+  h_0d88d2d82561a7 22,26
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "9afd705b182b57e40489c7828ee4111ed1b7ef1d",
+  "prompts": {},
+  "humans": {
+    "h_0d88d2d82561a7": {
+      "author": "Mike Willbanks <me@mike.engineer>"
+    }
+  }
+}
