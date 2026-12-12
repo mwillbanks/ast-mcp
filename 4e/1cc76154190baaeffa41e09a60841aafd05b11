@@ -1,0 +1,14 @@
+AGENTS.md
+  h_0d88d2d82561a7 37,39-40,42-43,53-54
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "4e1cc76154190baaeffa41e09a60841aafd05b11",
+  "prompts": {},
+  "humans": {
+    "h_0d88d2d82561a7": {
+      "author": "Mike Willbanks <me@mike.engineer>"
+    }
+  }
+}
