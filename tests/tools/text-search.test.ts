@@ -597,7 +597,9 @@ test("inserting an earlier candidate between pages resumes at the cursor file", 
       exhaustive: true,
       truncated: false,
     });
-    expect(second.structuredContent.data.scan).not.toHaveProperty("continuation");
+    expect(second.structuredContent.data.scan).not.toHaveProperty(
+      "continuation",
+    );
   } finally {
     await api.close();
     await rm(root, { recursive: true, force: true });

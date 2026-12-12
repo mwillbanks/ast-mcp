@@ -72,9 +72,7 @@ const IndexReadInputSchema = WorkspaceRequestSchema.extend({
   strictRead: z
     .boolean()
     .optional()
-    .describe(
-      "Wait for refresh; false (default) permits stale.",
-    ),
+    .describe("Wait for refresh; false (default) permits stale."),
 });
 
 export const GraphBudgetInputSchema = z

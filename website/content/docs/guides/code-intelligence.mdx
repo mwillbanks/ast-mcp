@@ -10,16 +10,16 @@ Start with structural inspection. Build an index when you need durable retrieval
 
 ## Choose the right layer
 
-| Need                                    | Use                                                                                | What it gives you                                                                                                               |
-| --------------------------------------- | ---------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
-| Understand a file or directory now      | `map`, `digest`, `show`, `surface`                                                 | Bounded AST facts, signatures, exports, or selected source. No persistent index is required.                                    |
-| Follow code relationships now           | `deps`, `reverse_deps`, `callers`, `callees`, `trace`, `impact`, `graph`, `cycles` | Structural relationships computed from the selected source.                                                                     |
-| Search or inspect related source now    | `search`, `find_related`, `context`, `run`                                         | Bounded syntax-aware discovery and context.                                                                                     |
+| Need                                    | Use                                                                                | What it gives you                                                                                                              |
+| --------------------------------------- | ---------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| Understand a file or directory now      | `map`, `digest`, `show`, `surface`                                                 | Bounded AST facts, signatures, exports, or selected source. No persistent index is required.                                   |
+| Follow code relationships now           | `deps`, `reverse_deps`, `callers`, `callees`, `trace`, `impact`, `graph`, `cycles` | Structural relationships computed from the selected source.                                                                    |
+| Search or inspect related source now    | `search`, `find_related`, `context`, `run`                                         | Bounded syntax-aware discovery and context.                                                                                    |
 | Find literal text without AST parsing   | `text_search`                                                                      | 1-based path:line:column literal (or regex) matches with scan coverage and a top-level `cursor`. Available since NEXT_RELEASE. |
-| Reuse analyzed repository data          | `index`, `index_status`                                                            | A revision-scoped published generation with freshness and coverage information.                                                 |
-| Find evidence across code and documents | `retrieve`                                                                         | Ranked exact, lexical, optional semantic, and graph evidence with source ranges.                                                |
-| Explain graph relationships             | `graph_query`, `graph_explain`, `graph_path`, `graph_diff`                         | Bounded graph traversal, node explanations, paths, and revision comparisons.                                                    |
-| Draft an answer from selected evidence  | `generate`                                                                         | Optional cited generation over evidence you explicitly provide.                                                                 |
+| Reuse analyzed repository data          | `index`, `index_status`                                                            | A revision-scoped published generation with freshness and coverage information.                                                |
+| Find evidence across code and documents | `retrieve`                                                                         | Ranked exact, lexical, optional semantic, and graph evidence with source ranges.                                               |
+| Explain graph relationships             | `graph_query`, `graph_explain`, `graph_path`, `graph_diff`                         | Bounded graph traversal, node explanations, paths, and revision comparisons.                                                   |
+| Draft an answer from selected evidence  | `generate`                                                                         | Optional cited generation over evidence you explicitly provide.                                                                |
 
 See the [Code Intelligence tool reference](/docs/reference/tools/code-intelligence) for each tool's parameters and output.
 
