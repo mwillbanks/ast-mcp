@@ -219,19 +219,43 @@ async function executeTextSearch(
   let parsed = 0;
   let resume: ScanResume | undefined;
 
-  scanFiles: for (const [windowIndex, filePath] of windowFiles.entries()) {
+  const SCAN_CONCURRENCY = 4;
+  let stopped = false;
+  for (
+    let chunkStart = 0;
+    chunkStart < windowFiles.length && !stopped;
+    chunkStart += SCAN_CONCURRENCY
+  ) {
     throwIfAborted(signal);
-    const globalIndex = start.offset + windowIndex;
-    let source: string;
-    try {
-      source = await sourceFor(filePath, workspace, signal);
-    } catch (error) {
+    const chunk = windowFiles.slice(chunkStart, chunkStart + SCAN_CONCURRENCY);
+    const reads = await Promise.all(
+      chunk.map(async (chunkPath) => {
+        try {
+          return {
+            ok: true as const,
+            source: await sourceFor(chunkPath, workspace, signal),
+          };
+        } catch (error) {
+          return { ok: false as const, error };
+        }
+      }),
+    );
+    throwIfAborted(signal);
+    for (const [chunkIndex, read] of reads.entries()) {
+      const windowIndex = chunkStart + chunkIndex;
+      const filePath = chunk[chunkIndex]!;
       throwIfAborted(signal);
-      if ((error as { code?: string })?.code === "intelligence_budget_exceeded")
-        sourceSize.push(display(filePath));
-      else unreadable.push(display(filePath));
-      continue;
-    }
+      const globalIndex = start.offset + windowIndex;
+      if (!read.ok) {
+        if (
+          (read.error as { code?: string })?.code ===
+          "intelligence_budget_exceeded"
+        )
+          sourceSize.push(display(filePath));
+        else unreadable.push(display(filePath));
+        continue;
+      }
+      let source = read.source;
     if (source.startsWith("\uFEFF")) source = source.slice(1);
     // First-chunk NUL check, mirroring runtime file capabilities.
     if (source.slice(0, 8192).includes("\0")) {
@@ -258,7 +282,8 @@ async function executeTextSearch(
           continue;
         if (fileMatches >= maxPerFile || items.length >= maxTotal) {
           resume = { col: column0, line: lineIndex, offset: globalIndex };
-          break scanFiles;
+          stopped = true;
+          break;
         }
         textBytes ??= Buffer.byteLength(text);
         const charge = textBytes + pathBytes + TEXT_SEARCH_ITEM_OVERHEAD_BYTES;
@@ -267,7 +292,8 @@ async function executeTextSearch(
           outputBytes + charge > MAX_TEXT_SEARCH_OUTPUT_BYTES
         ) {
           resume = { col: column0, line: lineIndex, offset: globalIndex };
-          break scanFiles;
+          stopped = true;
+          break;
         }
         items.push({
           column: column0 + 1,
@@ -278,6 +304,9 @@ async function executeTextSearch(
         outputBytes += charge;
         fileMatches += 1;
       }
+      if (stopped) break;
+    }
+      if (stopped) break;
     }
   }
 

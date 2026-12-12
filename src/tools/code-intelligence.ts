@@ -852,65 +852,158 @@ async function loadFiles(
   if (packs) cpu.useNativePacks(packs);
   if (exactFile) cpu.enableReuse();
   let sourceBytes = 0;
+  let transferredBytes = 0;
   let stoppedAt: number | undefined;
-  for (const [index, item] of selectedEligible.entries()) {
-    throwIfAborted(signal);
-    let budgetReason: BudgetOmission = "sourceSize";
-    try {
-      if (
-        (!workspace ||
-          workspace.selectedRevision.selector.kind === "working") &&
-        (await Bun.file(item.path).stat()).size > MAX_SOURCE_BYTES
-      )
-        throw capacityError("Source exceeds the parser byte limit");
-      const remainingBytes = MAX_REQUEST_BYTES - sourceBytes;
-      if (remainingBytes < MAX_SOURCE_BYTES) budgetReason = "sourceBytes";
-      const source = await sourceFor(
-        item.path,
-        workspace,
-        signal,
-        Math.min(MAX_SOURCE_BYTES, remainingBytes),
-      );
-      sourceBytes += Buffer.byteLength(source);
+  const concurrency = exactFile ? 1 : 4;
+  const extraCpus: RequestCpu[] = [];
+  if (!exactFile) {
+    for (let slot = 1; slot < concurrency; slot++) {
+      const extra = new RequestCpu(signal);
+      if (packs) extra.useNativePacks(packs);
+      extraCpus.push(extra);
+    }
+  }
+  const cpus = [cpu, ...extraCpus];
+  const displayFor = (entry: { path: string }) =>
+    displayPath(root, entry.path, workspace?.checkoutRoot);
+  type ChunkOutcome =
+    | { state: "error"; error: unknown }
+    | { state: "ok"; source: string; facts: NativeFile["facts"]; transferred: number }
+    | { state: "parse-capacity"; source: string; transferred: number }
+    | { state: "parse-error"; source: string; error: unknown }
+    | { state: "source-too-large" }
+    | { state: "stat-too-large" };
+  try {
+    for (
+      let chunkStart = 0;
+      chunkStart < selectedEligible.length && stoppedAt === undefined;
+      chunkStart += concurrency
+    ) {
       throwIfAborted(signal);
-      budgetReason = "parsedFacts";
-      const facts = await cpu.parse(
-        item.language,
-        source,
-        cacheScope,
-        exactFile,
+      const chunk = selectedEligible.slice(
+        chunkStart,
+        chunkStart + concurrency,
       );
-      files.push({ facts, path: item.path, source });
-      // The parser's node cap also produces incomplete facts.
-      if (facts.partial)
-        budgetPaths.parsedFacts.push(
-          displayPath(root, item.path, workspace?.checkoutRoot),
-        );
-    } catch (error) {
-      if (signal.aborted) throw abortError(signal);
-      if (
-        (error as { code?: string })?.code === "intelligence_budget_exceeded"
-      ) {
-        if (budgetReason === "sourceSize") {
-          budgetPaths.sourceSize.push(
-            displayPath(root, item.path, workspace?.checkoutRoot),
-          );
+      // Reads and parses run concurrently within the chunk on separate
+      // single-job workers (the worker protocol has no job id, so one
+      // worker still handles exactly one job at a time). Outcomes are
+      // charged and emitted below in scan order.
+      const outcomes = await Promise.all(
+        chunk.map(async (item, slot): Promise<ChunkOutcome> => {
+          const workerCpu = cpus[slot % cpus.length]!;
+          try {
+            if (
+              (!workspace ||
+                workspace.selectedRevision.selector.kind === "working") &&
+              (await Bun.file(item.path).stat()).size > MAX_SOURCE_BYTES
+            )
+              return { state: "stat-too-large" };
+            let source: string;
+            try {
+              source = await sourceFor(
+                item.path,
+                workspace,
+                signal,
+                MAX_SOURCE_BYTES,
+              );
+            } catch (error) {
+              if (
+                (error as { code?: string })?.code ===
+                "intelligence_budget_exceeded"
+              )
+                return { state: "source-too-large" };
+              throw error;
+            }
+            const before = workerCpu.transferredBytes;
+            try {
+              const facts = await workerCpu.parse(
+                item.language,
+                source,
+                cacheScope,
+                exactFile,
+              );
+              return {
+                state: "ok",
+                source,
+                facts,
+                transferred: workerCpu.transferredBytes - before,
+              };
+            } catch (error) {
+              if (
+                (error as { code?: string })?.code ===
+                "intelligence_budget_exceeded"
+              )
+                return {
+                  state: "parse-capacity",
+                  source,
+                  transferred: workerCpu.transferredBytes - before,
+                };
+              return { state: "parse-error", source, error };
+            }
+          } catch (error) {
+            return { state: "error", error };
+          }
+        }),
+      );
+      throwIfAborted(signal);
+      for (const [slot, outcome] of outcomes.entries()) {
+        const index = chunkStart + slot;
+        const item = chunk[slot]!;
+        const remainingBytes = MAX_REQUEST_BYTES - sourceBytes;
+        if (outcome.state === "stat-too-large") {
+          budgetPaths.sourceSize.push(displayFor(item));
           continue;
         }
-        // Stop at aggregate exhaustion. Report every remaining candidate without
-        // reading or parsing it, so resource use stays bounded and deterministic.
-        budgetPaths[budgetReason].push(
-          ...selectedEligible
-            .slice(index)
-            .map((entry) =>
-              displayPath(root, entry.path, workspace?.checkoutRoot),
-            ),
-        );
-        stoppedAt = scanStart + index;
-        break;
+        if (outcome.state === "source-too-large") {
+          if (remainingBytes >= MAX_SOURCE_BYTES) {
+            budgetPaths.sourceSize.push(displayFor(item));
+            continue;
+          }
+          budgetPaths.sourceBytes.push(
+            ...selectedEligible.slice(index).map(displayFor),
+          );
+          stoppedAt = scanStart + index;
+          break;
+        }
+        if (outcome.state === "error") {
+          unreadable.push(displayFor(item));
+          continue;
+        }
+        const sourceByteLength = Buffer.byteLength(outcome.source);
+        if (sourceByteLength > remainingBytes) {
+          budgetPaths.sourceBytes.push(
+            ...selectedEligible.slice(index).map(displayFor),
+          );
+          stoppedAt = scanStart + index;
+          break;
+        }
+        sourceBytes += sourceByteLength;
+        if (outcome.state === "parse-error") {
+          unreadable.push(displayFor(item));
+          continue;
+        }
+        if (outcome.state === "parse-capacity") {
+          budgetPaths.parsedFacts.push(
+            ...selectedEligible.slice(index).map(displayFor),
+          );
+          stoppedAt = scanStart + index;
+          break;
+        }
+        transferredBytes += outcome.transferred;
+        if (transferredBytes > MAX_REQUEST_BYTES) {
+          budgetPaths.parsedFacts.push(
+            ...selectedEligible.slice(index).map(displayFor),
+          );
+          stoppedAt = scanStart + index;
+          break;
+        }
+        files.push({ facts: outcome.facts, path: item.path, source: outcome.source });
+        // The parser node cap also produces incomplete facts.
+        if (outcome.facts.partial) budgetPaths.parsedFacts.push(displayFor(item));
       }
-      unreadable.push(displayPath(root, item.path, workspace?.checkoutRoot));
     }
+  } finally {
+    for (const extra of extraCpus) extra.close();
   }
   const omittedPaths = {
     scanLimit: limited,
