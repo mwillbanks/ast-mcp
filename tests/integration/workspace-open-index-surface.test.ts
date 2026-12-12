@@ -65,7 +65,8 @@ async function setup(
     workspace,
     selectionWorkspaceId:
       workspace.selectionWorkspaceId ?? workspace.workspaceId,
-    open: async () => handlers.get("workspace_open")!({ directory: root }, {}),
+    open: async (context: unknown = {}) =>
+      handlers.get("workspace_open")!({ directory: root }, context),
   };
 }
 
@@ -87,6 +88,11 @@ function openedWorkspace(result: { structuredContent?: unknown }): {
 function fakeService(
   indexStatus: () => Promise<unknown>,
   refreshes: Array<{ input: unknown; workspace: unknown }>,
+  statusCalls?: Array<{
+    input: unknown;
+    signal: unknown;
+    workspace: unknown;
+  }>,
 ): IntelligenceToolService {
   return {
     index: async (
@@ -96,7 +102,14 @@ function fakeService(
       refreshes.push({ input, workspace });
       return {};
     },
-    indexStatus: async () => indexStatus(),
+    indexStatus: async (
+      workspace: unknown,
+      input: unknown,
+      signal?: AbortSignal,
+    ) => {
+      statusCalls?.push({ input, signal, workspace });
+      return indexStatus();
+    },
   } as unknown as IntelligenceToolService;
 }
 
@@ -233,6 +246,35 @@ test("workspace_open reads index status under the opened workspace config", asyn
   // opened workspace's config, never the launch-cwd fallback.
   expect(root).not.toBe(process.cwd());
   expect(projectRoots).toEqual([root, root]);
+});
+
+test("workspace_open reads index status with light bounds and forwards the request signal", async () => {
+  const refreshes: Array<{ input: unknown; workspace: unknown }> = [];
+  const statusCalls: Array<{
+    input: unknown;
+    signal: unknown;
+    workspace: unknown;
+  }> = [];
+  const service = fakeService(
+    async () => ({ freshness: {}, generation: GENERATION_ID }),
+    refreshes,
+    statusCalls,
+  );
+  const { open, workspace, selectionWorkspaceId } = await setup(service);
+  const controller = new AbortController();
+  const result = await open({ mcpReq: { signal: controller.signal } });
+  expect(result.isError).not.toBe(true);
+  expect(statusCalls).toEqual([
+    {
+      input: {
+        workspaceId: selectionWorkspaceId,
+        maxRowsPerTable: 1,
+        timeoutMs: 1000,
+      },
+      signal: controller.signal,
+      workspace,
+    },
+  ]);
 });
 
 test("workspace_open falls back to index.available:false when the status read fails", async () => {

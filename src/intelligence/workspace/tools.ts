@@ -46,6 +46,7 @@ function isIndexRefreshPending(error: unknown): boolean {
 async function surfaceIndex(
   service: IntelligenceToolService | undefined,
   workspace: WorkspaceHandle,
+  signal?: AbortSignal,
 ): Promise<IndexSummary> {
   if (!service) return { available: false };
   const workspaceId = workspace.selectionWorkspaceId ?? workspace.workspaceId;
@@ -55,7 +56,11 @@ async function surfaceIndex(
       .catch(() => {});
   };
   try {
-    const result = await service.indexStatus(workspace, { workspaceId });
+    const result = await service.indexStatus(
+      workspace,
+      { workspaceId, maxRowsPerTable: 1, timeoutMs: 1000 },
+      signal,
+    );
     if (!result || typeof result !== "object") return { available: false };
     const record = result as {
       freshness?: { reason?: unknown; stale?: unknown };
@@ -128,7 +133,10 @@ export default function registerWorkspaceTools(
         const opened =
           configured?.workspace ??
           (await execute.openWorkspace!(input, context));
-        const readIndex = () => surfaceIndex(service, opened);
+        const signal =
+          context?.mcpReq?.signal ??
+          (context as { signal?: AbortSignal } | undefined)?.signal;
+        const readIndex = () => surfaceIndex(service, opened, signal);
         // The status read and refresh kick run under the opened
         // workspace's resolved config, never the launch-cwd fallback.
         const index = await withWorkspaceContext(opened, () =>
