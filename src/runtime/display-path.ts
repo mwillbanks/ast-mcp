@@ -31,11 +31,11 @@ export function displayPath(
 
 /**
  * Result path for a resolved absolute file: display-relative under the
- * selected workspace (or an explicit checkout root), else the resolved
- * absolute path. Never echoes the caller's raw input spelling.
+ * selected workspace, else the resolved absolute path. Never echoes the
+ * caller's raw input spelling.
  */
-export function resultPathFor(resolved: string, checkoutRoot?: string): string {
-  const root = checkoutRoot ?? currentWorkspace()?.checkoutRoot;
+export function resultPathFor(resolved: string): string {
+  const root = currentWorkspace()?.checkoutRoot;
   return root
     ? displayPath(root, resolved, root)
     : resolved.split(path.sep).join("/");

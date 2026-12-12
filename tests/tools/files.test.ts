@@ -545,6 +545,34 @@ test("workspace file results echo workspaceId and round-trip its relative paths"
     })) as unknown as { isError?: boolean; structuredContent: { data: Data } };
     expect(capabilities.isError, JSON.stringify(capabilities)).not.toBeTrue();
     expect(capabilities.structuredContent.data.workspaceId).toBe(workspaceId);
+    type WorkspaceIdData = { workspaceId?: string };
+    const written = (await call("file_write", {
+      files: { "written.txt": { content: "gamma\n" } },
+      workspaceId,
+    })) as unknown as {
+      isError?: boolean;
+      structuredContent: { data: WorkspaceIdData };
+    };
+    expect(written.isError, JSON.stringify(written)).not.toBeTrue();
+    expect(written.structuredContent.data.workspaceId).toBe(workspaceId);
+    const patched = (await call("file_patch", {
+      files: {
+        "notes.txt": {
+          aiderBlocks: [{ replace: "omega", search: "alpha" }],
+          expectedSha256: new Bun.CryptoHasher("sha256")
+            .update("alpha\n")
+            .digest("hex"),
+          patchStrategy: "aider_block",
+        },
+      },
+      workspaceId,
+    })) as unknown as {
+      isError?: boolean;
+      structuredContent: { data: WorkspaceIdData };
+    };
+    expect(patched.isError, JSON.stringify(patched)).not.toBeTrue();
+    expect(patched.structuredContent.data.workspaceId).toBe(workspaceId);
+    expect(await readFile(notes, "utf8")).toBe("omega\n");
   } finally {
     await configRegistry.close();
     await rm(root, { force: true, recursive: true });
