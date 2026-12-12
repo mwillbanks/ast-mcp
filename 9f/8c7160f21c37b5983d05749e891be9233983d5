@@ -1,0 +1,40 @@
+src/config/identity.ts
+  s_c9762c81404618::t_ea1c1cd20996b8 151
+templates/skills/ast-mcp/evals/evals.json
+  s_21ecfa10cd6d61::t_7864a337726fca 1229,1245-1247,1250,1254,1257,1334,1405,1414
+templates/skills/ast-mcp/references/agents-guidance.md
+  s_21ecfa10cd6d61::t_e13647418afe1c 24,63
+tests/config/migrate.test.ts
+  s_21ecfa10cd6d61::t_0c0837e6f73bd0 5,7-9,12-24
+tests/helpers/index.test.ts
+  s_21ecfa10cd6d61::t_981db12bd3736d 28,32-34
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "9f8c7160f21c37b5983d05749e891be9233983d5",
+  "prompts": {},
+  "humans": {
+    "h_0d88d2d82561a7": {
+      "author": "Mike Willbanks <me@mike.engineer>"
+    }
+  },
+  "sessions": {
+    "s_21ecfa10cd6d61": {
+      "agent_id": {
+        "tool": "cursor",
+        "id": "cf6c44ff-bfb8-40b8-9f38-3e210cc716e3",
+        "model": "headless"
+      },
+      "human_author": "Mike Willbanks <me@mike.engineer>"
+    },
+    "s_c9762c81404618": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a268c4-3d91-7492-92ed-59ed31d02fd0",
+        "model": "gpt-6-sol"
+      },
+      "human_author": "Mike Willbanks <me@mike.engineer>"
+    }
+  }
+}
