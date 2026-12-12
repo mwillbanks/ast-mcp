@@ -1,0 +1,26 @@
+tests/installer/cli-transport.test.ts
+  s_21ecfa10cd6d61::t_9785c5d76a1740 148
+tests/installer/formatting.test.ts
+  s_21ecfa10cd6d61::t_550d9163dbfcce 17,20,53,59-60,62-63,75-76
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "7060fff6a17f5eea63e866ea3e78c476f85bd453",
+  "prompts": {},
+  "humans": {
+    "h_0d88d2d82561a7": {
+      "author": "Mike Willbanks <me@mike.engineer>"
+    }
+  },
+  "sessions": {
+    "s_21ecfa10cd6d61": {
+      "agent_id": {
+        "tool": "cursor",
+        "id": "cf6c44ff-bfb8-40b8-9f38-3e210cc716e3",
+        "model": "headless"
+      },
+      "human_author": "Mike Willbanks <me@mike.engineer>"
+    }
+  }
+}
