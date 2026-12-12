@@ -32,10 +32,13 @@ Call these tools directly with these arguments. Do not search for their schemas 
   If the host advertises several roots, send one batch per root and pass `workspaceId` with relative paths.
   Reuse `workspaceId` as the selected checkout changes. Use `generationWorkspaceId` to identify the current content generation.
 - `file_read({ files: [{ filePath, mode: "text", lines: [start, end] }] })` reads a zero-based, end-exclusive slice. The default is the first 100 lines.
-  Use `mode: "ast"` with `symbols` for named definitions. Read a whole file only when the task needs all of it.
+  Use `mode: "ast"` with `symbols` for named definitions. Use `match: { pattern }` for matching lines only in large files. Read a whole file only when the task needs all of it.
 - `map({ paths, detail: "signatures" })`, `show({ paths, symbols })`, `search({ query, paths })`, and `callers({ target })` explore without whole-file reads.
+- `text_search({ pattern, paths })` finds literal text line by line without AST parsing.
+  Set `regex: true` for a regular expression; pass a returned `cursor` to page truncated results.
 - `run({ pattern, paths, json: true })` previews AST matches.
-- `file_hash({ filePaths })` returns one `sha256` per path.
+- `file_hash({ filePaths })` returns one settled outcome per path.
+  `file_read`, `file_hash`, and `file_capabilities` each return settled outcomes in request order. Read `value` only when `status` is `fulfilled`.
 - `file_patch({ files: { [path]: { expectedSha256, patchStrategy: "aider_block", aiderBlocks: [{ search, replace }] } } })` edits text.
   Use `patchStrategy: "ast"` with `astRules: [{ pattern, fix, expectedMatches }]` for structural edits.
   Results report `changedLines`. Add `preview: true` for a dry run and `diff: true` only when you need the unified diff.

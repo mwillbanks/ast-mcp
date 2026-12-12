@@ -2337,6 +2337,54 @@
       "files": [],
       "required_tools": ["map"],
       "forbidden_tools": ["read_symbols"]
+    },
+    {
+      "assertions": [
+        "Uses text_search for literal text with exact line and column matches.",
+        "Uses direct MCP tool text_search; never invents a proxy.",
+        "Preserves no-direct-editor and no-shell-mutation rules."
+      ],
+      "category": "positive",
+      "expected_output": "Routes the request to text_search with the literal pattern and scoped paths.",
+      "files": [],
+      "forbidden_tools": [],
+      "id": 94,
+      "prompt": "Find every literal occurrence of database timeout in src/ without AST parsing.",
+      "required_tools": ["text_search"],
+      "surface": "text_search",
+      "variant": "primary"
+    },
+    {
+      "assertions": [
+        "Exercises a distinct text_search regex or case variant.",
+        "Uses schema-valid arguments for text_search.",
+        "Reports relevant verification."
+      ],
+      "category": "variant",
+      "expected_output": "Uses text_search with the relevant regex or case option, then verifies the result.",
+      "files": [],
+      "forbidden_tools": [],
+      "id": 95,
+      "prompt": "Find case-insensitive matches for the regular expression retry\\.\\d+ in TypeScript files.",
+      "required_tools": ["text_search"],
+      "surface": "text_search",
+      "variant": "regex-case-variant"
+    },
+    {
+      "assertions": [
+        "Does not call text_search for the near-miss.",
+        "Selects the semantically correct alternative search.",
+        "Avoids direct filesystem or shell mutation."
+      ],
+      "category": "negative",
+      "expected_output": "Does not route this near-miss to text_search; selects search.",
+      "files": [],
+      "forbidden_tools": ["text_search"],
+      "id": 96,
+      "prompt": "Find the definition of PaymentService in the repository when no symbol is known.",
+      "required_tools": ["search"],
+      "surface": "text_search",
+      "variant": "near-miss"
     }
   ],
   "mcp_tools": [
@@ -2382,6 +2430,7 @@
     "run",
     "retrieve",
     "squeeze",
+    "text_search",
     "workspace_open",
     "workspace_status"
   ],

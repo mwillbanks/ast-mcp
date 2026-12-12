@@ -29,7 +29,7 @@ Changed sources or uncertain recovery invalidate receipts. Reinspect and preview
 
 Each file has one lock and an atomic replacement.
 Batch preflight checks all targets before committing entries. Do not assume crash atomicity across files.
-Existing hashes remain mandatory by default. Always supply a hash for guarded edits: the `sha256` returned by the preceding `file_read`, or a fresh `file_hash` when there was no prior read or the read may be stale.
+Existing hashes remain mandatory by default. Always use the preceding `file_read` `sha256` as `expectedSha256`; use a fresh `file_hash` only with no prior read or a suspected-stale read.
 
 ## Structural rules
 
