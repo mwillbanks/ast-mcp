@@ -565,6 +565,164 @@ test("cursor is honoured only for continuation tools", async () => {
     const graphed = await api.call("graph", { cursor: validCursor });
     expect(graphed.isError, JSON.stringify(graphed)).toBeTrue();
     expect(graphed.structuredContent.error?.code).toBe("invalid_scan_cursor");
+
+    // read_symbols is not a continuation tool: per-symbol paging would let a
+    // later page overwrite a found definition with "missing".
+    const readSymbols = await api.call("read_symbols", {
+      symbols: ["markerA"],
+      cursor: validCursor,
+    });
+    expect(readSymbols.isError, JSON.stringify(readSymbols)).toBeTrue();
+    expect(readSymbols.structuredContent.error?.code).toBe(
+      "invalid_scan_cursor",
+    );
+    const readSymbolsPage = await api.call("read_symbols", {
+      symbols: ["markerA"],
+      scan_limit: 1,
+    });
+    expect(readSymbolsPage.isError, JSON.stringify(readSymbolsPage)).not.toBeTrue();
+    expect(
+      readSymbolsPage.structuredContent.data.scan.continuation,
+    ).toBeUndefined();
+  } finally {
+    await api.close();
+    await rm(root, { recursive: true, force: true });
+  }
+}, 30_000);
+
+test("scan cursor is bound to the scan that minted it", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "ast-bulk-cursor-fp-"));
+  const api = harness(root);
+  try {
+    for (const name of ["markerA", "markerB", "markerC"])
+      await writeFile(
+        path.join(root, `${name.slice(-1).toLowerCase()}.ts`),
+        `export const ${name} = 1;\n`,
+      );
+    const searched = await api.call("search", {
+      query: "marker",
+      scan_limit: 1,
+    });
+    expect(searched.isError, JSON.stringify(searched)).not.toBeTrue();
+    const cursor = searched.structuredContent.data.scan.continuation?.cursor;
+    expect(cursor?.length).toBeGreaterThan(0);
+    // Same eligible inventory and next file, but a changed scan parameter:
+    // the fingerprint must reject before any window is sliced.
+    for (const changed of [
+      { paths: ["a.ts", "b.ts", "c.ts"] },
+      { lang: "typescript" },
+      { query: "markerB" },
+    ]) {
+      const resumed = await api.call("search", {
+        query: "marker",
+        scan_limit: 1,
+        cursor,
+        ...changed,
+      });
+      expect(resumed.isError, JSON.stringify(resumed)).toBeTrue();
+      expect(resumed.structuredContent.error?.code).toBe(
+        "invalid_scan_cursor",
+      );
+    }
+    // Unchanged parameters still resume.
+    const resumed = await api.call("search", {
+      query: "marker",
+      scan_limit: 1,
+      cursor,
+    });
+    expect(resumed.isError, JSON.stringify(resumed)).not.toBeTrue();
+    expect(resumed.structuredContent.data.scan).toMatchObject({
+      candidates: 3,
+      parsed: 1,
+      continuation: { remaining: 1 },
+    });
+  } finally {
+    await api.close();
+    await rm(root, { recursive: true, force: true });
+  }
+}, 30_000);
+
+test("scan cursor resumes at its next file after an earlier file is inserted", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "ast-bulk-cursor-insert-"));
+  const api = harness(root);
+  try {
+    await writeFile(path.join(root, "m1.ts"), "export const markerOne = 1;\n");
+    await writeFile(path.join(root, "m2.ts"), "export const markerTwo = 2;\n");
+    await writeFile(
+      path.join(root, "m3.ts"),
+      "export const markerThree = 3;\n",
+    );
+    const first = await api.call("search", {
+      query: "marker",
+      scan_limit: 2,
+    });
+    expect(first.isError, JSON.stringify(first)).not.toBeTrue();
+    expect(first.structuredContent.data.scan).toMatchObject({
+      parsed: 2,
+      continuation: { remaining: 1 },
+    });
+    const cursor = first.structuredContent.data.scan.continuation?.cursor;
+    // Sorts before the cursor's next file (m3.ts) but after m1.ts.
+    await writeFile(
+      path.join(root, "m1b.ts"),
+      "export const markerInserted = 4;\n",
+    );
+    const resumed = await api.call("search", {
+      query: "marker",
+      scan_limit: 2,
+      cursor,
+    });
+    expect(resumed.isError, JSON.stringify(resumed)).not.toBeTrue();
+    // Offset paging would repeat m2.ts here; path paging resumes at m3.ts.
+    expect(resumed.structuredContent.data.scan).toMatchObject({
+      candidates: 4,
+      parsed: 1,
+      exhaustive: true,
+    });
+    expect(resumed.structuredContent.data.scan.continuation).toBeUndefined();
+    expect(
+      (resumed.structuredContent.data.items ?? []).map((item) => item.path),
+    ).toEqual(["m3.ts"]);
+  } finally {
+    await api.close();
+    await rm(root, { recursive: true, force: true });
+  }
+}, 30_000);
+
+test("output-truncated page suppresses scan continuation", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "ast-bulk-output-cut-"));
+  const api = harness(root);
+  try {
+    const hits = Array.from(
+      { length: 250 },
+      (_, index) => `export const hitMarker${index} = ${index};\n`,
+    ).join("");
+    await writeFile(path.join(root, "a.ts"), hits);
+    await writeFile(
+      path.join(root, "b.ts"),
+      "export const hitMarkerTail = 1;\n",
+    );
+    const first = await api.call("search", {
+      query: "hitMarker",
+      scan_limit: 1,
+    });
+    expect(first.isError, JSON.stringify(first)).not.toBeTrue();
+    expect(first.structuredContent.data).toMatchObject({
+      total: 250,
+      truncated: true,
+      exhaustive: false,
+      scan: { parsed: 1, omitted: { scanLimit: 1 } },
+    });
+    expect(first.structuredContent.data.items).toHaveLength(200);
+    // 50 hits were cut inside page 1 by the default limit; a cursor to b.ts
+    // must not be presented as completing those lost items.
+    expect(first.structuredContent.data.scan.continuation).toBeUndefined();
+    expect(first.structuredContent.data.suggestedNextCall).toContain(
+      "narrower",
+    );
+    expect(first.structuredContent.data.suggestedNextCall).not.toContain(
+      "cursor",
+    );
   } finally {
     await api.close();
     await rm(root, { recursive: true, force: true });

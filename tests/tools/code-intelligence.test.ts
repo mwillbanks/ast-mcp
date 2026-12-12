@@ -91,14 +91,21 @@ describe("displayPath in code intelligence", () => {
 });
 
 describe("scan continuation cursor", () => {
-  test("round-trips an opaque eligible offset", () => {
-    expect(decodeScanCursor(encodeScanCursor(0))).toBe(0);
-    expect(decodeScanCursor(encodeScanCursor(42))).toBe(42);
-    expect(encodeScanCursor(42)).not.toContain("42");
+  test("round-trips an opaque fingerprint and next path", () => {
+    const cursor = encodeScanCursor("0123456789abcdef", "src/next.ts");
+    expect(decodeScanCursor(cursor)).toEqual({
+      v: 2,
+      fp: "0123456789abcdef",
+      nextPath: "src/next.ts",
+    });
+    expect(cursor).not.toContain("src/next.ts");
   });
 
-  test("rejects malformed and out-of-shape cursors", () => {
-    for (const cursor of ["", "not-a-cursor", "eyJvZmZzZXQiOi0xfQ"]) {
+  test("rejects malformed, legacy-offset and out-of-shape cursors", () => {
+    const legacy = Buffer.from(JSON.stringify({ offset: 42 })).toString(
+      "base64url",
+    );
+    for (const cursor of ["", "not-a-cursor", "eyJvZmZzZXQiOi0xfQ", legacy]) {
       expect(() => decodeScanCursor(cursor)).toThrow(
         expect.objectContaining({ code: "invalid_scan_cursor" }),
       );

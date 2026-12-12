@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import path from "node:path";
 
 import type { McpServer } from "@modelcontextprotocol/server";
@@ -119,7 +120,6 @@ const CONTINUATION_TOOLS = new Set<ToolName>([
   "digest",
   "find_related",
   "map",
-  "read_symbols",
   "run",
   "search",
   "show",
@@ -595,33 +595,79 @@ export type ScanCoverage = {
 
 export const MAX_OMITTED_PATHS = 20;
 
-/** Opaque scan cursor: base64url JSON carrying the next eligible offset. */
-export function encodeScanCursor(offset: number): string {
-  return Buffer.from(JSON.stringify({ offset })).toString("base64url");
+function invalidScanCursor(): Error {
+  return Object.assign(new Error("Invalid scan continuation cursor"), {
+    code: "invalid_scan_cursor",
+    retryable: false,
+    suggestedNextCall: "Retry without cursor",
+  });
 }
 
-export function decodeScanCursor(cursor: string): number {
-  const invalid = () =>
-    Object.assign(new Error("Invalid scan continuation cursor"), {
-      code: "invalid_scan_cursor",
-      retryable: false,
-      suggestedNextCall: "Retry without cursor",
-    });
+/**
+ * Opaque scan cursor: base64url JSON {v:2, fp, nextPath}. `fp` binds the
+ * cursor to the scan that minted it; `nextPath` is looked up in the current
+ * eligible list instead of trusting a bare offset.
+ */
+export type ScanCursor = { v: 2; fp: string; nextPath: string };
+
+export function encodeScanCursor(fp: string, nextPath: string): string {
+  const cursor: ScanCursor = { v: 2, fp, nextPath };
+  return Buffer.from(JSON.stringify(cursor)).toString("base64url");
+}
+
+export function decodeScanCursor(cursor: string): ScanCursor {
   try {
-    const value = JSON.parse(Buffer.from(cursor, "base64url").toString());
+    const value: unknown = JSON.parse(
+      Buffer.from(cursor, "base64url").toString(),
+    );
     if (
       !value ||
       typeof value !== "object" ||
-      !Number.isSafeInteger(value.offset) ||
-      value.offset < 0
+      (value as { v?: unknown }).v !== 2 ||
+      typeof (value as { fp?: unknown }).fp !== "string" ||
+      !(value as { fp: string }).fp ||
+      typeof (value as { nextPath?: unknown }).nextPath !== "string" ||
+      !(value as { nextPath: string }).nextPath
     )
-      throw invalid();
-    return value.offset;
+      throw invalidScanCursor();
+    const { fp, nextPath } = value as ScanCursor;
+    return { v: 2, fp, nextPath };
   } catch (error) {
     throw (error as { code?: string })?.code === "invalid_scan_cursor"
       ? error
-      : invalid();
+      : invalidScanCursor();
   }
+}
+
+function scanFingerprint(
+  name: ToolName,
+  input: ToolInput,
+  root: string,
+  workspace: WorkspaceHandle | undefined,
+  projectRoot: string,
+): string {
+  return createHash("sha256")
+    .update(
+      JSON.stringify([
+        name,
+        explicitPaths(input),
+        input.paths ?? null,
+        input.glob ?? null,
+        input.root ?? root,
+        input.lang ?? null,
+        input.languages ?? null,
+        workspace?.workspaceId ?? workspace?.checkoutRoot ?? projectRoot,
+        workspace?.selectedRevision.revisionId ??
+          workspace?.selectedRevision.selector ??
+          null,
+        input.query ?? null,
+        input.target ?? null,
+        input.pattern ?? null,
+        input.symbols ?? null,
+      ]),
+    )
+    .digest("hex")
+    .slice(0, 16);
 }
 
 export async function sourceFor(
@@ -710,11 +756,7 @@ async function loadFiles(
   // Only continuation tools may resume by cursor; a hand-supplied cursor on
   // a transitive tool would window the scan and misreport tail-only coverage.
   if (input.cursor && !CONTINUATION_TOOLS.has(name))
-    throw Object.assign(new Error("Invalid scan continuation cursor"), {
-      code: "invalid_scan_cursor",
-      retryable: false,
-      suggestedNextCall: "Retry without cursor",
-    });
+    throw invalidScanCursor();
   const explicit = explicitPaths(input);
   const exactCandidate = !input.glob && explicit.length === 1;
   // Start a dedicated worker during inventory for known broad scans.
@@ -746,13 +788,22 @@ async function loadFiles(
       eligible.push({ language: language as ParserLanguageId, path: filePath });
     else unsupported.push(displayPath(root, filePath, workspace?.checkoutRoot));
   }
-  const scanStart = input.cursor ? decodeScanCursor(input.cursor) : 0;
-  if (scanStart > eligible.length)
-    throw Object.assign(new Error("Scan continuation cursor is out of range"), {
-      code: "invalid_scan_cursor",
-      retryable: false,
-      suggestedNextCall: "Retry without cursor",
-    });
+  const fingerprint = scanFingerprint(
+    name,
+    input,
+    root,
+    workspace,
+    config.projectRoot,
+  );
+  let scanStart = 0;
+  if (input.cursor) {
+    const decoded = decodeScanCursor(input.cursor);
+    if (decoded.fp !== fingerprint) throw invalidScanCursor();
+    scanStart = eligible.findIndex(
+      (item) => relative(root, item.path) === decoded.nextPath,
+    );
+    if (scanStart < 0) throw invalidScanCursor();
+  }
   const scanLimit = input.scan_limit ?? 500;
   const selectedEligible = eligible.slice(scanStart, scanStart + scanLimit);
   const limited = eligible
@@ -869,7 +920,10 @@ async function loadFiles(
     attemptedEnd > scanStart &&
     attemptedEnd < eligible.length
       ? {
-          cursor: encodeScanCursor(attemptedEnd),
+          cursor: encodeScanCursor(
+            fingerprint,
+            relative(root, eligible[attemptedEnd]!.path),
+          ),
           remaining: eligible.length - attemptedEnd,
         }
       : undefined;
@@ -1000,6 +1054,10 @@ function compactScan(scan: ScanCoverage) {
   };
 }
 
+// `exhaustive` here is page-local: it describes this window only. Following
+// the continuation chain to the final page covers the whole scan iff no page
+// was output-truncated — guaranteed by suppressing continuation emission
+// below when resultOmissions > 0, plus the scan fingerprint on each cursor.
 export async function withScopeMetadata(
   payload: Record<string, unknown>,
   scan: ScanCoverage,
@@ -1010,18 +1068,25 @@ export async function withScopeMetadata(
     scan.exhaustive && resultOmissions === 0 && payload.truncated !== true;
   const truncated =
     scan.truncated || payload.truncated === true || resultOmissions > 0;
+  // A cursor resumes at the next file, not the next result: if this page's
+  // own output was cut by the result limit, following it would silently drop
+  // items lost inside this page, so do not present it as completing the scan.
+  const effectiveScan =
+    resultOmissions > 0 && scan.continuation
+      ? { ...scan, continuation: undefined }
+      : scan;
   return {
     ...payload,
     exhaustive,
     ...(await generationFor(workspace)),
     repository: workspace?.repositoryId ?? null,
     revision: workspace?.selectedRevision.revisionId ?? null,
-    scan: compactScan(scan),
+    scan: compactScan(effectiveScan),
     ...(exhaustive
       ? {}
       : {
-          suggestedNextCall: scan.continuation
-            ? `Retry with cursor ${scan.continuation.cursor}`
+          suggestedNextCall: effectiveScan.continuation
+            ? `Retry with cursor ${effectiveScan.continuation.cursor}`
             : "Retry with narrower paths, glob, or scan_limit",
         }),
     truncated,
