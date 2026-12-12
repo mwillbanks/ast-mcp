@@ -1,0 +1,24 @@
+AGENTS.md
+  h_0d88d2d82561a7 41
+CHANGELOG.md
+  h_0d88d2d82561a7 8
+templates/AGENTS.md
+  h_0d88d2d82561a7 39
+templates/skills/ast-mcp/references/agents-guidance.md
+  h_0d88d2d82561a7 39
+website/content/docs/tools/code-intelligence.mdx
+  h_0d88d2d82561a7 53
+website/content/release-drafts/NEXT_RELEASE.mdx
+  h_0d88d2d82561a7 16
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "3778fc52a23523ef373b581bb9271b4513248b67",
+  "prompts": {},
+  "humans": {
+    "h_0d88d2d82561a7": {
+      "author": "Mike Willbanks <me@mike.engineer>"
+    }
+  }
+}
