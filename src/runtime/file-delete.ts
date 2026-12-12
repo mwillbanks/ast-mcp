@@ -115,19 +115,25 @@ function referenceFailureDetails(verification: ReferenceVerification) {
 async function* referenceCandidates(
   root: string,
   verification: ReferenceVerification,
+  fresh = false,
 ) {
   const { signal } = verification;
   const pending = [root];
+  // Fresh walks bypass the scan cache and count per root; scan walks cache
+  // inventories (including overlapping roots) and count cumulatively.
+  let inventoried = 0;
   while (pending.length) {
     signal.throwIfAborted();
     const directory = pending.pop()!;
-    // Cache inventories, including overlapping roots, within this batch only.
-    let entries = verification.directories.get(directory);
+    let entries = fresh ? undefined : verification.directories.get(directory);
     if (!entries) {
       entries = [];
       for await (const entry of await opendir(directory)) {
         signal.throwIfAborted();
-        if (++verification.candidates > REFERENCE_INVENTORY_LIMIT)
+        if (
+          (fresh ? ++inventoried : ++verification.candidates) >
+          REFERENCE_INVENTORY_LIMIT
+        )
           throw referenceFailure(
             "Reference verification exceeds the inventory limit",
             undefined,
@@ -136,7 +142,7 @@ async function* referenceCandidates(
           );
         entries.push(entry);
       }
-      verification.directories.set(directory, entries);
+      if (!fresh) verification.directories.set(directory, entries);
     }
     for (const entry of entries) {
       signal.throwIfAborted();
@@ -304,34 +310,6 @@ async function importersFor(
   return importers.get(filePath) ?? [];
 }
 
-// Fresh inventory for the recheck: bypasses the scan's cached directories so
-// candidates created after the scan are seen.
-async function* freshReferenceCandidates(
-  root: string,
-  verification: ReferenceVerification,
-) {
-  const pending = [root];
-  let inventoried = 0;
-  while (pending.length) {
-    verification.signal.throwIfAborted();
-    const directory = pending.pop()!;
-    for await (const entry of await opendir(directory)) {
-      verification.signal.throwIfAborted();
-      if (++inventoried > REFERENCE_INVENTORY_LIMIT)
-        throw referenceFailure(
-          "Reference verification exceeds the inventory limit",
-          undefined,
-          referenceFailureDetails(verification),
-          false,
-        );
-      if (entry.name.startsWith(".") || entry.name === "node_modules") continue;
-      const candidate = path.join(entry.parentPath, entry.name);
-      if (entry.isDirectory()) pending.push(candidate);
-      else if (entry.isFile()) yield candidate;
-    }
-  }
-}
-
 async function parseRecheckCandidates(
   candidates: string[],
   verification: ReferenceVerification,
@@ -397,57 +375,64 @@ async function parseRecheckCandidates(
 export async function recheckChangedReferenceCandidates(
   verification: ReferenceVerification,
 ): Promise<void> {
-  const changed: string[] = [];
-  for (const [candidate, scannedFingerprint] of verification.fingerprints) {
-    let currentFingerprint: string;
-    try {
-      currentFingerprint = fingerprintOf(await lstat(candidate));
-    } catch (error) {
-      // A vanished candidate can no longer reference a target.
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") continue;
-      throw referenceFailure(
-        "Reference recheck could not stat a scanned candidate; no files were deleted",
-        error,
-        referenceFailureDetails(verification),
-      );
-    }
-    if (currentFingerprint !== scannedFingerprint) changed.push(candidate);
-  }
-  const fresh: string[] = [];
-  for (const root of verification.roots.keys()) {
-    try {
-      for await (const candidate of freshReferenceCandidates(
-        root,
-        verification,
-      )) {
-        if (verification.targets.has(candidate)) continue;
-        if (
-          verification.fingerprints.has(candidate) ||
-          verification.imports.has(candidate)
-        )
-          continue;
-        const language = detectAstLanguage(candidate);
-        if (
-          !language ||
-          [".json", ".jsonc", ".toml", ".yaml", ".yml"].includes(
-            path.extname(candidate).toLowerCase(),
-          )
-        )
-          continue;
-        fresh.push(candidate);
+  // One observation: candidates whose fingerprint changed since they were
+  // last parsed, plus walk-discovered candidates never parsed. Fresh walks
+  // bypass the scan cache so files created after the scan are seen.
+  const collectCandidates = async () => {
+    const changed: string[] = [];
+    for (const [candidate, scannedFingerprint] of verification.fingerprints) {
+      let currentFingerprint: string;
+      try {
+        currentFingerprint = fingerprintOf(await lstat(candidate));
+      } catch (error) {
+        // A vanished candidate can no longer reference a target.
+        if ((error as NodeJS.ErrnoException).code === "ENOENT") continue;
+        throw referenceFailure(
+          "Reference recheck could not stat a scanned candidate; no files were deleted",
+          error,
+          referenceFailureDetails(verification),
+        );
       }
-    } catch (error) {
-      if ((error as { code?: string }).code === "reference_verification_failed")
-        throw error;
-      throw referenceFailure(
-        "Reference recheck could not complete; no files were deleted",
-        error,
-        referenceFailureDetails(verification),
-      );
+      if (currentFingerprint !== scannedFingerprint) changed.push(candidate);
     }
-  }
-  const candidates = [...changed, ...fresh];
-  if (!candidates.length) return;
+    const fresh: string[] = [];
+    for (const root of verification.roots.keys()) {
+      try {
+        for await (const candidate of referenceCandidates(
+          root,
+          verification,
+          true,
+        )) {
+          if (verification.targets.has(candidate)) continue;
+          if (
+            verification.fingerprints.has(candidate) ||
+            verification.imports.has(candidate)
+          )
+            continue;
+          const language = detectAstLanguage(candidate);
+          if (
+            !language ||
+            [".json", ".jsonc", ".toml", ".yaml", ".yml"].includes(
+              path.extname(candidate).toLowerCase(),
+            )
+          )
+            continue;
+          fresh.push(candidate);
+        }
+      } catch (error) {
+        if (
+          (error as { code?: string }).code === "reference_verification_failed"
+        )
+          throw error;
+        throw referenceFailure(
+          "Reference recheck could not complete; no files were deleted",
+          error,
+          referenceFailureDetails(verification),
+        );
+      }
+    }
+    return { candidates: [...changed, ...fresh], fresh };
+  };
   const pool = new ParserWorkerPool({
     minWorkers: 0,
     maxWorkers: REFERENCE_PARSE_CONCURRENCY,
@@ -457,7 +442,21 @@ export async function recheckChangedReferenceCandidates(
   verification.pool = pool;
   verification.sourceBytes = 0;
   try {
-    await parseRecheckCandidates(candidates, verification, new Set(fresh));
+    // A candidate created while an earlier pass parses is missed by that
+    // pass's walk, so re-observe until a pass finds nothing new/changed.
+    // Still churning after the parse-pass cap fails closed.
+    for (let pass = 0; pass < 3; pass += 1) {
+      const { candidates, fresh } = await collectCandidates();
+      if (!candidates.length) return;
+      await parseRecheckCandidates(candidates, verification, new Set(fresh));
+    }
+    const { candidates } = await collectCandidates();
+    if (candidates.length)
+      throw referenceFailure(
+        "Reference recheck did not stabilize; no files were deleted",
+        undefined,
+        referenceFailureDetails(verification),
+      );
   } finally {
     verification.pool = previousPool;
     verification.sourceBytes = previousSourceBytes;
