@@ -34,7 +34,6 @@ type Reply = {
         parsed: number;
         paths?: Record<string, string[]>;
         truncated: boolean;
-        continuation?: { cursor: string; remaining: number };
       };
       suggestedNextCall?: string;
       total: number;
@@ -118,7 +117,7 @@ test("literal hits in a >128KB file return in one call with exact line/column an
         truncated: false,
       },
     });
-    expect(data.scan.continuation).toBeUndefined();
+    expect(data.scan).not.toHaveProperty("continuation");
     expect(data.cursor).toBeUndefined();
     expect(JSON.parse(result.content[0]!.text)).toMatchObject({
       total: 5,
@@ -315,10 +314,9 @@ test("match flood truncates with a continuation that returns the remainder", asy
       total: 2,
       truncated: true,
     });
-    expect(firstData.scan.continuation?.cursor.length).toBeGreaterThan(0);
-    expect(firstData.scan.continuation?.remaining).toBe(2);
+    expect(firstData.cursor?.length).toBeGreaterThan(0);
+    expect(firstData.scan).not.toHaveProperty("continuation");
     // Page 2 is driven only through the top-level cursor.
-    expect(firstData.cursor).toBe(firstData.scan.continuation?.cursor);
 
     const second = await api.call("text_search", {
       pattern: "hit",
@@ -340,7 +338,7 @@ test("match flood truncates with a continuation that returns the remainder", asy
     });
     expect(() => TextSearchDataSchema.parse(firstData)).not.toThrow();
     expect(secondData.cursor).toBeUndefined();
-    expect(secondData.scan.continuation).toBeUndefined();
+    expect(secondData.scan).not.toHaveProperty("continuation");
   } finally {
     await api.close();
     await rm(root, { recursive: true, force: true });
@@ -367,14 +365,14 @@ test("per-file match cap pages through one file with continuation and no duplica
       expect(result.isError, JSON.stringify(result)).not.toBeTrue();
       const data = result.structuredContent.data;
       collected.push(...data.items.map((item) => item.text));
-      if (!data.scan.continuation) {
+      if (!data.cursor) {
         expect(data.cursor).toBeUndefined();
         expect(data).toMatchObject({ exhaustive: true, truncated: false });
         break;
       }
       expect(data).toMatchObject({ exhaustive: false, truncated: true });
       // Drive every page through the top-level cursor only.
-      expect(data.cursor).toBe(data.scan.continuation.cursor);
+      expect(data.scan).not.toHaveProperty("continuation");
       cursor = data.cursor;
       if (page === 4) throw new Error("continuation paging did not terminate");
     }
@@ -410,12 +408,11 @@ test("dense long line: output bytes stay bounded and continuation pages the rema
       1, 2001, 4001, 6001,
     ]);
     expect(firstData).toMatchObject({ exhaustive: false, truncated: true });
-    expect(firstData.scan.continuation?.cursor.length).toBeGreaterThan(0);
-    // Budget cuts resume mid-file, so the top-level cursor is presented.
-    expect(firstData.cursor).toBe(firstData.scan.continuation?.cursor);
+    expect(firstData.cursor?.length).toBeGreaterThan(0);
+    expect(firstData.scan).not.toHaveProperty("continuation");
 
     const collected = firstData.items.map((item) => item.column);
-    let cursor = firstData.scan.continuation?.cursor;
+    let cursor = firstData.cursor;
     let pages = 1;
     while (cursor) {
       expect(pages).toBeLessThan(40);
@@ -430,7 +427,7 @@ test("dense long line: output bytes stay bounded and continuation pages the rema
         1024 * 1024 + 8192,
       );
       collected.push(...data.items.map((item) => item.column));
-      cursor = data.scan.continuation?.cursor;
+      cursor = data.cursor;
       pages += 1;
       if (!cursor)
         expect(data).toMatchObject({ exhaustive: true, truncated: false });
@@ -464,7 +461,7 @@ test("single item larger than the byte budget still progresses via continuation"
       exhaustive: false,
       truncated: true,
     });
-    const cursor = first.structuredContent.data.scan.continuation?.cursor;
+    const cursor = first.structuredContent.data.cursor;
     expect(cursor?.length).toBeGreaterThan(0);
 
     const second = await api.call("text_search", {
@@ -510,13 +507,13 @@ test("scan_limit windows continue over the remaining candidates", async () => {
       scan: {
         parsed: 2,
         omitted: { scanLimit: 1 },
-        continuation: { remaining: 1 },
       },
     });
+    expect(firstData.scan).not.toHaveProperty("continuation");
     const second = await api.call("text_search", {
       pattern: "hit",
       scan_limit: 2,
-      cursor: firstData.scan.continuation?.cursor,
+      cursor: firstData.cursor,
     });
     expect(second.isError, JSON.stringify(second)).not.toBeTrue();
     expect(
@@ -548,7 +545,7 @@ test("cursor minted for one pattern is rejected for a different pattern", async 
       maxMatchesTotal: 2,
     });
     expect(first.isError, JSON.stringify(first)).not.toBeTrue();
-    const cursor = first.structuredContent.data.scan.continuation?.cursor;
+    const cursor = first.structuredContent.data.cursor;
     expect(cursor?.length).toBeGreaterThan(0);
 
     const reused = await api.call("text_search", {
@@ -582,7 +579,7 @@ test("inserting an earlier candidate between pages resumes at the cursor file", 
       { path: "m.ts", line: 1, column: 1, text: "hit m1" },
       { path: "m.ts", line: 2, column: 1, text: "hit m2" },
     ]);
-    const cursor = first.structuredContent.data.scan.continuation?.cursor;
+    const cursor = first.structuredContent.data.cursor;
     expect(cursor?.length).toBeGreaterThan(0);
 
     await writeFile(path.join(root, "a.ts"), "hit a0\n");
@@ -600,7 +597,7 @@ test("inserting an earlier candidate between pages resumes at the cursor file", 
       exhaustive: true,
       truncated: false,
     });
-    expect(second.structuredContent.data.scan.continuation).toBeUndefined();
+    expect(second.structuredContent.data.scan).not.toHaveProperty("continuation");
   } finally {
     await api.close();
     await rm(root, { recursive: true, force: true });

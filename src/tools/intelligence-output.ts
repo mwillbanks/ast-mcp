@@ -40,13 +40,6 @@ export const ScanOmissionsSchema = z.union([
 export const ScanCoverageSchema = z
   .object({
     candidates: NonNegativeIntegerSchema,
-    continuation: z
-      .object({
-        cursor: z.string().min(1),
-        remaining: NonNegativeIntegerSchema,
-      })
-      .strict()
-      .optional(),
     eligible: NonNegativeIntegerSchema,
     exhaustive: z.boolean(),
     omitted: ScanOmissionsSchema,

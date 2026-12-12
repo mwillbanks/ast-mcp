@@ -592,7 +592,8 @@ type ScanOmissions = {
 
 export type ScanCoverage = {
   candidates: number;
-  continuation?: { cursor: string; remaining: number };
+  // Internal carrier only: compactScan strips this; results expose just the top-level cursor.
+  continuation?: { cursor: string };
   eligible: number;
   exhaustive: boolean;
   omittedPaths: {
@@ -939,7 +940,6 @@ async function loadFiles(
             fingerprint,
             relative(root, eligible[attemptedEnd]!.path),
           ),
-          remaining: eligible.length - attemptedEnd,
         }
       : undefined;
   return {
@@ -1054,7 +1054,6 @@ function compactScan(scan: ScanCoverage) {
   );
   return {
     candidates: scan.candidates,
-    ...(scan.continuation ? { continuation: scan.continuation } : {}),
     eligible: scan.eligible,
     exhaustive: scan.exhaustive,
     omitted: omitted === 0 ? 0 : scan.omissions,
@@ -1104,7 +1103,7 @@ export async function withScopeMetadata(
       ? {}
       : {
           suggestedNextCall: effectiveScan.continuation
-            ? `Retry with cursor ${effectiveScan.continuation.cursor}`
+            ? "Retry with cursor"
             : "Retry with narrower paths, glob, or scan_limit",
         }),
     truncated,

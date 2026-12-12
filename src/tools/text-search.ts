@@ -321,7 +321,6 @@ async function executeTextSearch(
           display(eligible[resume.offset]!),
           resume,
         ),
-        remaining: eligible.length - resume.offset,
       };
   } else if (beyond.length > 0 && windowFiles.length > 0) {
     const attemptedEnd = start.offset + windowFiles.length;
@@ -331,7 +330,6 @@ async function executeTextSearch(
         line: 0,
         offset: attemptedEnd,
       }),
-      remaining: eligible.length - attemptedEnd,
     };
   }
   // `exhaustive` is page-local: it describes this window only. Following

@@ -84,7 +84,6 @@ type Reply = {
         omitted: Record<string, number> | 0;
         paths: Record<string, string[]>;
         pathsTruncated: boolean;
-        continuation?: { cursor: string; remaining: number };
       };
     };
     error?: { code: string };
@@ -265,7 +264,9 @@ test("aggregate parsed-facts exhaustion preserves graph results and does not cha
     });
     // Graph results are transitive over the whole scan, so a tail-window
     // cursor would not continue this computation: no continuation emitted.
-    expect(result.structuredContent.data.scan.continuation).toBeUndefined();
+    expect(result.structuredContent.data.scan).not.toHaveProperty(
+      "continuation",
+    );
     expect(result.structuredContent.data.suggestedNextCall).toContain(
       "narrower",
     );
@@ -355,14 +356,10 @@ test("broad search stopped by the aggregate budget offers a continuation for the
       0,
     );
     expect(omittedTotal).toBeGreaterThan(0);
-    expect(firstData.scan.continuation).toMatchObject({ remaining: 2 });
-    expect(firstData.scan.continuation?.cursor.length).toBeGreaterThan(0);
-    expect(firstData.suggestedNextCall?.length).toBeGreaterThan(0);
-    expect(firstData.suggestedNextCall).toContain(
-      firstData.scan.continuation?.cursor,
-    );
+    expect(firstData.cursor?.length).toBeGreaterThan(0);
+    expect(firstData.scan).not.toHaveProperty("continuation");
+    expect(firstData.suggestedNextCall).toBe("Retry with cursor");
     // Page 2 is driven only through the top-level cursor.
-    expect(firstData.cursor).toBe(firstData.scan.continuation?.cursor);
     const second = await api.call("search", {
       query: "dependency",
       limit: 10_000,
@@ -376,7 +373,7 @@ test("broad search stopped by the aggregate budget offers a continuation for the
       exhaustive: true,
     });
     expect(secondData.cursor).toBeUndefined();
-    expect(secondData.scan.continuation).toBeUndefined();
+    expect(secondData.scan).not.toHaveProperty("continuation");
     const remainingPaths = [
       ...new Set((secondData.items ?? []).map((item) => item.path)),
     ].sort();
@@ -429,7 +426,9 @@ test("broad search whose first file alone exceeds the reply budget offers no con
         omitted: { parsedFacts: 2 },
       },
     });
-    expect(result.structuredContent.data.scan.continuation).toBeUndefined();
+    expect(result.structuredContent.data.scan).not.toHaveProperty(
+      "continuation",
+    );
     expect(result.structuredContent.data.suggestedNextCall).toContain(
       "narrower",
     );
@@ -459,12 +458,12 @@ test("scan_limit continuation is gated to unionable tools", async () => {
     expect(searched.structuredContent.data.scan).toMatchObject({
       parsed: 2,
       omitted: { scanLimit: 1 },
-      continuation: { remaining: 1 },
     });
-    // Page 2 is driven only through the top-level cursor.
-    expect(searched.structuredContent.data.cursor).toBe(
-      searched.structuredContent.data.scan.continuation?.cursor,
+    expect(searched.structuredContent.data.scan).not.toHaveProperty(
+      "continuation",
     );
+    // Page 2 is driven only through the top-level cursor.
+    expect(searched.structuredContent.data.cursor?.length).toBeGreaterThan(0);
     expect(JSON.parse(searched.content[0]!.text).cursor).toBe(
       searched.structuredContent.data.cursor,
     );
@@ -480,7 +479,9 @@ test("scan_limit continuation is gated to unionable tools", async () => {
       exhaustive: true,
     });
     expect(resumed.structuredContent.data.cursor).toBeUndefined();
-    expect(resumed.structuredContent.data.scan.continuation).toBeUndefined();
+    expect(resumed.structuredContent.data.scan).not.toHaveProperty(
+      "continuation",
+    );
     const pagedPaths = [
       ...(searched.structuredContent.data.items ?? []).map((item) => item.path),
       ...(resumed.structuredContent.data.items ?? []).map((item) => item.path),
@@ -494,7 +495,9 @@ test("scan_limit continuation is gated to unionable tools", async () => {
       truncated: true,
       scan: { parsed: 2, omitted: { scanLimit: 1 } },
     });
-    expect(graphed.structuredContent.data.scan.continuation).toBeUndefined();
+    expect(graphed.structuredContent.data.scan).not.toHaveProperty(
+      "continuation",
+    );
     expect(graphed.structuredContent.data.cursor).toBeUndefined();
     expect(graphed.structuredContent.data.suggestedNextCall).toContain(
       "narrower",
@@ -554,8 +557,7 @@ test("cursor is honoured only for continuation tools", async () => {
       scan_limit: 2,
     });
     expect(searched.isError, JSON.stringify(searched)).not.toBeTrue();
-    const validCursor =
-      searched.structuredContent.data.scan.continuation?.cursor;
+    const validCursor = searched.structuredContent.data.cursor;
     expect(validCursor?.length).toBeGreaterThan(0);
 
     // A valid cursor still pages a continuation (unionable) tool.
@@ -570,7 +572,9 @@ test("cursor is honoured only for continuation tools", async () => {
       parsed: 1,
       exhaustive: true,
     });
-    expect(resumed.structuredContent.data.scan.continuation).toBeUndefined();
+    expect(resumed.structuredContent.data.scan).not.toHaveProperty(
+      "continuation",
+    );
 
     // A malformed cursor on a continuation tool gets the typed envelope.
     const malformed = await api.call("search", {
@@ -603,9 +607,9 @@ test("cursor is honoured only for continuation tools", async () => {
       readSymbolsPage.isError,
       JSON.stringify(readSymbolsPage),
     ).not.toBeTrue();
-    expect(
-      readSymbolsPage.structuredContent.data.scan.continuation,
-    ).toBeUndefined();
+    expect(readSymbolsPage.structuredContent.data.scan).not.toHaveProperty(
+      "continuation",
+    );
   } finally {
     await api.close();
     await rm(root, { recursive: true, force: true });
@@ -626,7 +630,7 @@ test("scan cursor is bound to the scan that minted it", async () => {
       scan_limit: 1,
     });
     expect(searched.isError, JSON.stringify(searched)).not.toBeTrue();
-    const cursor = searched.structuredContent.data.scan.continuation?.cursor;
+    const cursor = searched.structuredContent.data.cursor;
     expect(cursor?.length).toBeGreaterThan(0);
     // Same eligible inventory and next file, but a changed scan parameter:
     // the fingerprint must reject before any window is sliced.
@@ -654,8 +658,11 @@ test("scan cursor is bound to the scan that minted it", async () => {
     expect(resumed.structuredContent.data.scan).toMatchObject({
       candidates: 3,
       parsed: 1,
-      continuation: { remaining: 1 },
     });
+    expect(searched.structuredContent.data.scan).not.toHaveProperty(
+      "continuation",
+    );
+    expect(searched.structuredContent.data.cursor?.length).toBeGreaterThan(0);
   } finally {
     await api.close();
     await rm(root, { recursive: true, force: true });
@@ -679,11 +686,11 @@ test("scan cursor resumes at its next file after an earlier file is inserted", a
     expect(first.isError, JSON.stringify(first)).not.toBeTrue();
     expect(first.structuredContent.data.scan).toMatchObject({
       parsed: 2,
-      continuation: { remaining: 1 },
     });
-    expect(first.structuredContent.data.cursor).toBe(
-      first.structuredContent.data.scan.continuation?.cursor,
+    expect(first.structuredContent.data.scan).not.toHaveProperty(
+      "continuation",
     );
+    expect(first.structuredContent.data.cursor?.length).toBeGreaterThan(0);
     const cursor = first.structuredContent.data.cursor;
     // Sorts before the cursor's next file (m3.ts) but after m1.ts.
     await writeFile(
@@ -702,7 +709,9 @@ test("scan cursor resumes at its next file after an earlier file is inserted", a
       parsed: 1,
       exhaustive: true,
     });
-    expect(resumed.structuredContent.data.scan.continuation).toBeUndefined();
+    expect(resumed.structuredContent.data.scan).not.toHaveProperty(
+      "continuation",
+    );
     expect(
       (resumed.structuredContent.data.items ?? []).map((item) => item.path),
     ).toEqual(["m3.ts"]);
@@ -739,7 +748,9 @@ test("output-truncated page suppresses scan continuation", async () => {
     expect(first.structuredContent.data.items).toHaveLength(200);
     // 50 hits were cut inside page 1 by the default limit; a cursor to b.ts
     // must not be presented as completing those lost items.
-    expect(first.structuredContent.data.scan.continuation).toBeUndefined();
+    expect(first.structuredContent.data.scan).not.toHaveProperty(
+      "continuation",
+    );
     expect(first.structuredContent.data.cursor).toBeUndefined();
     expect(first.structuredContent.data.suggestedNextCall).toContain(
       "narrower",

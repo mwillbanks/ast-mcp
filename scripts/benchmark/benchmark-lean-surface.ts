@@ -208,7 +208,7 @@ export async function executeLeanTasks(
     const firstData = requireData(first, "search");
     assertHonestSearch(firstData, "search");
     const replies = [first];
-    const cursor = firstData.scan?.continuation?.cursor;
+    const cursor = firstData.cursor;
     if (cursor) {
       const second = await dial("search", { ...input, cursor });
       assertHonestSearch(requireData(second, "search"), "search");
