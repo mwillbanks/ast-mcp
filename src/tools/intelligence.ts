@@ -1643,7 +1643,7 @@ export default function registerIntelligenceTools(
     service,
     "index",
     "Manage Intelligence Index",
-    "Builds/refreshes/verifies/collects/inspects LanceDB index. May serve stale; strictRead waits.",
+    "Builds/refreshes/verifies/collects/inspects LanceDB index.",
     IndexInputSchema,
     IntelligenceOutputSchemas.index,
     service.index.bind(service),

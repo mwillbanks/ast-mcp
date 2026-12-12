@@ -128,7 +128,7 @@ export default function registerFileTools(
         readOnlyHint: true,
       },
       description:
-        "Reads auto/ast/text files; settled outcomes in request order w/ whole-file SHA-256; all-rejected errors. match=matching lines (text read; omit mode or mode:'text').",
+        "Reads auto/ast/text files; settled outcomes in request order w/ whole-file SHA-256; all-rejected errors. match=matching lines (text read; omit mode or mode:'text'). Default [0,100).",
       inputSchema: z
         .object({
           files: z.array(readTarget).min(1).max(FILE_READ_MAX_BATCH),

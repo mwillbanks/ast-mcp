@@ -2118,7 +2118,7 @@
       "openWorldHint": false,
       "readOnlyHint": true
     },
-    "description": "Reads auto/ast/text files; settled outcomes in request order w/ whole-file SHA-256; all-rejected errors. match=matching lines (text read; omit mode or mode:'text').",
+    "description": "Reads auto/ast/text files; settled outcomes in request order w/ whole-file SHA-256; all-rejected errors. match=matching lines (text read; omit mode or mode:'text'). Default [0,100).",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -3642,7 +3642,7 @@
       "openWorldHint": false,
       "readOnlyHint": false
     },
-    "description": "Builds/refreshes/verifies/collects/inspects LanceDB index. May serve stale; strictRead waits.",
+    "description": "Builds/refreshes/verifies/collects/inspects LanceDB index.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
