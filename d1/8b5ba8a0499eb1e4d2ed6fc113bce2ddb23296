@@ -1,0 +1,16 @@
+src/tools/intelligence.ts
+  h_0d88d2d82561a7 987-994,998-1000
+tests/integration/experimental-deferred-refresh-mcp.test.ts
+  h_0d88d2d82561a7 140-153,335-353,584-593,609-615
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "d18b5ba8a0499eb1e4d2ed6fc113bce2ddb23296",
+  "prompts": {},
+  "humans": {
+    "h_0d88d2d82561a7": {
+      "author": "Mike Willbanks <me@mike.engineer>"
+    }
+  }
+}
