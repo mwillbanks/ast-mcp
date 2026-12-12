@@ -1,0 +1,36 @@
+src/intelligence/workspace/tools.ts
+  s_6e6a6d9becc0dc::t_f4c9fec74bc265 66,70-71
+tests/integration/workspace-open-index-surface.test.ts
+  s_984c7f720b1461::t_6e04a93430f140 52,71-72,294-419
+tests/runtime/match-pattern.test.ts
+  s_984c7f720b1461::t_fc944a03225811 1-267
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "b59ce6e06229f4b2f0ab12b00903c6fccbd7e728",
+  "prompts": {},
+  "humans": {
+    "h_0d88d2d82561a7": {
+      "author": "Mike Willbanks <me@mike.engineer>"
+    }
+  },
+  "sessions": {
+    "s_6e6a6d9becc0dc": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2679b-a1a5-7372-91d9-8231815ec3d5",
+        "model": "gpt-6-sol"
+      },
+      "human_author": "Mike Willbanks <me@mike.engineer>"
+    },
+    "s_984c7f720b1461": {
+      "agent_id": {
+        "tool": "cursor",
+        "id": "64df5102-af38-4bbc-80cb-f0ea05f921b4",
+        "model": "headless"
+      },
+      "human_author": "Mike Willbanks <me@mike.engineer>"
+    }
+  }
+}
