@@ -19,6 +19,9 @@ coveragePathIgnorePatterns = [
   "tests/support/hermetic-suite.ts",
   "**/.codex/skills/ast-mcp/**",
   "templates/skills/ast-mcp/evals/score.ts",
+  # Synced copy of src/runtime/binary-resolution.ts, covered at the src path
+  # and kept drift-free by templates:check.
+  "templates/skills/ast-mcp/scripts/binary-resolution.ts",
   # Bun undercounts async helpers (80–86% funcs with 98%+ lines).
   "src/runtime/git-worktrees.ts",
   "src/runtime/path-utils.ts",
