@@ -1,0 +1,32 @@
+src/patch/engine.ts
+  h_0d88d2d82561a7 36,82-88,836,841,910,927,1003,1028,1084,1442,1633-1635,1701
+src/runtime/file-delete.ts
+  h_0d88d2d82561a7 27,56-62,483,595-597
+src/runtime/file-read.ts
+  h_0d88d2d82561a7 137-143,611,618,637-640,912-915,930-935,955-957,1002-1004,1024-1026
+src/runtime/file-rename.ts
+  h_0d88d2d82561a7 16,46-52,232-233
+src/tools/lifecycle.ts
+  h_0d88d2d82561a7 34,170-178
+tests/integration/shared-runtime-concurrency.test.ts
+  h_0d88d2d82561a7 289-295
+tests/integration/unindexed-patch-admission.test.ts
+  h_0d88d2d82561a7 88-90,148-151
+tests/intelligence/mutation/index.test.ts
+  h_0d88d2d82561a7 469,487
+tests/runtime/file-read-modes.test.ts
+  h_0d88d2d82561a7 158,176,186
+tests/runtime/result-paths.test.ts
+  h_0d88d2d82561a7 1-171
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "843bd94b2c066e5b6c06d320d49118e1c4da4ff9",
+  "prompts": {},
+  "humans": {
+    "h_0d88d2d82561a7": {
+      "author": "Mike Willbanks <me@mike.engineer>"
+    }
+  }
+}
