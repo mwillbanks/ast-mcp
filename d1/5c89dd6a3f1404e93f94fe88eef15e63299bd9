@@ -1,0 +1,30 @@
+CHANGELOG.md
+  h_0d88d2d82561a7 3-12
+tests/tooling/tool-reference.test.ts
+  h_0d88d2d82561a7 61
+website/content/docs/guides/code-intelligence.mdx
+  h_0d88d2d82561a7 13-22,30
+website/content/docs/reference/tools/code-intelligence.mdx
+  h_0d88d2d82561a7 471-496
+website/content/docs/reference/tools/files.mdx
+  h_0d88d2d82561a7 46,48,126,132,134,151,186,188,194,196,218-235
+website/content/docs/reference/tools/workspaces.mdx
+  h_0d88d2d82561a7 20
+website/content/docs/tools/code-intelligence.mdx
+  h_0d88d2d82561a7 26,53-54
+website/content/docs/tools/file-system.mdx
+  h_0d88d2d82561a7 13,17,19-21
+website/content/release-drafts/NEXT_RELEASE.mdx
+  h_0d88d2d82561a7 1-26
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "d15c89dd6a3f1404e93f94fe88eef15e63299bd9",
+  "prompts": {},
+  "humans": {
+    "h_0d88d2d82561a7": {
+      "author": "Mike Willbanks <me@mike.engineer>"
+    }
+  }
+}
