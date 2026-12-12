@@ -53,6 +53,17 @@ export interface FileDeleteRequest {
 
 export type FileDeleteBatch = Record<string, FileDeleteRequest>;
 
+// Reference scans must stay usable on normal repos: 256 MiB total source,
+// 120 s overall deadline, up to 4 parser workers (bounded lanes keep parse
+// outstanding bytes well under the pool's 16 MiB default).
+const REFERENCE_TOTAL_SOURCE_BYTES = 256 * 1024 * 1024;
+const REFERENCE_TOTAL_DEADLINE_MS = 120_000;
+const REFERENCE_INVENTORY_LIMIT = 100_000;
+const REFERENCE_MAX_FILE_BYTES = 2 * 1024 * 1024;
+const REFERENCE_PARSE_CONCURRENCY = 4;
+// Per-file parse timeout includes queue wait and cold grammar load.
+const REFERENCE_PARSE_TIMEOUT_MS = 5_000;
+
 interface ReferenceVerification {
   pool: ParserWorkerPool;
   signal: AbortSignal;
@@ -65,13 +76,27 @@ interface ReferenceVerification {
   roots: Map<string, Map<string, string[]>>;
 }
 
-function referenceFailure(message: string, cause?: unknown): Error {
+function referenceFailure(
+  message: string,
+  cause?: unknown,
+  details?: Record<string, unknown>,
+): Error {
   return Object.assign(new Error(message, { cause }), {
     code: "reference_verification_failed",
     retryable: true,
     suggestedNextCall:
       "Review references before retrying file_delete with forceReferences",
+    ...(details ? { details } : {}),
   });
+}
+
+function referenceFailureDetails(verification: ReferenceVerification) {
+  return {
+    candidates: verification.candidates,
+    inventoryLimit: REFERENCE_INVENTORY_LIMIT,
+    sourceBytes: verification.sourceBytes,
+    sourceByteLimit: REFERENCE_TOTAL_SOURCE_BYTES,
+  };
 }
 
 async function* referenceCandidates(
@@ -89,9 +114,11 @@ async function* referenceCandidates(
       entries = [];
       for await (const entry of await opendir(directory)) {
         signal.throwIfAborted();
-        if (++verification.candidates > 100_000)
+        if (++verification.candidates > REFERENCE_INVENTORY_LIMIT)
           throw referenceFailure(
             "Reference verification exceeds the inventory limit",
+            undefined,
+            referenceFailureDetails(verification),
           );
         entries.push(entry);
       }
@@ -107,6 +134,70 @@ async function* referenceCandidates(
   }
 }
 
+async function candidateImports(
+  candidate: string,
+  verification: ReferenceVerification,
+  signal: AbortSignal,
+): Promise<string[]> {
+  const cached = verification.imports.get(candidate);
+  if (cached) return cached;
+  const language = detectAstLanguage(candidate);
+  if (!language) return [];
+  const file = Bun.file(candidate);
+  if (file.size > REFERENCE_MAX_FILE_BYTES)
+    throw referenceFailure(
+      "Reference verification source exceeds the byte limit",
+      undefined,
+      referenceFailureDetails(verification),
+    );
+  signal.throwIfAborted();
+  const stream = createReadStream(candidate, {
+    end: REFERENCE_MAX_FILE_BYTES,
+    signal,
+  });
+  const chunks: Buffer[] = [];
+  let bytes: Buffer;
+  try {
+    for await (const chunk of stream) {
+      signal.throwIfAborted();
+      chunks.push(Buffer.from(chunk));
+    }
+    signal.throwIfAborted();
+    bytes = Buffer.concat(chunks);
+  } finally {
+    stream.destroy();
+  }
+  verification.sourceBytes += bytes.byteLength;
+  if (
+    bytes.byteLength > REFERENCE_MAX_FILE_BYTES ||
+    verification.sourceBytes > REFERENCE_TOTAL_SOURCE_BYTES
+  )
+    throw referenceFailure(
+      "Reference verification exceeds the source byte limit",
+      undefined,
+      referenceFailureDetails(verification),
+    );
+  const source = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+  const facts = await verification.pool.parse(
+    {
+      languageId: language,
+      source,
+    },
+    { signal, timeoutMs: REFERENCE_PARSE_TIMEOUT_MS },
+  );
+  if (facts.diagnostics.some((diagnostic) => diagnostic.severity === "error"))
+    throw referenceFailure(
+      "Reference verification encountered invalid source",
+      undefined,
+      referenceFailureDetails(verification),
+    );
+  const bases = facts.imports
+    .filter((entry) => entry.source.startsWith("."))
+    .map((entry) => path.resolve(path.dirname(candidate), entry.source));
+  verification.imports.set(candidate, bases);
+  return bases;
+}
+
 async function importersFor(
   filePath: string,
   root: string,
@@ -115,7 +206,11 @@ async function importersFor(
   const cached = verification.roots.get(root);
   if (cached) return cached.get(filePath) ?? [];
   const importers = new Map<string, string[]>();
+  // One lane aborts its siblings so a failure stops the scan promptly.
+  const laneAbort = new AbortController();
+  const signal = AbortSignal.any([verification.signal, laneAbort.signal]);
   try {
+    const eligible: string[] = [];
     for await (const candidate of referenceCandidates(root, verification)) {
       if (verification.targets.has(candidate)) continue;
       const language = detectAstLanguage(candidate);
@@ -126,70 +221,46 @@ async function importersFor(
         )
       )
         continue;
-      let bases = verification.imports.get(candidate);
-      if (!bases) {
-        const file = Bun.file(candidate);
-        if (file.size > 2 * 1024 * 1024)
-          throw referenceFailure(
-            "Reference verification source exceeds the byte limit",
-          );
-        verification.signal.throwIfAborted();
-        const stream = createReadStream(candidate, {
-          end: 2 * 1024 * 1024,
-          signal: verification.signal,
-        });
-        const chunks: Buffer[] = [];
-        let bytes: Buffer;
-        try {
-          for await (const chunk of stream) {
-            verification.signal.throwIfAborted();
-            chunks.push(Buffer.from(chunk));
-          }
-          verification.signal.throwIfAborted();
-          bytes = Buffer.concat(chunks);
-        } finally {
-          stream.destroy();
-        }
-        verification.sourceBytes += bytes.byteLength;
-        if (
-          bytes.byteLength > 2 * 1024 * 1024 ||
-          verification.sourceBytes > 16 * 1024 * 1024
-        )
-          throw referenceFailure(
-            "Reference verification exceeds the source byte limit",
-          );
-        const source = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
-        const facts = await verification.pool.parse(
-          {
-            languageId: language,
-            source,
-          },
-          { signal: verification.signal, timeoutMs: 1_000 },
-        );
-        if (
-          facts.diagnostics.some(
-            (diagnostic) => diagnostic.severity === "error",
-          )
-        )
-          throw referenceFailure(
-            "Reference verification encountered invalid source",
-          );
-        bases = facts.imports
-          .filter((entry) => entry.source.startsWith("."))
-          .map((entry) => path.resolve(path.dirname(candidate), entry.source));
-        verification.imports.set(candidate, bases);
-      }
-      verification.signal.throwIfAborted();
-      for (const target of referencedTargets(verification.targetIndex, bases)) {
-        const matches = importers.get(target) ?? [];
-        matches.push(path.relative(root, candidate));
-        importers.set(target, matches);
-      }
+      eligible.push(candidate);
     }
+    let next = 0;
+    const lane = async () => {
+      while (true) {
+        signal.throwIfAborted();
+        const index = next;
+        next += 1;
+        if (index >= eligible.length) return;
+        const candidate = eligible[index]!;
+        const bases = await candidateImports(candidate, verification, signal);
+        signal.throwIfAborted();
+        for (const target of referencedTargets(
+          verification.targetIndex,
+          bases,
+        )) {
+          const matches = importers.get(target) ?? [];
+          matches.push(path.relative(root, candidate));
+          importers.set(target, matches);
+        }
+      }
+    };
+    await Promise.all(
+      Array.from(
+        { length: Math.min(REFERENCE_PARSE_CONCURRENCY, eligible.length) },
+        async () => {
+          try {
+            await lane();
+          } catch (error) {
+            laneAbort.abort(error);
+            throw error;
+          }
+        },
+      ),
+    );
   } catch (error) {
     throw referenceFailure(
       "Reference verification could not complete within parser, input, or inventory limits; no files were deleted",
       error,
+      referenceFailureDetails(verification),
     );
   }
   for (const matches of importers.values()) matches.sort();
@@ -352,8 +423,11 @@ export async function deleteFilesSafely(
   requests: FileDeleteBatch,
   signal?: AbortSignal,
 ) {
-  using deadline = createDeadline(30_000, signal);
-  const pool = new ParserWorkerPool({ minWorkers: 0, maxWorkers: 1 });
+  using deadline = createDeadline(REFERENCE_TOTAL_DEADLINE_MS, signal);
+  const pool = new ParserWorkerPool({
+    minWorkers: 0,
+    maxWorkers: REFERENCE_PARSE_CONCURRENCY,
+  });
   const verification: ReferenceVerification = {
     directories: new Map(),
     imports: new Map(),
@@ -394,6 +468,7 @@ export async function deleteFilesSafely(
       throw referenceFailure(
         "Reference verification could not complete within parser limits; no files were deleted",
         error,
+        referenceFailureDetails(verification),
       );
     throw error;
   } finally {

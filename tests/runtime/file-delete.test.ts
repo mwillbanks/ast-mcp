@@ -272,6 +272,50 @@ test("file_delete verifies byte-accurate hashes for cache artifacts", async () =
   expect(await readFile(embeddings).catch(() => undefined)).toBeUndefined();
 });
 
+// Builds a tree whose scannable .ts source exceeds the old 16 MiB cap:
+// 280 files of ~64 KiB valid TS each (~17.6 MiB total).
+async function largeSourceTree(folder: string, withImporter: boolean) {
+  const targetContent = "export const target = 1;\n";
+  const target = path.join(folder, "target.ts");
+  await writeFile(target, targetContent);
+  const filler = "x".repeat(64 * 1024);
+  let totalBytes = 0;
+  for (let index = 0; index < 280; index += 1) {
+    const content = `export const filler${index} = "${filler}";\n`;
+    totalBytes += Buffer.byteLength(content);
+    await writeFile(path.join(folder, `filler-${index}.ts`), content);
+  }
+  if (withImporter) {
+    const importerContent =
+      'import { target } from "./target";\nexport const seen = target;\n';
+    totalBytes += Buffer.byteLength(importerContent);
+    await writeFile(path.join(folder, "importer.ts"), importerContent);
+  }
+  expect(totalBytes).toBeGreaterThan(16 * 1024 * 1024);
+  return { target, targetContent, totalBytes };
+}
+
+test("file_delete verifies references over more than 16 MiB of source", async () => {
+  const folder = await temporaryRoot();
+  const { target, targetContent } = await largeSourceTree(folder, false);
+  const result = await deleteFilesSafely({
+    [target]: { expectedSha256: sha256(targetContent) },
+  });
+  expect(await Bun.file(target).exists()).toBeFalse();
+  expect(Object.values(result.files)[0]).toMatchObject({ deleted: true });
+}, 60_000);
+
+test("file_delete still blocks a referenced target over more than 16 MiB of source", async () => {
+  const folder = await temporaryRoot();
+  const { target, targetContent } = await largeSourceTree(folder, true);
+  await expect(
+    deleteFilesSafely({
+      [target]: { expectedSha256: sha256(targetContent) },
+    }),
+  ).rejects.toThrow("referenced by importer.ts");
+  expect(await readFile(target, "utf8")).toBe(targetContent);
+}, 60_000);
+
 test("file_delete rejects referenced source unless explicitly overridden", async () => {
   const folder = await temporaryRoot();
   const source = path.join(folder, "source.ts");
