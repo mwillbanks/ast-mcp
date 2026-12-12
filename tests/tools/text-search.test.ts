@@ -520,3 +520,98 @@ test("scan_limit windows continue over the remaining candidates", async () => {
     await rm(root, { recursive: true, force: true });
   }
 }, 30_000);
+
+test("cursor minted for one pattern is rejected for a different pattern", async () => {
+  const root = await mkdtemp(
+    path.join(tmpdir(), "ast-text-search-cursor-pattern-"),
+  );
+  const api = harness(root);
+  try {
+    await writeFile(
+      path.join(root, "a.ts"),
+      "const a = 30_000;\nconst b = 30_000;\nconst c = 30_000;\nNEEDLE\n",
+    );
+    const first = await api.call("text_search", {
+      paths: ["a.ts"],
+      pattern: "30_000",
+      maxMatchesTotal: 2,
+    });
+    expect(first.isError, JSON.stringify(first)).not.toBeTrue();
+    const cursor = first.structuredContent.data.scan.continuation?.cursor;
+    expect(cursor?.length).toBeGreaterThan(0);
+
+    const reused = await api.call("text_search", {
+      paths: ["a.ts"],
+      pattern: "NEEDLE",
+      maxMatchesTotal: 2,
+      cursor,
+    });
+    expect(reused.isError, JSON.stringify(reused)).toBeTrue();
+    expect(reused.structuredContent.error?.code).toBe("invalid_scan_cursor");
+  } finally {
+    await api.close();
+    await rm(root, { recursive: true, force: true });
+  }
+}, 30_000);
+
+test("inserting an earlier candidate between pages resumes at the cursor file", async () => {
+  const root = await mkdtemp(
+    path.join(tmpdir(), "ast-text-search-cursor-insert-"),
+  );
+  const api = harness(root);
+  try {
+    await writeFile(path.join(root, "m.ts"), "hit m1\nhit m2\nhit m3\n");
+    await writeFile(path.join(root, "n.ts"), "hit n1\n");
+    const first = await api.call("text_search", {
+      pattern: "hit",
+      maxMatchesTotal: 2,
+    });
+    expect(first.isError, JSON.stringify(first)).not.toBeTrue();
+    expect(first.structuredContent.data.items).toEqual([
+      { path: "m.ts", line: 1, column: 1, text: "hit m1" },
+      { path: "m.ts", line: 2, column: 1, text: "hit m2" },
+    ]);
+    const cursor = first.structuredContent.data.scan.continuation?.cursor;
+    expect(cursor?.length).toBeGreaterThan(0);
+
+    await writeFile(path.join(root, "a.ts"), "hit a0\n");
+    const second = await api.call("text_search", {
+      pattern: "hit",
+      maxMatchesTotal: 100,
+      cursor,
+    });
+    expect(second.isError, JSON.stringify(second)).not.toBeTrue();
+    expect(second.structuredContent.data.items).toEqual([
+      { path: "m.ts", line: 3, column: 1, text: "hit m3" },
+      { path: "n.ts", line: 1, column: 1, text: "hit n1" },
+    ]);
+    expect(second.structuredContent.data).toMatchObject({
+      exhaustive: true,
+      truncated: false,
+    });
+    expect(second.structuredContent.data.scan.continuation).toBeUndefined();
+  } finally {
+    await api.close();
+    await rm(root, { recursive: true, force: true });
+  }
+}, 30_000);
+
+test("catastrophic nested-quantifier regex is rejected at compile", async () => {
+  const root = await mkdtemp(
+    path.join(tmpdir(), "ast-text-search-nested-quantifier-"),
+  );
+  const api = harness(root);
+  try {
+    await writeFile(path.join(root, "a.ts"), "aaaaaaaaaa\n");
+    const result = await api.call("text_search", {
+      paths: ["a.ts"],
+      pattern: "(a+)+$",
+      regex: true,
+    });
+    expect(result.isError, JSON.stringify(result)).toBeTrue();
+    expect(result.structuredContent.error?.code).toBe("invalid_pattern");
+  } finally {
+    await api.close();
+    await rm(root, { recursive: true, force: true });
+  }
+}, 30_000);

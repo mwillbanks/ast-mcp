@@ -8,6 +8,8 @@ import {
 } from "../intelligence/contracts/index.ts";
 import { currentWorkspace } from "../intelligence/workspace/index.ts";
 import { displayPath } from "../runtime/display-path.ts";
+import { sha256 } from "../runtime/hash.ts";
+import { compileLineMatcher } from "../runtime/match-pattern.ts";
 import {
   catalogLanguage,
   MAX_OMITTED_PATHS,
@@ -49,53 +51,20 @@ type TextSearchInput = z.infer<typeof inputSchema>;
 const MAX_TEXT_SEARCH_OUTPUT_BYTES = 1024 * 1024;
 const TEXT_SEARCH_ITEM_OVERHEAD_BYTES = 64;
 
-type Matcher = { find(text: string): Generator<number> };
-
-function compileMatcher(input: TextSearchInput): Matcher {
-  const caseSensitive = input.caseSensitive ?? true;
-  if (input.regex) {
-    let regex: RegExp;
-    try {
-      regex = new RegExp(input.pattern, `g${caseSensitive ? "" : "i"}`);
-    } catch (cause) {
-      throw Object.assign(
-        new Error(
-          `Invalid search pattern: ${cause instanceof Error ? cause.message : String(cause)}`,
-        ),
-        {
-          code: "invalid_pattern",
-          retryable: false,
-          suggestedNextCall: "text_search with regex=false (literal mode)",
-        },
-      );
-    }
-    return {
-      *find(text) {
-        regex.lastIndex = 0;
-        for (let hit = regex.exec(text); hit; hit = regex.exec(text)) {
-          yield hit.index;
-          if (hit[0].length === 0) regex.lastIndex += 1;
-        }
-      },
-    };
-  }
-  const needle = caseSensitive ? input.pattern : input.pattern.toLowerCase();
-  return {
-    *find(text) {
-      const haystack = caseSensitive ? text : text.toLowerCase();
-      for (
-        let index = haystack.indexOf(needle);
-        index >= 0;
-        index = haystack.indexOf(needle, index + needle.length)
-      )
-        yield index;
-    },
-  };
-}
-
-// Opaque continuation cursor: eligible-file offset plus the position of the
-// first un-emitted match (zero-based line/column) inside that file.
+// Opaque continuation cursor (v2): the fingerprint binds it to the minting
+// scan's pattern/params/workspace/revision; nextPath is resolved against
+// the current eligible list (a bare offset is never trusted), plus the
+// first un-emitted match position (zero-based line/column) in that file.
 type ScanResume = { col: number; line: number; offset: number };
+
+type ScanCursorV2 = {
+  col: number;
+  fileOffset: number;
+  fp: string;
+  line: number;
+  nextPath: string;
+  v: 2;
+};
 
 function invalidCursor(): Error {
   return Object.assign(new Error("Invalid scan continuation cursor"), {
@@ -105,28 +74,76 @@ function invalidCursor(): Error {
   });
 }
 
-function encodeCursor(resume: ScanResume): string {
-  return Buffer.from(JSON.stringify(resume)).toString("base64url");
+// Local mirror of code-intelligence's scanFingerprint: that helper is not
+// exported and its cursor payload carries no line/column, so it cannot be
+// reused here without changing that module.
+function scanFingerprint(
+  input: TextSearchInput,
+  root: string,
+  workspace: ReturnType<typeof currentWorkspace>,
+): string {
+  return sha256(
+    JSON.stringify([
+      input.pattern,
+      input.regex ?? false,
+      input.caseSensitive ?? true,
+      input.paths ?? null,
+      input.glob ?? null,
+      root,
+      input.lang ?? null,
+      input.languages ?? null,
+      workspace?.workspaceId ?? workspace?.checkoutRoot ?? root,
+      input.revision ??
+        workspace?.selectedRevision.revisionId ??
+        workspace?.selectedRevision.selector ??
+        null,
+    ]),
+  ).slice(0, 16);
 }
 
-function decodeCursor(cursor: string): ScanResume {
+function encodeCursor(
+  fp: string,
+  nextPath: string,
+  resume: ScanResume,
+): string {
+  const cursor: ScanCursorV2 = {
+    col: resume.col,
+    fileOffset: resume.offset,
+    fp,
+    line: resume.line,
+    nextPath,
+    v: 2,
+  };
+  return Buffer.from(JSON.stringify(cursor)).toString("base64url");
+}
+
+function decodeCursor(
+  cursor: string,
+  fingerprint: string,
+): { col: number; line: number; nextPath: string } {
   try {
-    const value = JSON.parse(Buffer.from(cursor, "base64url").toString());
+    const value = JSON.parse(
+      Buffer.from(cursor, "base64url").toString(),
+    ) as Partial<ScanCursorV2>;
     if (
       !value ||
       typeof value !== "object" ||
-      !Number.isSafeInteger(value.offset) ||
-      value.offset < 0 ||
-      !Number.isSafeInteger(value.line ?? 0) ||
-      (value.line ?? 0) < 0 ||
-      !Number.isSafeInteger(value.col ?? 0) ||
-      (value.col ?? 0) < 0
+      value.v !== 2 ||
+      value.fp !== fingerprint ||
+      typeof value.nextPath !== "string" ||
+      !value.nextPath ||
+      !Number.isSafeInteger(value.line) ||
+      (value.line as number) < 0 ||
+      !Number.isSafeInteger(value.col) ||
+      (value.col as number) < 0 ||
+      !Number.isSafeInteger(value.fileOffset) ||
+      (value.fileOffset as number) < 0
     )
       throw invalidCursor();
     return {
-      col: value.col ?? 0,
-      line: value.line ?? 0,
-      offset: value.offset as number,
+      col: value.col as number,
+      line: value.line as number,
+      nextPath: value.nextPath,
     };
   } catch (error) {
     throw (error as { code?: string })?.code === "invalid_scan_cursor"
@@ -147,7 +164,13 @@ async function executeTextSearch(
   signal: AbortSignal,
 ): Promise<Record<string, unknown>> {
   throwIfAborted(signal);
-  const matcher = compileMatcher(input);
+  const matcher = compileLineMatcher({
+    caseSensitive: input.caseSensitive,
+    messagePrefix: "Invalid search pattern",
+    pattern: input.pattern,
+    regex: input.regex,
+    suggestedNextCall: "text_search with regex=false (literal mode)",
+  });
   const maxPerFile = input.maxMatchesPerFile ?? 100;
   const maxTotal = input.maxMatchesTotal ?? 1_000;
   const { files: candidates, root } = await resolveScanCandidates(
@@ -174,15 +197,16 @@ async function executeTextSearch(
       else unsupported.push(display(file));
     }
   }
-  const start: ScanResume = input.cursor
-    ? decodeCursor(input.cursor)
-    : { col: 0, line: 0, offset: 0 };
-  if (start.offset > eligible.length)
-    throw Object.assign(new Error("Scan continuation cursor is out of range"), {
-      code: "invalid_scan_cursor",
-      retryable: false,
-      suggestedNextCall: "Retry without cursor",
-    });
+  const fingerprint = scanFingerprint(input, root, workspace);
+  let start: ScanResume = { col: 0, line: 0, offset: 0 };
+  if (input.cursor) {
+    const decoded = decodeCursor(input.cursor, fingerprint);
+    const offset = eligible.findIndex(
+      (file) => display(file) === decoded.nextPath,
+    );
+    if (offset < 0) throw invalidCursor();
+    start = { col: decoded.col, line: decoded.line, offset };
+  }
   const scanLimit = input.scan_limit ?? 500;
   const windowFiles = eligible.slice(start.offset, start.offset + scanLimit);
   const beyond = eligible.slice(start.offset + scanLimit);
@@ -292,16 +316,29 @@ async function executeTextSearch(
       items.length > 0;
     if (progressed)
       continuation = {
-        cursor: encodeCursor(resume),
+        cursor: encodeCursor(
+          fingerprint,
+          display(eligible[resume.offset]!),
+          resume,
+        ),
         remaining: eligible.length - resume.offset,
       };
   } else if (beyond.length > 0 && windowFiles.length > 0) {
     const attemptedEnd = start.offset + windowFiles.length;
     continuation = {
-      cursor: encodeCursor({ col: 0, line: 0, offset: attemptedEnd }),
+      cursor: encodeCursor(
+        fingerprint,
+        display(eligible[attemptedEnd]!),
+        { col: 0, line: 0, offset: attemptedEnd },
+      ),
       remaining: eligible.length - attemptedEnd,
     };
   }
+  // `exhaustive` is page-local: it describes this window only. Following
+  // the continuation chain to the final page covers the whole scan
+  // (byte-budget and match-cap stops resume at the next un-emitted match,
+  // each cursor fingerprinted to this scan), so a fully-paged chain is
+  // exhaustive exactly when its final page is.
   const scan: ScanCoverage = {
     candidates: candidates.length,
     ...(continuation ? { continuation } : {}),
