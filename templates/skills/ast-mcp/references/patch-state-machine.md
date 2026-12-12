@@ -86,17 +86,17 @@ Default cancellation returns the string error code `aborted`. Incomplete rollbac
 
 ## Rejection recovery
 
-| Result                 | Action                                                                                     |
-| ---------------------- | ------------------------------------------------------------------------------------------ |
-| Stale hash             | Hash and inspect again. Rebuild the patch against current bytes.                           |
-| Stale preview receipt  | Repeat inspection and preview. Commit the new receipt.                                     |
-| Unexpected match count | Inspect returned locations and narrow the rule.                                            |
-| Ambiguous Aider block  | Read more unique context and rebuild the block.                                            |
-| Unavailable method     | Inspect `file_capabilities` and select a supported method.                                 |
-| Capped output          | Narrow paths, patterns, ranges, or byte limits.                                            |
-| Policy denial          | Inspect `policy_check` and effective configuration. Request only authorized access.        |
-| OS permission failure  | Report the OS restriction. Unrestricted mode cannot bypass it.                             |
-| Missing file           | Confirm the path and workspace. Do not treat it as a permission error.                     |
+| Result                 | Action                                                                              |
+| ---------------------- | ----------------------------------------------------------------------------------- |
+| Stale hash             | Hash and inspect again. Rebuild the patch against current bytes.                    |
+| Stale preview receipt  | Repeat inspection and preview. Commit the new receipt.                              |
+| Unexpected match count | Inspect returned locations and narrow the rule.                                     |
+| Ambiguous Aider block  | Read more unique context and rebuild the block.                                     |
+| Unavailable method     | Inspect `file_capabilities` and select a supported method.                          |
+| Capped output          | Narrow paths, patterns, ranges, or byte limits.                                     |
+| Policy denial          | Inspect `policy_check` and effective configuration. Request only authorized access. |
+| OS permission failure  | Report the OS restriction. Unrestricted mode cannot bypass it.                      |
+| Missing file           | Confirm the path and workspace. Do not treat it as a permission error.              |
 
 Load [configuration.md](configuration.md) for path rules, approvals, and immutable revisions.
 

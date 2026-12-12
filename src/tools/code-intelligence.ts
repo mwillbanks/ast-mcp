@@ -868,7 +868,12 @@ async function loadFiles(
     displayPath(root, entry.path, workspace?.checkoutRoot);
   type ChunkOutcome =
     | { state: "error"; error: unknown }
-    | { state: "ok"; source: string; facts: NativeFile["facts"]; transferred: number }
+    | {
+        state: "ok";
+        source: string;
+        facts: NativeFile["facts"];
+        transferred: number;
+      }
     | { state: "parse-capacity"; source: string; transferred: number }
     | { state: "parse-error"; source: string; error: unknown }
     | { state: "source-too-large" }
@@ -997,9 +1002,14 @@ async function loadFiles(
           stoppedAt = scanStart + index;
           break;
         }
-        files.push({ facts: outcome.facts, path: item.path, source: outcome.source });
+        files.push({
+          facts: outcome.facts,
+          path: item.path,
+          source: outcome.source,
+        });
         // The parser node cap also produces incomplete facts.
-        if (outcome.facts.partial) budgetPaths.parsedFacts.push(displayFor(item));
+        if (outcome.facts.partial)
+          budgetPaths.parsedFacts.push(displayFor(item));
       }
     }
   } finally {

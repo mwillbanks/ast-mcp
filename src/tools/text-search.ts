@@ -256,56 +256,57 @@ async function executeTextSearch(
         continue;
       }
       let source = read.source;
-    if (source.startsWith("\uFEFF")) source = source.slice(1);
-    // First-chunk NUL check, mirroring runtime file capabilities.
-    if (source.slice(0, 8192).includes("\0")) {
-      binary.push(display(filePath));
-      continue;
-    }
-    parsed += 1;
-    const resumeFile =
-      globalIndex === start.offset && (start.line > 0 || start.col > 0);
-    const itemPath = display(filePath);
-    const pathBytes = Buffer.byteLength(itemPath);
-    const lines = source.split("\n");
-    let fileMatches = 0;
-    for (let lineIndex = 0; lineIndex < lines.length; lineIndex++) {
-      if (resumeFile && lineIndex < start.line) continue;
-      if (lineIndex % 512 === 0) await Bun.sleep(0);
-      throwIfAborted(signal);
-      const text = lines[lineIndex]!.endsWith("\r")
-        ? lines[lineIndex]!.slice(0, -1)
-        : lines[lineIndex]!;
-      let textBytes: number | undefined;
-      for (const column0 of matcher.find(text)) {
-        if (resumeFile && lineIndex === start.line && column0 < start.col)
-          continue;
-        if (fileMatches >= maxPerFile || items.length >= maxTotal) {
-          resume = { col: column0, line: lineIndex, offset: globalIndex };
-          stopped = true;
-          break;
-        }
-        textBytes ??= Buffer.byteLength(text);
-        const charge = textBytes + pathBytes + TEXT_SEARCH_ITEM_OVERHEAD_BYTES;
-        if (
-          items.length > 0 &&
-          outputBytes + charge > MAX_TEXT_SEARCH_OUTPUT_BYTES
-        ) {
-          resume = { col: column0, line: lineIndex, offset: globalIndex };
-          stopped = true;
-          break;
-        }
-        items.push({
-          column: column0 + 1,
-          line: lineIndex + 1,
-          path: itemPath,
-          text,
-        });
-        outputBytes += charge;
-        fileMatches += 1;
+      if (source.startsWith("\uFEFF")) source = source.slice(1);
+      // First-chunk NUL check, mirroring runtime file capabilities.
+      if (source.slice(0, 8192).includes("\0")) {
+        binary.push(display(filePath));
+        continue;
       }
-      if (stopped) break;
-    }
+      parsed += 1;
+      const resumeFile =
+        globalIndex === start.offset && (start.line > 0 || start.col > 0);
+      const itemPath = display(filePath);
+      const pathBytes = Buffer.byteLength(itemPath);
+      const lines = source.split("\n");
+      let fileMatches = 0;
+      for (let lineIndex = 0; lineIndex < lines.length; lineIndex++) {
+        if (resumeFile && lineIndex < start.line) continue;
+        if (lineIndex % 512 === 0) await Bun.sleep(0);
+        throwIfAborted(signal);
+        const text = lines[lineIndex]!.endsWith("\r")
+          ? lines[lineIndex]!.slice(0, -1)
+          : lines[lineIndex]!;
+        let textBytes: number | undefined;
+        for (const column0 of matcher.find(text)) {
+          if (resumeFile && lineIndex === start.line && column0 < start.col)
+            continue;
+          if (fileMatches >= maxPerFile || items.length >= maxTotal) {
+            resume = { col: column0, line: lineIndex, offset: globalIndex };
+            stopped = true;
+            break;
+          }
+          textBytes ??= Buffer.byteLength(text);
+          const charge =
+            textBytes + pathBytes + TEXT_SEARCH_ITEM_OVERHEAD_BYTES;
+          if (
+            items.length > 0 &&
+            outputBytes + charge > MAX_TEXT_SEARCH_OUTPUT_BYTES
+          ) {
+            resume = { col: column0, line: lineIndex, offset: globalIndex };
+            stopped = true;
+            break;
+          }
+          items.push({
+            column: column0 + 1,
+            line: lineIndex + 1,
+            path: itemPath,
+            text,
+          });
+          outputBytes += charge;
+          fileMatches += 1;
+        }
+        if (stopped) break;
+      }
       if (stopped) break;
     }
   }
