@@ -289,7 +289,7 @@ async function invokeHashTool(
   // one they keep the resolved absolute path.
   const expectedFilePath = workspace
     ? displayPath(workspace.checkoutRoot, filePath, workspace.checkoutRoot)
-    : filePath.split(path.sep).join("/");
+    : filePath;
   if (
     !result.structuredContent?.ok ||
     !file ||
