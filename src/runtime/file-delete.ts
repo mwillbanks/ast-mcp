@@ -55,15 +55,19 @@ export interface FileDeleteRequest {
 export type FileDeleteBatch = Record<string, FileDeleteRequest>;
 
 // Reference scans must stay usable on normal repos: 256 MiB total source,
-// 120 s overall deadline, up to 4 parser workers (bounded lanes keep parse
-// outstanding bytes well under the pool's 16 MiB default).
+// 120 s overall deadline, up to 2 parser workers (bounded lanes keep parse
+// outstanding bytes well under the pool's 16 MiB default; more workers
+// oversubscribe small CI runners and starve concurrent ordinary ops).
 const REFERENCE_TOTAL_SOURCE_BYTES = 256 * 1024 * 1024;
 const REFERENCE_TOTAL_DEADLINE_MS = 120_000;
 const REFERENCE_INVENTORY_LIMIT = 100_000;
 const REFERENCE_MAX_FILE_BYTES = 2 * 1024 * 1024;
-const REFERENCE_PARSE_CONCURRENCY = 4;
-// Per-file parse timeout includes queue wait and cold grammar load.
-const REFERENCE_PARSE_TIMEOUT_MS = 5_000;
+const REFERENCE_PARSE_CONCURRENCY = 2;
+// Per-file parse timeout includes queue wait and cold grammar load. A
+// pathological candidate (measured 3.2 s parse locally for one 1.6 MiB
+// generated file) must fail closed inside this bound instead of holding
+// the whole delete open past callers' independent deadlines.
+const REFERENCE_PARSE_TIMEOUT_MS = 2_000;
 
 interface ReferenceVerification {
   pool: ParserWorkerPool;
