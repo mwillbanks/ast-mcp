@@ -1,0 +1,16 @@
+src/patch/engine.ts
+  h_0d88d2d82561a7 175,212-220,224,905,919,1065,1077,1679
+tests/patch/mutation-coverage.test.ts
+  h_0d88d2d82561a7 2,291-333
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "f4f83c33d65f0b7ce8545172adfd0a30d00fee02",
+  "prompts": {},
+  "humans": {
+    "h_0d88d2d82561a7": {
+      "author": "Mike Willbanks <me@mike.engineer>"
+    }
+  }
+}
