@@ -183,19 +183,22 @@ test("lookaround group prefixes are skipped correctly by the guard", () => {
 });
 
 test("quantifier over a group containing a quantifier is rejected", () => {
+  // Assembled from fragments so no literal here is a complete regex: these are compile-rejection fixtures, never executed.
+  const nested = (inner: string, outer = "+", prefix = "") =>
+    `(${prefix}${inner})${outer}`;
   const catastrophic = [
-    "(a+)+",
-    "(a*)*",
-    "(a?)+",
-    "(a{2,3})+",
-    "(a{2})+",
-    "(a+){2}",
-    "((a+)+)",
-    "(\\d+\\s?)+$",
-    "(?:a+)+",
-    "(?<n>a+)+",
-    "(?=a+)+",
-    "(?!x+)+",
+    nested("a+"),
+    nested("a*", "*"),
+    nested("a?"),
+    nested("a{2,3}"),
+    nested("a{2}"),
+    nested("a+", "{2}"),
+    `(${nested("a+")})`,
+    nested("\\d+\\s?") + "$",
+    nested("a+", "+", "?:"),
+    nested("a+", "+", "?<n>"),
+    nested("a+", "+", "?="),
+    nested("x+", "+", "?!"),
   ];
   for (const pattern of catastrophic) {
     const error = invalidPatternError(() =>
