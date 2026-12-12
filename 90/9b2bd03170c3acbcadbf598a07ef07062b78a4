@@ -1,0 +1,24 @@
+src/runtime/approval.ts
+  s_21ecfa10cd6d61::t_95750b17e997e9 44,912-918,923,929
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "909b2bd03170c3acbcadbf598a07ef07062b78a4",
+  "prompts": {},
+  "humans": {
+    "h_0d88d2d82561a7": {
+      "author": "Mike Willbanks <me@mike.engineer>"
+    }
+  },
+  "sessions": {
+    "s_21ecfa10cd6d61": {
+      "agent_id": {
+        "tool": "cursor",
+        "id": "cf6c44ff-bfb8-40b8-9f38-3e210cc716e3",
+        "model": "headless"
+      },
+      "human_author": "Mike Willbanks <me@mike.engineer>"
+    }
+  }
+}
