@@ -1891,7 +1891,7 @@
       "openWorldHint": false,
       "readOnlyHint": false
     },
-    "description": "Patches multiple files in one declared files batch. Each value contains a patchStrategy, ordered aiderBlocks or astRules, and optional preview mode. Every result, including a receipt commit, reports changedLines counts; set diff=true to also return a unified diff. A fresh expectedSha256 is required by default; safety.require_hash=false makes it optional, but supplied hashes remain enforced. Preview applies the strategy without formatting or committing; formatting runs only at commit, including previewReceipt commit. Receipts are reserved across the batch and consumed after mutation completion; confirmed no-change or verified rollback permits retry until expiry, while changed source or uncertain recovery requires a new preview.",
+    "description": "Patches files in one batch with patchStrategy 'ast' or 'aider_block'; every result reports changedLines, and diff=true adds a unified diff. Preview applies without formatting or committing; formatting runs only at commit, including previewReceipt commits. Receipts are reserved across the batch: retry only after confirmed no-change or verified rollback, otherwise preview again.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -2118,7 +2118,7 @@
       "openWorldHint": false,
       "readOnlyHint": true
     },
-    "description": "Reads files using an agent-selected auto, ast, or text mode. AST mode returns a source map/requested symbols or RFC 6901-selected structured-document values; text mode returns a bounded slice. With match, returns matching lines and each hit's line/column; match reads are text reads, so omit mode or use mode:'text'. Each result includes a streaming whole-file SHA-256; capabilities are included only when includeCapabilities is true. Text slices default to lines [0, 100] and are capped at 1000 lines and 1048576 bytes. Returns one settled outcome per request in request order ({status:'fulfilled',value} or {status:'rejected',error:{message,code?,retryable?,details?,suggestedNextCall?}}): one bad file never loses sibling reads. If every item rejects, the call itself errors with the first item's error. Abort rejects the whole call.",
+    "description": "Reads files in auto, ast, or text mode; match returns matching lines with line/column and is a text read (omit mode or use mode:'text'). Each result is a settled outcome in request order with a whole-file SHA-256; capabilities appear only with includeCapabilities. If every item rejects, the call errors with the first item's error.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -4725,7 +4725,7 @@
       "openWorldHint": false,
       "readOnlyHint": true
     },
-    "description": "Searches literal text (regex=true for a regular expression) line by line without AST parsing. Returns 1-based path:line:column matches (total counts this call's items) with scan coverage; truncated or windowed results carry a continuation cursor for the remaining matches. Oversized and binary files are reported under scan omitted paths by reason instead of failing the call.",
+    "description": "Searches literal text (regex=true for a regular expression) without AST parsing. Returns 1-based path:line:column matches; paged results carry a top-level cursor for the remaining matches, and oversized/binary files are accounted under scan omitted paths by reason.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
