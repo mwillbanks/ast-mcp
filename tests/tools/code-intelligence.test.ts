@@ -89,6 +89,23 @@ describe("displayPath in code intelligence", () => {
     });
     expect(displayResultPaths(payload, new Map())).toBe(payload);
   });
+
+  test("returns the original subtree when no path changes", () => {
+    const replacements = new Map([["../entry.ts", "entry.ts"]]);
+    const unchanged = {
+      items: [{ path: "other.ts", name: "x" }],
+      cycles: ["a.ts -> b.ts"],
+    };
+    expect(displayResultPaths(unchanged, replacements)).toBe(unchanged);
+    const mixed = {
+      changed: { path: "../entry.ts" },
+      unchanged: unchanged.items,
+    };
+    const rewritten = displayResultPaths(mixed, replacements) as typeof mixed;
+    expect(rewritten).not.toBe(mixed);
+    expect(rewritten.changed).toEqual({ path: "entry.ts" });
+    expect(rewritten.unchanged).toBe(unchanged.items);
+  });
 });
 
 describe("scan continuation cursor", () => {

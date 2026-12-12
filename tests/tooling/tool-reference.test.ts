@@ -121,9 +121,7 @@ test("cursor is advertised only on native continuation tools", () => {
       string,
       unknown
     >;
-    expect("cursor" in properties, tool.name).toBe(
-      continuation.has(tool.name),
-    );
+    expect("cursor" in properties, tool.name).toBe(continuation.has(tool.name));
   }
 });
 

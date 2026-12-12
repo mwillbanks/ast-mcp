@@ -580,7 +580,10 @@ test("cursor is honoured only for continuation tools", async () => {
       symbols: ["markerA"],
       scan_limit: 1,
     });
-    expect(readSymbolsPage.isError, JSON.stringify(readSymbolsPage)).not.toBeTrue();
+    expect(
+      readSymbolsPage.isError,
+      JSON.stringify(readSymbolsPage),
+    ).not.toBeTrue();
     expect(
       readSymbolsPage.structuredContent.data.scan.continuation,
     ).toBeUndefined();
@@ -620,9 +623,7 @@ test("scan cursor is bound to the scan that minted it", async () => {
         ...changed,
       });
       expect(resumed.isError, JSON.stringify(resumed)).toBeTrue();
-      expect(resumed.structuredContent.error?.code).toBe(
-        "invalid_scan_cursor",
-      );
+      expect(resumed.structuredContent.error?.code).toBe("invalid_scan_cursor");
     }
     // Unchanged parameters still resume.
     const resumed = await api.call("search", {
