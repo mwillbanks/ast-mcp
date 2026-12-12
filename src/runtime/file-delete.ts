@@ -167,10 +167,18 @@ async function candidateImports(
   if (cached) return cached;
   const language = detectAstLanguage(candidate);
   if (!language) return [];
-  verification.fingerprints.set(
-    candidate,
-    fingerprintOf(await lstat(candidate)),
-  );
+  const metadata = await lstat(candidate);
+  verification.fingerprints.set(candidate, fingerprintOf(metadata));
+  // A candidate replaced by a directory (or other non-file) is unreadable:
+  // fail closed here instead of depending on platform-specific directory
+  // size/read semantics (Windows reports a directory's Bun.file size
+  // above the byte limit, diverting to the wrong error shape).
+  if (!metadata.isFile())
+    throw referenceFailure(
+      "Reference verification could not read a scanned candidate; no files were deleted",
+      undefined,
+      referenceFailureDetails(verification),
+    );
   const file = Bun.file(candidate);
   if (file.size > REFERENCE_MAX_FILE_BYTES)
     throw referenceFailure(
