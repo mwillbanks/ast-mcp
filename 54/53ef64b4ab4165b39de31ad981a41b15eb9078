@@ -1,0 +1,14 @@
+src/runtime/binary-resolution.ts
+  h_0d88d2d82561a7 1,218-244
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "5453ef64b4ab4165b39de31ad981a41b15eb9078",
+  "prompts": {},
+  "humans": {
+    "h_0d88d2d82561a7": {
+      "author": "Mike Willbanks <me@mike.engineer>"
+    }
+  }
+}
