@@ -1,0 +1,28 @@
+tests/tools/bulk-budget-results.test.ts
+  s_21ecfa10cd6d61::t_f8d79f5e0b98d2 498,684-687,743
+tests/tools/text-search.test.ts
+  s_21ecfa10cd6d61::t_655265df3f85ff 414-415
+website/src/data/tool-reference.json
+  s_21ecfa10cd6d61::t_06d0492fdb9057 1894,2121
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "3e7d6b407bebd9ff3490808095df59527ad486f1",
+  "prompts": {},
+  "humans": {
+    "h_0d88d2d82561a7": {
+      "author": "Mike Willbanks <me@mike.engineer>"
+    }
+  },
+  "sessions": {
+    "s_21ecfa10cd6d61": {
+      "agent_id": {
+        "tool": "cursor",
+        "id": "cf6c44ff-bfb8-40b8-9f38-3e210cc716e3",
+        "model": "headless"
+      },
+      "human_author": "Mike Willbanks <me@mike.engineer>"
+    }
+  }
+}
