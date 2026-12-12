@@ -35,10 +35,12 @@
 ### Task 1: Repo-relative display paths (`displayPath`)
 
 **Files:**
+
 - Modify: `src/tools/code-intelligence.ts` (`relative()` helper and its `loadFiles`/result call sites)
 - Test: `tests/tools/code-intelligence.test.ts` (add cases), new `tests/tools/display-path.test.ts`
 
 **Interfaces:**
+
 - Consumes: nothing.
 - Produces: `export function displayPath(root: string, file: string, checkoutRoot?: string): string` in `src/tools/code-intelligence.ts`. Inside `checkoutRoot` -> repo-relative POSIX; else inside `root` -> relative POSIX; else absolute `file`. Never contains `../` segments. Task 6 and Task 3 consume this.
 
@@ -74,12 +76,14 @@ git commit -m "fix(tools): emit repo-relative result paths"
 ### Task 2: Honest completeness, partial budgets, continuation
 
 **Files:**
+
 - Modify: `src/tools/code-intelligence.ts` (`loadFiles` exact-file path, scan coverage assembly)
 - Modify: `src/tools/code-intelligence-worker.ts`, `src/tools/code-intelligence-compute.ts`, `src/tools/code-intelligence-cache.ts` (locate the parse-transfer budget that throws `intelligence_budget_exceeded`; the `1_000_000` at compute `:644` is the result budget — do not conflate)
 - Modify: `src/tools/intelligence-output.ts` (`CommonIntelligenceDataSchema` scan fields, additive)
 - Test: `tests/tools/bulk-budget-results.test.ts`, `tests/tools/code-intelligence.test.ts`
 
 **Interfaces:**
+
 - Consumes: Task 1 `displayPath`.
 - Produces: `ScanCoverage.continuation?: { cursor: string; remaining: number }` (additive) on search-like results; contract: `total:0` implies `exhaustive:true`, else `scan.omitted` counts > 0 with `suggestedNextCall`. Task 6 mirrors this scan shape.
 
@@ -111,11 +115,13 @@ git commit -m "fix(tools): partial budget results with continuation"
 ### Task 3: Lean `file_read` (`includeCapabilities` opt-in)
 
 **Files:**
+
 - Modify: `src/runtime/file-read.ts` (`FileReadRequest`, `readFileWithSignal`)
 - Modify: `src/tools/files.ts` (`readTarget` schema, `file_read` description)
 - Test: `tests/runtime/file-read.test.ts`, `tests/runtime/file-read-modes.test.ts`
 
 **Interfaces:**
+
 - Consumes: Task 1 `displayPath` for the `filePath` field when a workspace/root is known.
 - Produces: `FileReadRequest.includeCapabilities?: boolean` (default `false`); `FileReadResult.capabilities` present only when requested. Explicit `mode:"text"` skips capability inspection entirely; `auto`/`ast` still resolve internally but omit from payload unless requested.
 
@@ -147,11 +153,13 @@ git commit -m "feat(read): lean file_read, capabilities on request"
 ### Task 4: Match-lines read mode
 
 **Files:**
+
 - Modify: `src/runtime/file-read.ts` (`FileReadRequest.match`, `FileReadResult.matches`, line collector)
 - Modify: `src/tools/files.ts` (`readTarget` schema)
 - Test: `tests/runtime/file-read-modes.test.ts`, `tests/runtime/file-read-cancellation.test.ts`
 
 **Interfaces:**
+
 - Consumes: Task 3 request/result shapes.
 - Produces: `match?: { pattern: string; regex?: boolean; caseSensitive?: boolean; contextLines?: number; maxMatches?: number }` (defaults: literal, case-sensitive, context 0, matches capped by output bytes). Result gains `matches: Array<{ line: number; column: number; text: string }>` (1-based) and `content` holds matched lines ± context, de-overlapped, in file order. Invalid regex -> error code `invalid_pattern` with `suggestedNextCall` naming literal mode.
 
@@ -183,11 +191,13 @@ git commit -m "feat(read): match-lines mode for large files"
 ### Task 5: Per-item batch outcomes for reads
 
 **Files:**
+
 - Modify: `src/runtime/file-read.ts` (`readFilesSafely`), `src/tools/files.ts` (`file_read` description)
 - Audit (modify only if identical defect present): other batch handlers in `src/tools/files.ts`, `src/runtime/file-read.ts` (`file_hash` batch)
 - Test: `tests/runtime/file-read.test.ts`
 
 **Interfaces:**
+
 - Consumes: Task 3 result shape.
 - Produces: `readFilesSafely` returns `Array<{ status: "fulfilled"; value: FileReadResult } | { status: "rejected"; error: { message: string; code?: string; suggestedNextCall?: string } }>` in request order. Transport-level failures (abort) still reject the batch.
 
@@ -219,6 +229,7 @@ git commit -m "feat(read): per-item batch outcomes"
 ### Task 6: `text_search` tool
 
 **Files:**
+
 - Create: `src/tools/text-search.ts` (`registerTextSearchTools`)
 - Modify: `src/tools/code-intelligence.ts` (export a `resolveScanCandidates(input, signal)` wrapper over `requestedFiles`/`explicitPaths`/`requestRoot` for reuse; no behavior change)
 - Modify: `src/tools/index.ts` (register after native code-intelligence tools, line ~45)
@@ -226,6 +237,7 @@ git commit -m "feat(read): per-item batch outcomes"
 - Test: `tests/tools/text-search.test.ts`
 
 **Interfaces:**
+
 - Consumes: Task 1 `displayPath`; Task 2 scan-coverage/continuation shape; `resolveScanCandidates` from this task's refactor step.
 - Produces tool `text_search`, input: `{ pattern: string; regex?: boolean /*false*/; caseSensitive?: boolean /*true*/; paths?: string[]; glob?: string; root?: string; lang?: string; languages?: string[]; scan_limit?: number; cursor?: string; maxMatchesPerFile?: number /*100*/; maxMatchesTotal?: number /*1000*/; workspaceId?: string; revision?: RevisionSelector }`. Output (`ast-mcp.text-search.v1`): `{ items: Array<{ path: string; line: number; column: number; text: string }>; total: number; truncated: boolean; exhaustive: boolean; scan: {...Task 2 shape}; generation; repository; revision; workspace }`. Lines/columns 1-based. Files over the streaming byte cap (reuse `MAX_SOURCE_BYTES`) count as `omitted.sourceSize`, never throw.
 
@@ -257,11 +269,13 @@ git commit -m "feat(tools): add text_search literal/regex search"
 ### Task 7: Fixture benchmark gate (zenlev-shaped tasks)
 
 **Files:**
+
 - Create: `tests/integration/lean-surface.test.ts`
 - Create: `scripts/benchmark/benchmark-lean-surface.ts`, `scripts/benchmark/lean-surface-baseline.json`
 - Modify: `package.json` (script `lean:measure`)
 
 **Interfaces:**
+
 - Consumes: Tasks 1-6, 8 outputs.
 - Produces: integration tests + committed baseline JSON `{ task: { calls, wallMs, outputBytes } }`. Per-task call targets (native parity): literal-search-large-file = 1, broad-symbol-search = 1 (+1 continuation only if truncated), same-file-callers = 1, match-lines-read = 1, partial-batch = 1, patch-from-read-sha = 2 (read, patch; no `file_hash`).
 
@@ -293,11 +307,13 @@ git commit -m "test(bench): zenlev-shaped lean-surface gate"
 ### Task 8: Index freshness surfacing (WP5)
 
 **Files:**
+
 - Modify: `src/intelligence/workspace/tools.ts` (`workspace_open`, ~line 22)
 - Modify: `src/tools/index.ts` (pass optional intelligence service into `registerWorkspaceTools`)
 - Test: `tests/integration/workspace-open-index-surface.test.ts` (new)
 
 **Interfaces:**
+
 - Consumes: intelligence service `indexStatus(workspace, input, signal)` (existing, `src/tools/intelligence.ts`).
 - Produces: additive `workspace.index: { available: true; generationId: string | null; status: string; stale: boolean } | { available: false }` on `workspace_open` data (best-effort try/catch; never fails open). When stale/pending and service present, fire-and-forget `index({ action: "refresh" })` with failures swallowed. Native tools unchanged (live-scan).
 
@@ -329,11 +345,13 @@ git commit -m "feat(workspace): surface index freshness at open"
 ### Task 9: Patch ceremony simplification (Phase 2)
 
 **Files:**
+
 - Modify: `templates/AGENTS.md` (Guard step 4), `templates/skills/ast-mcp/SKILL.md` (mirrored guidance)
 - Modify only on evidence: `src/patch/engine.ts` (preview-receipt TTL)
 - Test: `tests/tools/files.test.ts` (stale read-sha rejected), `tests/patch/` (existing receipt tests if TTL changes)
 
 **Interfaces:**
+
 - Consumes: Task 3 (`file_read` always returns `sha256`), existing `file_patch` enforcement.
 - Produces: guidance "reuse the sha256 from the preceding `file_read`; call `file_hash` only with no prior read or a suspected-stale read". Direct patch remains the default; preview only for AST rules.
 
@@ -365,11 +383,13 @@ git commit -m "docs(templates): reuse read sha256 for patching"
 ### Task 10: Docs, tool reference, release notes (Phase 2)
 
 **Files:**
+
 - Modify: website tool reference (regenerated by `bun run tools:reference`; hand-edit source only if the script reports a missing page)
 - Modify: `website/content/release-drafts/NEXT_RELEASE.mdx`, `CHANGELOG.md`
 - Test: `bun run tools:check`, `bun run prose:check`
 
 **Interfaces:**
+
 - Consumes: Tasks 1-9 surfaces.
 - Produces: reference entry for `text_search`, lean-`file_read`/match-lines/batch-outcome docs, `NEXT_RELEASE` bullets: text_search added; file_read lean default (capabilities opt-in); match-lines mode; per-item batch outcomes; continuation paging; `Available since NEXT_RELEASE` on each behavior change.
 

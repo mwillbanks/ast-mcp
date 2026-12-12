@@ -73,19 +73,19 @@ against a native-tool baseline.
 ## Approaches considered
 
 A. Lean, honest AST-MCP as the default surface (CHOSEN, phased).
-   Fix the server: text_search, honest completeness, lean reads, server-side
-   per-item batching, relative paths, index surfacing, simpler patch ceremony.
-   Biggest change; fully meets the goal; cannot fix host wrapper itself.
+Fix the server: text_search, honest completeness, lean reads, server-side
+per-item batching, relative paths, index surfacing, simpler patch ceremony.
+Biggest change; fully meets the goal; cannot fix host wrapper itself.
 
 B. Minimal honesty patch only. Smallest diff (paths, metadata opt-out,
-   completeness labels, partial budget hits) but literal search and large-file
-   paging pain remain. Rejected: does not reach "find everything, pain-free".
+completeness labels, partial budget hits) but literal search and large-file
+paging pain remain. Rejected: does not reach "find everything, pain-free".
 
 C. Native-first routing. Bless native grep/read/edit for literal/large/diff
-   work, AST-MCP only where structural. Fastest relief, near-zero server work,
-   but concedes the primary-surface goal and depends on host equivalents.
-   Rejected as the strategy; elements (route by task shape) survive inside A
-   via text_search and match-lines reads.
+work, AST-MCP only where structural. Fastest relief, near-zero server work,
+but concedes the primary-surface goal and depends on host equivalents.
+Rejected as the strategy; elements (route by task shape) survive inside A
+via text_search and match-lines reads.
 
 Dropped: unified mega-tool; blocking sync index at open.
 
@@ -132,6 +132,7 @@ Dropped: unified mega-tool; blocking sync index at open.
 ### Phase 1 — find, read, honesty (ship first)
 
 WP1 Honest completeness + partial budget results.
+
 - loadFiles: never throw intelligence_budget_exceeded for exactFile; return
   partial facts/matches with truncated:true and per-file partial flags.
 - Raise/reshape parsed-facts budget so typical repo scans finish; when budget
@@ -154,6 +155,7 @@ WP1 Honest completeness + partial budget results.
   build it as its own work package.
 
 WP2 text_search tool.
+
 - New registered tool (name builder-final but text_search expected):
   literal default, regex opt-in, caseSensitive default true, paths/glob/root
   like other intelligence tools, per-file and total match limits,
@@ -169,6 +171,7 @@ WP2 text_search tool.
   (tools:reference), website reference page.
 
 WP3 Lean reads + match-lines + per-item batch errors.
+
 - file_read: add includeCapabilities (default false). Default result:
   content, sha256, size, lines, truncated/hasMore, filePath (relative, WP4).
   Capabilities computed only when requested (also skips inspect cost);
@@ -182,6 +185,7 @@ WP3 Lean reads + match-lines + per-item batch errors.
 - mode:"ast" results keep ast payload; capabilities opt-out applies equally.
 
 WP4 Repo-relative display paths.
+
 - Single displayPath() helper (in code-intelligence.ts, exported for file-read
   reuse): path inside checkoutRoot -> repo-relative POSIX; inside an opened
   workspace root -> relative to it; otherwise absolute. Never emit ../ segments.
@@ -192,6 +196,7 @@ WP4 Repo-relative display paths.
   cwd projectRoot for display purposes; scanning scope unchanged.
 
 WP5 Index surfacing at open/read.
+
 - workspace_open response gains index summary (best-effort, non-blocking):
   generation id, freshness/status from index_status lane; kick background
   refresh when stale (existing index action lane), never block open on it.
@@ -200,6 +205,7 @@ WP5 Index surfacing at open/read.
   consistently; builder to align schema additions additively.
 
 WP7 (Phase 1 part) Fixture evals + benchmark gate.
+
 - New integration fixture repo under tests/fixtures (or integration tasks):
   large test file >128KB with many literal hits; same-file caller; broad
   symbol search across >200 files; batch with one unreadable file.
@@ -215,6 +221,7 @@ WP7 (Phase 1 part) Fixture evals + benchmark gate.
 ### Phase 2 — ceremony and polish
 
 WP6 Patch ceremony simplification.
+
 - Docs/templates first: after any file_read, pass its sha256 directly as
   expectedSha256; drop the separate file_hash step from templates/AGENTS.md
   and SKILL.md (file_hash tool remains for standalone hashing). Server already
@@ -226,6 +233,7 @@ WP6 Patch ceremony simplification.
 - error suggestedNextCall strings updated to the new one-call flows.
 
 WP8 Templates, docs, release notes (both phases).
+
 - templates/AGENTS.md + templates/skills/ast-mcp/SKILL.md (+ references if
   needed): new text_search and match-lines shapes, lean file_read note,
   batching guidance ("one server batch per step; partial failures return
