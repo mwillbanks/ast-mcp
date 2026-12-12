@@ -1,0 +1,26 @@
+src/intelligence/parser/transport.ts
+  s_21ecfa10cd6d61::t_05545099686b81 17-19
+tests/runtime/file-read-cancellation.test.ts
+  s_21ecfa10cd6d61::t_6e46ea34cade18 146
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "6abfa59b28eb34dba62cfb111d5474b1b91529d7",
+  "prompts": {},
+  "humans": {
+    "h_0d88d2d82561a7": {
+      "author": "Mike Willbanks <me@mike.engineer>"
+    }
+  },
+  "sessions": {
+    "s_21ecfa10cd6d61": {
+      "agent_id": {
+        "tool": "cursor",
+        "id": "cf6c44ff-bfb8-40b8-9f38-3e210cc716e3",
+        "model": "headless"
+      },
+      "human_author": "Mike Willbanks <me@mike.engineer>"
+    }
+  }
+}
