@@ -41,6 +41,7 @@ import {
   referencedTargets,
 } from "./reference-target-index";
 import {
+  ignoreFailure,
   stageFileSnapshot,
   restoreSnapshotBlob,
   FileSnapshotCollection,
@@ -287,12 +288,6 @@ async function authorizedAncestors(filePath: string, root: string) {
       ),
     ),
   );
-}
-
-async function ignoreFailure(operation: Promise<unknown>): Promise<void> {
-  try {
-    await operation;
-  } catch {}
 }
 
 async function emptyParents(

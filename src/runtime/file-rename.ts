@@ -28,7 +28,11 @@ import {
 } from "./parent-directories";
 import { pathsShareRoot, resolveWritablePath } from "./paths";
 import { requireExpectedHash, verifyExpectedHash } from "./policy";
-import { stageFileSnapshot, FileSnapshotCollection } from "./snapshot-blob";
+import {
+  ignoreFailure,
+  stageFileSnapshot,
+  FileSnapshotCollection,
+} from "./snapshot-blob";
 
 export interface FileRenameRequest {
   destination: string;
@@ -42,12 +46,6 @@ type RenameEntry = {
   filePath: string;
   request: FileRenameRequest;
 };
-
-async function ignoreFailure(operation: Promise<unknown>): Promise<void> {
-  try {
-    await operation;
-  } catch {}
-}
 
 function sourceHashFor(hashes: ReadonlyMap<string, string>, filePath: string) {
   const value = hashes.get(filePath);
