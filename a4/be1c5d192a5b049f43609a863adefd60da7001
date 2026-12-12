@@ -1,0 +1,14 @@
+tests/installer/host-preservation.test.ts
+  h_0d88d2d82561a7 694-1002
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "a4be1c5d192a5b049f43609a863adefd60da7001",
+  "prompts": {},
+  "humans": {
+    "h_0d88d2d82561a7": {
+      "author": "Mike Willbanks <me@mike.engineer>"
+    }
+  }
+}
