@@ -1,0 +1,16 @@
+docs/superpowers/plans/2026-12-11-lean-honest-ast-mcp.md
+  h_0d88d2d82561a7 38,43,79,86,118,124,156,162,194,200,232,240,272,278,310,316,348,354,386,392
+docs/superpowers/specs/2026-12-11-lean-honest-ast-mcp-design.md
+  h_0d88d2d82561a7 76-78,81-82,85-88,135,158,174,188,199,208,224,236
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "3e790552ce075acdbc8839e5837255fe4550e277",
+  "prompts": {},
+  "humans": {
+    "h_0d88d2d82561a7": {
+      "author": "Mike Willbanks <me@mike.engineer>"
+    }
+  }
+}
