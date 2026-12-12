@@ -1,0 +1,34 @@
+scripts/benchmark/shared-runtime-baseline.ts
+  s_21ecfa10cd6d61::t_18021ea95cf5ea 230-231
+tests/integration/config-mcp.test.ts
+  s_21ecfa10cd6d61::t_895a2fbf4af5b0 50-51,63
+tests/integration/configuration-workspace-identity.test.ts
+  s_21ecfa10cd6d61::t_ce401b87acaa22 86,383,388,511,540
+tests/integration/public-batch-tools.test.ts
+  s_21ecfa10cd6d61::t_a82db657c2d8a6 29
+tests/server/tool-result-protocol.test.ts
+  s_21ecfa10cd6d61::t_5b34a98ac95cd4 23
+tests/tools/files.test.ts
+  s_21ecfa10cd6d61::t_e23c2ee883991f 7,256
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "8cce4780dcfbfeb3ca2a8a6510902226ff4592f5",
+  "prompts": {},
+  "humans": {
+    "h_0d88d2d82561a7": {
+      "author": "Mike Willbanks <me@mike.engineer>"
+    }
+  },
+  "sessions": {
+    "s_21ecfa10cd6d61": {
+      "agent_id": {
+        "tool": "cursor",
+        "id": "cf6c44ff-bfb8-40b8-9f38-3e210cc716e3",
+        "model": "headless"
+      },
+      "human_author": "Mike Willbanks <me@mike.engineer>"
+    }
+  }
+}
