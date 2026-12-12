@@ -44,11 +44,14 @@ test("delete batch inventories its root once per phase and parses each external 
   const parse = spyOn(ParserWorkerPool.prototype, "parse");
   try {
     await deleteFilesSafely({ [a]: request(), [b]: request() });
-    // Once for the scan, once for the under-lock recheck for new files.
+    // Once for the scan, plus collect and inventory relist for the
+    // under-lock recheck stability check.
     expect(inventory.mock.calls.map(([directory]) => directory).sort()).toEqual(
       [
         directory,
         directory,
+        directory,
+        path.join(directory, "nested"),
         path.join(directory, "nested"),
         path.join(directory, "nested"),
       ].sort(),
@@ -119,7 +122,7 @@ test("delete batch inventories each configured root once per phase", async () =>
   try {
     await deleteFilesSafely({ [a]: request(), [b]: request() });
     expect(inventory.mock.calls.map(([directory]) => directory).sort()).toEqual(
-      [first, first, second, second].sort(),
+      [first, first, first, second, second, second].sort(),
     );
     expect(parse).toHaveBeenCalledTimes(2);
   } finally {

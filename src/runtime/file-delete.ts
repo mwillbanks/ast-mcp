@@ -396,6 +396,7 @@ export async function recheckChangedReferenceCandidates(
       if (currentFingerprint !== scannedFingerprint) changed.push(candidate);
     }
     const fresh: string[] = [];
+    const inventory = new Set<string>();
     for (const root of verification.roots.keys()) {
       try {
         for await (const candidate of referenceCandidates(
@@ -404,17 +405,18 @@ export async function recheckChangedReferenceCandidates(
           true,
         )) {
           if (verification.targets.has(candidate)) continue;
-          if (
-            verification.fingerprints.has(candidate) ||
-            verification.imports.has(candidate)
-          )
-            continue;
           const language = detectAstLanguage(candidate);
           if (
             !language ||
             [".json", ".jsonc", ".toml", ".yaml", ".yml"].includes(
               path.extname(candidate).toLowerCase(),
             )
+          )
+            continue;
+          inventory.add(candidate);
+          if (
+            verification.fingerprints.has(candidate) ||
+            verification.imports.has(candidate)
           )
             continue;
           fresh.push(candidate);
@@ -431,8 +433,45 @@ export async function recheckChangedReferenceCandidates(
         );
       }
     }
-    return { candidates: [...changed, ...fresh], fresh };
+    return { candidates: [...changed, ...fresh], fresh, inventory };
   };
+  // Inventory-only relist: the eligible candidate paths on disk right now,
+  // independent of what was already parsed.
+  const listInventory = async () => {
+    const inventory = new Set<string>();
+    for (const root of verification.roots.keys()) {
+      try {
+        for await (const candidate of referenceCandidates(
+          root,
+          verification,
+          true,
+        )) {
+          if (verification.targets.has(candidate)) continue;
+          if (
+            !detectAstLanguage(candidate) ||
+            [".json", ".jsonc", ".toml", ".yaml", ".yml"].includes(
+              path.extname(candidate).toLowerCase(),
+            )
+          )
+            continue;
+          inventory.add(candidate);
+        }
+      } catch (error) {
+        if (
+          (error as { code?: string }).code === "reference_verification_failed"
+        )
+          throw error;
+        throw referenceFailure(
+          "Reference recheck could not complete; no files were deleted",
+          error,
+          referenceFailureDetails(verification),
+        );
+      }
+    }
+    return inventory;
+  };
+  const sameInventory = (a: Set<string>, b: Set<string>) =>
+    a.size === b.size && [...a].every((candidate) => b.has(candidate));
   const pool = new ParserWorkerPool({
     minWorkers: 0,
     maxWorkers: REFERENCE_PARSE_CONCURRENCY,
@@ -442,21 +481,29 @@ export async function recheckChangedReferenceCandidates(
   verification.pool = pool;
   verification.sourceBytes = 0;
   try {
-    // A candidate created while an earlier pass parses is missed by that
-    // pass's walk, so re-observe until a pass finds nothing new/changed.
-    // Still churning after the parse-pass cap fails closed.
+    // A pass snapshots the candidate inventory, parses new/changed
+    // candidates, then relists the inventory. Only an empty pass whose
+    // relist matches its snapshot may proceed: a file created during
+    // either walk or during parsing changes the set and forces another
+    // pass, so an empty first pass still gets a confirmatory relist.
+    // Still churning after the pass cap fails closed.
     for (let pass = 0; pass < 3; pass += 1) {
-      const { candidates, fresh } = await collectCandidates();
-      if (!candidates.length) return;
-      await parseRecheckCandidates(candidates, verification, new Set(fresh));
+      const { candidates, fresh, inventory } = await collectCandidates();
+      if (candidates.length)
+        await parseRecheckCandidates(candidates, verification, new Set(fresh));
+      // Residual: a writer outside our lease (external editors) can still
+      // create a file after this relist but before rm; window is one walk.
+      if (!candidates.length && sameInventory(inventory, await listInventory()))
+        return;
     }
-    const { candidates } = await collectCandidates();
-    if (candidates.length)
-      throw referenceFailure(
-        "Reference recheck did not stabilize; no files were deleted",
-        undefined,
-        referenceFailureDetails(verification),
-      );
+    const { candidates, inventory } = await collectCandidates();
+    if (!candidates.length && sameInventory(inventory, await listInventory()))
+      return;
+    throw referenceFailure(
+      "Reference recheck did not stabilize; no files were deleted",
+      undefined,
+      referenceFailureDetails(verification),
+    );
   } finally {
     verification.pool = previousPool;
     verification.sourceBytes = previousSourceBytes;

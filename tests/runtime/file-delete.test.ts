@@ -1015,3 +1015,53 @@ test("file_delete fails closed when the recheck inventory never stabilizes", asy
   expect((failure as Error).message).toContain("did not stabilize");
   expect(await readFile(source, "utf8")).toBe(sourceContent);
 });
+
+test("file_delete rechecks importers created while the recheck collects candidates", async () => {
+  const folder = await temporaryRoot();
+  const source = path.join(folder, "source.ts");
+  const sourceContent = "export const source = 1;\n";
+  await writeFile(source, sourceContent);
+  await writeFile(path.join(folder, "importer.ts"), "export const seen = 1;\n");
+  const canonical = await realpath(folder);
+  let armed = false;
+  let created = false;
+  const originalOpendir = fsPromises.opendir;
+  const opendir = spyOn(fsPromises, "opendir").mockImplementation((async (
+    directory: string,
+  ) => {
+    if (!armed || created || String(directory) !== canonical)
+      return originalOpendir(directory);
+    created = true;
+    const entries: fs.Dirent[] = [];
+    for await (const entry of await originalOpendir(directory))
+      entries.push(entry);
+    return {
+      // The file is created after this walk's entries were read, so the
+      // collecting pass cannot see it; only the inventory relist can.
+      [Symbol.asyncIterator]: async function* () {
+        yield* entries;
+        await writeFile(
+          path.join(folder, "brand-new.ts"),
+          'import { source } from "./source";\nconsole.log(source);\n',
+        );
+      },
+    };
+  }) as typeof fsPromises.opendir);
+  const restore = await mutateBeforeFirstLock(async () => {
+    armed = true;
+  });
+  let failure: unknown;
+  try {
+    await deleteFilesSafely({
+      [source]: { expectedSha256: sha256(sourceContent) },
+    });
+  } catch (error) {
+    failure = error;
+  } finally {
+    restore();
+    opendir.mockRestore();
+  }
+  expect(failure).toMatchObject({ code: "reference_verification_failed" });
+  expect((failure as Error).message).toContain("brand-new.ts");
+  expect(await readFile(source, "utf8")).toBe(sourceContent);
+});
