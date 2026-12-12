@@ -232,18 +232,20 @@ function toolDescription(name: (typeof TOOL_NAMES)[number]): string {
     implements: "Returns native inheritance and implementation relationships.",
     map: "Returns native AST symbols, imports, and diagnostics by file.",
     read_symbols:
-      "Returns definitions and direct callers in request order. Incomplete scans cannot establish missing symbols. If details do not fit, returns compact truncated outcomes or rejects a budget that cannot fit all outcomes.",
+      "Returns definitions and direct callers in request order; incomplete scan is not proof of absence. Too-small budget may reject.",
     reverse_deps: "Returns native reverse import dependencies for a file.",
-    run: "Finds native structural AST matches and previews rewrites; write=true is disabled; commit through file_patch.",
+    run: "Finds structural AST matches, previews rewrites; write=true is disabled; commit through file_patch.",
     search: "Searches native AST symbols and source text.",
     show: "Returns native AST source for selected symbols.",
     squeeze: "Compacts repetitive text into a bounded payload.",
     surface: "Returns exported native AST symbols.",
     trace: "Returns a bounded native call trace.",
   };
-  return name === "squeeze"
-    ? descriptions[name]
-    : `${descriptions[name]} Bulk budget omissions return incomplete, truncated coverage with bounded reasons and paths; narrow scope before treating absent results as complete.`;
+  if (name === "squeeze") return descriptions[name];
+  const suffix = CONTINUATION_TOOLS.has(name)
+    ? " Incomplete/truncated on bulk omissions; narrow scope or retry with top-level cursor."
+    : " Incomplete/truncated on bulk omissions; narrow scope.";
+  return `${descriptions[name]}${suffix}`;
 }
 
 async function requestRoot(input: ToolInput): Promise<string> {

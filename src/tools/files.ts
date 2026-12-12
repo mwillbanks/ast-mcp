@@ -41,7 +41,7 @@ export default function registerFileTools(
 ) {
   const lineRange = z
     .tuple([z.number().int().nonnegative(), z.number().int().positive()])
-    .describe("Zero-based, end-exclusive [start, end] line range");
+    .describe("Zero-based [start,end) lines");
   const readTarget = z
     .object({
       filePath: z.string(),
@@ -128,7 +128,7 @@ export default function registerFileTools(
         readOnlyHint: true,
       },
       description:
-        "Reads files in auto, ast, or text mode; match returns matching lines with line/column and is a text read (omit mode or use mode:'text'). Slices default to [0,100], capped at 1000 lines / 1MiB. Each result is a settled outcome in request order with a whole-file SHA-256; capabilities appear only with includeCapabilities. If every item rejects, the call errors with the first item's error.",
+        "Reads auto/ast/text files; settled outcomes in request order w/ whole-file SHA-256; all-rejected errors. match=matching lines (text read; omit mode or mode:'text').",
       inputSchema: z
         .object({
           files: z.array(readTarget).min(1).max(FILE_READ_MAX_BATCH),
@@ -170,7 +170,7 @@ export default function registerFileTools(
         readOnlyHint: true,
       },
       description:
-        "Reports the intrinsic and effective AST/text read, AST/Aider patch, and AST search capabilities for each file. Returns one settled outcome per path in request order; a missing or unreadable path rejects only its own entry. If every item rejects, the call itself errors with the first item's error.",
+        "Reports effective read/patch/search capabilities per file; settled outcomes in request order; all-rejected errors.",
       inputSchema: z
         .object({
           filePaths: z.array(z.string()).min(1).max(FILE_READ_MAX_BATCH),
@@ -213,7 +213,8 @@ export default function registerFileTools(
         openWorldHint: false,
         readOnlyHint: true,
       },
-      description: `Batches streaming whole-file SHA-256 calculations without loading file contents into memory. Use this for fresh patch hashes, including AST-capable files. Accepts up to ${FILE_READ_MAX_BATCH} paths. Returns one settled outcome per path in request order; a missing or unreadable path rejects only its own entry. If every item rejects, the call itself errors with the first item's error.`,
+      description:
+        "Streams whole-file SHA-256 per path; settled outcomes in request order; all-rejected errors.",
       inputSchema: z
         .object({
           filePaths: z.array(z.string()).min(1).max(FILE_READ_MAX_BATCH),
@@ -255,7 +256,7 @@ export default function registerFileTools(
         readOnlyHint: false,
       },
       description:
-        "Creates or replaces 1–50 files and creates authorized missing parents without marker files. Existing files require a fresh expectedSha256 by default; safety.require_hash=false makes it optional, but any supplied hash is still verified.",
+        "Creates/replaces 1-50 files, creating parents. expectedSha256 required unless safety.require_hash=false; supplied hash always verified. Approval errors top-level.",
       inputSchema: boundedFileBatch(
         writeTarget,
         "file_write requires between 1 and 50 files",
@@ -289,7 +290,7 @@ export default function registerFileTools(
         readOnlyHint: false,
       },
       description:
-        "Patches files in one batch with patchStrategy 'ast' or 'aider_block'; every result reports changedLines, and diff=true adds a unified diff. expectedSha256 required by default; supplied hashes enforced. Preview applies without formatting or committing; formatting runs only at commit, including previewReceipt commits. Receipts are reserved across the batch: retry only after confirmed no-change or verified rollback, otherwise preview again.",
+        "Patches 1-50 files (ast/aider_block); changedLines, diff=true adds diff. expectedSha256 required unless safety.require_hash=false; supplied enforced. Preview: no format/commit; format only at commit incl. previewReceipt. Receipts reserved: retry after no-change/rollback confirmed, else re-preview. Approval top-level.",
       inputSchema: boundedFileBatch(
         z
           .object({

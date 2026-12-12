@@ -65,7 +65,7 @@ export default function registerLifecycleTools(
         readOnlyHint: false,
       },
       description:
-        "Applies guarded attributes through verified file handles to 1–50 files under deterministic locks; cancellation and incomplete rollback return structured failures.",
+        "Applies guarded attributes via verified handles to 1-50 files under locks; cancellation/incomplete rollback: structured failure. Approval errors top-level.",
       inputSchema: boundedFileBatch(
         z.object({
           chattr,
@@ -284,7 +284,7 @@ export default function registerLifecycleTools(
         readOnlyHint: false,
       },
       description:
-        "Deletes 1–50 files after one reference inventory per root and removes only authorized empty ancestors. A fresh expectedSha256 is required by default; safety.require_hash=false makes it optional, but supplied hashes remain enforced.",
+        "Deletes 1-50 files after reference inventory; removes authorized empty ancestors. expectedSha256 required unless safety.require_hash=false; supplied enforced. Approval top-level.",
       inputSchema: boundedFileBatch(
         z.object({
           expectedSha256: z.string().length(64).optional(),
@@ -320,7 +320,7 @@ export default function registerLifecycleTools(
         readOnlyHint: false,
       },
       description:
-        "Renames 1–50 files without replacement and creates authorized missing destination parents without marker files. A fresh expectedSha256 is required by default; safety.require_hash=false makes it optional, but supplied hashes remain enforced.",
+        "Renames 1-50 files without replacement; creates authorized parents. expectedSha256 required unless safety.require_hash=false; supplied enforced. Approval top-level.",
       inputSchema: boundedFileBatch(
         z.object({
           destination: z.string().min(1),

@@ -105,7 +105,7 @@ export default function registerWorkspaceTools(
         readOnlyHint: true,
       },
       description:
-        "Opens an absolute checkout or repository directory for this server session and returns its validated workspace, Git revision, configuration, and storage identities.",
+        "Opens absolute checkout/dir for session; returns validated workspace/Git/config/storage identities.",
       inputSchema: z
         .object({
           directory: z.string().min(1),
@@ -156,7 +156,7 @@ export default function registerWorkspaceTools(
         readOnlyHint: true,
       },
       description:
-        "Returns workspace, repository, Git, revision, storage, and working-state identities for this server session.",
+        "Returns session workspace/Git/revision/storage/working-state identities.",
       inputSchema: z
         .object({ workspaceId: WorkspaceIdSchema.optional() })
         .strict(),

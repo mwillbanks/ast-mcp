@@ -364,7 +364,7 @@ export default function registerConfigurationTools(
         readOnlyHint: true,
       },
       description:
-        "Returns the redacted effective configuration, source provenance, generation, formatter selection order, and health-relevant metadata.",
+        "Returns redacted effective config, provenance, generation, formatters, health metadata.",
       inputSchema: z
         .object({
           revision: RevisionSelectorSchema.optional(),
@@ -407,7 +407,7 @@ export default function registerConfigurationTools(
         readOnlyHint: true,
       },
       description:
-        "Explains the effective read, write, or delete decision for a batch of paths without performing the operation.",
+        "Explains read/write/delete decision for paths without performing it.",
       inputSchema: z
         .object({
           checks: z
@@ -463,7 +463,7 @@ export default function registerConfigurationTools(
         readOnlyHint: true,
       },
       description:
-        "Reads bounded values from JSON, JSONC, TOML, or YAML by RFC 6901 selectors and returns the whole-file hash.",
+        "Reads JSON/JSONC/TOML/YAML values by RFC 6901 selectors; returns whole-file hash.",
       inputSchema: z
         .object({
           filePath: z.string().min(1),
@@ -549,7 +549,7 @@ export default function registerConfigurationTools(
         readOnlyHint: false,
       },
       description:
-        "Updates grouped core ast-mcp.toml sections (cli.output, workspace, safety, files, formatting, intelligence, http, dependencies, mcp.configuration). Does not rewrite the whole file or change [[paths]]. Configuration changes require user approval by default.",
+        "Updates grouped core ast-mcp.toml sections; no whole-file rewrite, no [[paths]]. Approval required by default (top-level error).",
       inputSchema: z
         .object({
           cli: cliSchema.optional(),
@@ -723,7 +723,7 @@ export default function registerConfigurationTools(
         readOnlyHint: false,
       },
       description:
-        "Adds, updates, or removes [[paths]] rules in ast-mcp.toml as a batch. Does not change core sections. Configuration changes require user approval by default.",
+        "Batch add/update/remove [[paths]] rules; core sections unchanged. Approval required by default (top-level error).",
       inputSchema: z
         .object({
           operations: z
