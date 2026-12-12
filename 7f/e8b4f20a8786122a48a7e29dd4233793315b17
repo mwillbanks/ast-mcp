@@ -1,0 +1,20 @@
+src/runtime/file-read.ts
+  h_0d88d2d82561a7 15,27,126,140,144,151-165,167,187
+src/tools/configured.ts
+  h_0d88d2d82561a7 88-129,357-364,423,478
+tests/server/diagnostics.test.ts
+  h_0d88d2d82561a7 545-549
+tests/server/tool-result-protocol.test.ts
+  h_0d88d2d82561a7 88,98
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "7fe8b4f20a8786122a48a7e29dd4233793315b17",
+  "prompts": {},
+  "humans": {
+    "h_0d88d2d82561a7": {
+      "author": "Mike Willbanks <me@mike.engineer>"
+    }
+  }
+}
