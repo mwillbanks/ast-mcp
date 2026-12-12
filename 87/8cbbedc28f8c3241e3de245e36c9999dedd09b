@@ -1,0 +1,30 @@
+CHANGELOG.md
+  h_0d88d2d82561a7 9,12
+scripts/benchmark/benchmark-lean-surface.ts
+  h_0d88d2d82561a7 211
+src/tools/code-intelligence.ts
+  h_0d88d2d82561a7 595-596,1106
+tests/tools/bulk-budget-results.test.ts
+  h_0d88d2d82561a7 267-269,359-361,376,429-431,462-463,465-466,482-484,498-500,560,575-577,610-612,633,662-665,690-691,693,712-714,751-753
+tests/tools/text-search.test.ts
+  h_0d88d2d82561a7 120,317-318,341,368,375,411-412,415,430,464,512,516,548,582,600
+website/content/docs/guides/code-intelligence.mdx
+  h_0d88d2d82561a7 18
+website/content/docs/reference/tools/code-intelligence.mdx
+  h_0d88d2d82561a7 473,481
+website/content/docs/tools/code-intelligence.mdx
+  h_0d88d2d82561a7 53
+website/content/release-drafts/NEXT_RELEASE.mdx
+  h_0d88d2d82561a7 22,28
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "878cbbedc28f8c3241e3de245e36c9999dedd09b",
+  "prompts": {},
+  "humans": {
+    "h_0d88d2d82561a7": {
+      "author": "Mike Willbanks <me@mike.engineer>"
+    }
+  }
+}
