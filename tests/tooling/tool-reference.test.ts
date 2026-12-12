@@ -84,6 +84,49 @@ test("canonical pages cover each registration once and every example satisfies i
   );
 });
 
+test("cursor is advertised only on native continuation tools", () => {
+  const continuation = new Set([
+    "digest",
+    "find_related",
+    "map",
+    "run",
+    "search",
+    "show",
+    "surface",
+  ]);
+  const native = [
+    "map",
+    "digest",
+    "show",
+    "read_symbols",
+    "implements",
+    "surface",
+    "deps",
+    "reverse_deps",
+    "cycles",
+    "graph",
+    "search",
+    "find_related",
+    "callers",
+    "callees",
+    "trace",
+    "impact",
+    "context",
+    "run",
+    "squeeze",
+  ];
+  const actual = captureToolReference();
+  for (const tool of actual.filter((entry) => native.includes(entry.name))) {
+    const properties = (tool.inputSchema.properties ?? {}) as Record<
+      string,
+      unknown
+    >;
+    expect("cursor" in properties, tool.name).toBe(
+      continuation.has(tool.name),
+    );
+  }
+});
+
 test("documentation examples stay beneath their tool heading", () => {
   const example = (name: string) =>
     `\x60\x60\x60json\n${JSON.stringify({ name, arguments: {} })}\n\x60\x60\x60`;

@@ -136,7 +136,6 @@ function schemaFor(name: ToolName) {
     "lang",
     "languages",
     "scan_limit",
-    "cursor",
   ];
   const output = ["budget", "limit", "top_k", "timeout_ms", "workspaceId"];
   const specific: Record<ToolName, string[]> = {
@@ -171,6 +170,9 @@ function schemaFor(name: ToolName) {
     name === "squeeze"
       ? [...output, ...specific[name]]
       : [...selection, ...output, ...specific[name]];
+  // Only continuation tools may resume by cursor; advertising it elsewhere
+  // would promise a paging parameter the runtime rejects.
+  if (CONTINUATION_TOOLS.has(name)) fields.push("cursor");
   if (name === "impact") {
     fields.splice(fields.indexOf("file"), 1);
     fields.splice(fields.indexOf("path"), 1);

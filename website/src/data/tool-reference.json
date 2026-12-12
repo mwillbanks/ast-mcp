@@ -33,11 +33,6 @@
           "maximum": 1000000,
           "type": "integer"
         },
-        "cursor": {
-          "maxLength": 8192,
-          "minLength": 1,
-          "type": "string"
-        },
         "depth": {
           "exclusiveMinimum": 0,
           "maximum": 32,
@@ -137,11 +132,6 @@
           "exclusiveMinimum": 0,
           "maximum": 1000000,
           "type": "integer"
-        },
-        "cursor": {
-          "maxLength": 8192,
-          "minLength": 1,
-          "type": "string"
         },
         "depth": {
           "exclusiveMinimum": 0,
@@ -914,11 +904,6 @@
           "maximum": 1000000,
           "type": "integer"
         },
-        "cursor": {
-          "maxLength": 8192,
-          "minLength": 1,
-          "type": "string"
-        },
         "depth": {
           "exclusiveMinimum": 0,
           "maximum": 32,
@@ -1019,11 +1004,6 @@
           "maximum": 1000000,
           "type": "integer"
         },
-        "cursor": {
-          "maxLength": 8192,
-          "minLength": 1,
-          "type": "string"
-        },
         "file": {
           "minLength": 1,
           "type": "string"
@@ -1113,11 +1093,6 @@
           "exclusiveMinimum": 0,
           "maximum": 1000000,
           "type": "integer"
-        },
-        "cursor": {
-          "maxLength": 8192,
-          "minLength": 1,
-          "type": "string"
         },
         "file": {
           "minLength": 1,
@@ -2929,11 +2904,6 @@
           "maximum": 1000000,
           "type": "integer"
         },
-        "cursor": {
-          "maxLength": 8192,
-          "minLength": 1,
-          "type": "string"
-        },
         "file": {
           "minLength": 1,
           "type": "string"
@@ -3496,11 +3466,6 @@
           "maximum": 1000000,
           "type": "integer"
         },
-        "cursor": {
-          "maxLength": 8192,
-          "minLength": 1,
-          "type": "string"
-        },
         "depth": {
           "exclusiveMinimum": 0,
           "maximum": 32,
@@ -3598,11 +3563,6 @@
           "exclusiveMinimum": 0,
           "maximum": 1000000,
           "type": "integer"
-        },
-        "cursor": {
-          "maxLength": 8192,
-          "minLength": 1,
-          "type": "string"
         },
         "file": {
           "minLength": 1,
@@ -4012,11 +3972,6 @@
           "maximum": 1000000,
           "type": "integer"
         },
-        "cursor": {
-          "maxLength": 8192,
-          "minLength": 1,
-          "type": "string"
-        },
         "file": {
           "minLength": 1,
           "type": "string"
@@ -4247,11 +4202,6 @@
           "exclusiveMinimum": 0,
           "maximum": 1000000,
           "type": "integer"
-        },
-        "cursor": {
-          "maxLength": 8192,
-          "minLength": 1,
-          "type": "string"
         },
         "file": {
           "minLength": 1,
@@ -4946,11 +4896,6 @@
           "exclusiveMinimum": 0,
           "maximum": 1000000,
           "type": "integer"
-        },
-        "cursor": {
-          "maxLength": 8192,
-          "minLength": 1,
-          "type": "string"
         },
         "depth": {
           "exclusiveMinimum": 0,
