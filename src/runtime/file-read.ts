@@ -38,6 +38,14 @@ export interface FileReadOptions {
   timeoutMs?: number;
 }
 
+let sharedParsers: ParserWorkerPool | undefined;
+
+// Workers are unref on spawn, so the shared pool cannot hold the process open.
+function parserPool(): ParserWorkerPool {
+  sharedParsers ??= new ParserWorkerPool({ minWorkers: 0, maxWorkers: 4 });
+  return sharedParsers;
+}
+
 async function withReadDeadline<T>(
   options: FileReadOptions,
   operation: (
@@ -45,7 +53,7 @@ async function withReadDeadline<T>(
     parse: ParserWorkerPool["parse"],
   ) => Promise<T>,
 ): Promise<T> {
-  const parsers = new ParserWorkerPool({ minWorkers: 0, maxWorkers: 4 });
+  const parsers = parserPool();
   const controller = new AbortController();
   const forwardAbort = () => controller.abort(options.signal?.reason);
   options.signal?.addEventListener("abort", forwardAbort, { once: true });
@@ -77,7 +85,6 @@ async function withReadDeadline<T>(
     options.signal?.removeEventListener("abort", forwardAbort);
     if (onAbort) controller.signal.removeEventListener("abort", onAbort);
     controller.abort();
-    await parsers.close();
   }
 }
 
