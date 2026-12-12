@@ -88,6 +88,63 @@ test("JSON host refresh and uninstall preserve user server settings across trans
   }
 });
 
+test("commented JSONC host configs keep comments across install, update, and uninstall", async () => {
+  const options = await fixture();
+  const file = path.join(options.root, ".mcp.json");
+  await writeFile(
+    file,
+    [
+      "// user top comment",
+      "{",
+      '  "mcpServers": {',
+      "    /* keep other servers */",
+      '    "other": { "command": "keep", "note": "https://example.invalid//not-a-comment" },',
+      '    "ast-mcp": { "env": { "CUSTOM": "1" } }, // trailing comment',
+      "  }",
+      "}",
+      "",
+    ].join("\n"),
+  );
+  await install({ ...options, targets: ["claude"] });
+  let text = await readFile(file, "utf8");
+  expect(text).toContain("// user top comment");
+  expect(text).toContain("/* keep other servers */");
+  expect(text).toContain("// trailing comment");
+  let parsed = Bun.JSONC.parse(text) as Record<string, any>;
+  expect(parsed.mcpServers.other.command).toBe("keep");
+  expect(parsed.mcpServers["ast-mcp"].env).toEqual({ CUSTOM: "1" });
+  expect(parsed.mcpServers["ast-mcp"].command).toBeDefined();
+
+  await update({ ...options, targets: ["claude"], transport: "http" });
+  text = await readFile(file, "utf8");
+  expect(text).toContain("// user top comment");
+  expect(text).toContain("/* keep other servers */");
+  parsed = Bun.JSONC.parse(text) as Record<string, any>;
+  expect(parsed.mcpServers["ast-mcp"].url).toBeDefined();
+  expect(parsed.mcpServers["ast-mcp"].env).toEqual({ CUSTOM: "1" });
+
+  await uninstall({ ...options, targets: ["claude"] });
+  text = await readFile(file, "utf8");
+  expect(text).toContain("// user top comment");
+  expect(text).toContain("/* keep other servers */");
+  parsed = Bun.JSONC.parse(text) as Record<string, any>;
+  expect(parsed.mcpServers.other.command).toBe("keep");
+});
+
+test("commented JSONC config without an existing section gains the managed entry", async () => {
+  const options = await fixture();
+  const file = path.join(options.root, ".mcp.json");
+  await writeFile(
+    file,
+    ["// only a comment", "{", "  // inline", "}", ""].join("\n"),
+  );
+  await install({ ...options, targets: ["claude"] });
+  const text = await readFile(file, "utf8");
+  expect(text).toContain("// only a comment");
+  const parsed = Bun.JSONC.parse(text) as Record<string, any>;
+  expect(parsed.mcpServers["ast-mcp"].command).toBeDefined();
+});
+
 test("custom legacy hook scripts survive refresh, uninstall and malformed settings", async () => {
   for (const target of ["codex", "claude", "copilot"] as const) {
     const options = await fixture();

@@ -145,7 +145,7 @@ test("installer output honors flags and rejects invalid output before host write
 for (const [name, config, flags] of [
   ["malformed TOML", "version = [", ["--output", "json"]],
   [
-    "missing formatter configuration",
+    "removed formatting configuration",
     'version = 2\n[formatting]\nenabled = true\nfallback = "dprint"\ndprint_config = "./missing-dprint.json"\n',
     ["--output=json"],
   ],
