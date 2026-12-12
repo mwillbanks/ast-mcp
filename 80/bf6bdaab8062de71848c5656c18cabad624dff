@@ -1,0 +1,24 @@
+src/tools/configured.ts
+  s_c9762c81404618::t_8010319bef7d04 1,20,30-91,330,343-344,476,490-491,595-602,661-664
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "80bf6bdaab8062de71848c5656c18cabad624dff",
+  "prompts": {},
+  "humans": {
+    "h_0d88d2d82561a7": {
+      "author": "Mike Willbanks <me@mike.engineer>"
+    }
+  },
+  "sessions": {
+    "s_c9762c81404618": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a268c4-3d91-7492-92ed-59ed31d02fd0",
+        "model": "gpt-6-sol"
+      },
+      "human_author": "Mike Willbanks <me@mike.engineer>"
+    }
+  }
+}
