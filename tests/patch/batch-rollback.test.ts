@@ -4,6 +4,7 @@ import {
   mkdir,
   mkdtemp,
   readFile,
+  realpath,
   rm,
   stat,
   writeFile,
@@ -20,7 +21,7 @@ import { hermeticConfig } from "../support/hermetic-config";
 import { createMockTime } from "../support/mock-time";
 
 async function configuredRoot(prefix: string): Promise<string> {
-  const root = await mkdtemp(path.join(os.tmpdir(), prefix));
+  const root = await realpath(await mkdtemp(path.join(os.tmpdir(), prefix)));
   await mkdir(path.join(root, ".git"));
   await writeFile(
     path.join(root, "ast-mcp.toml"),

@@ -13,7 +13,7 @@ import {
   readGitRevisionFile,
 } from "../intelligence/workspace/index.ts";
 import { InputRequiredSignal } from "./approval";
-import { displayPath } from "./display-path";
+import { resultPathFor } from "./display-path";
 import {
   parseStructuredDocument,
   selectDocumentValues,
@@ -133,13 +133,6 @@ export interface BatchItemError {
 export type BatchOutcome<T> =
   | { status: "fulfilled"; value: T }
   | { status: "rejected"; error: BatchItemError };
-
-function displayFor(resolved: string): string {
-  const workspace = currentWorkspace();
-  return workspace
-    ? displayPath(workspace.checkoutRoot, resolved, workspace.checkoutRoot)
-    : resolved;
-}
 
 function batchItemError(error: unknown): BatchItemError {
   const record =
@@ -608,14 +601,14 @@ async function hashFileSafely(filePath: string, signal: AbortSignal) {
   const bytes = await readWorkspaceRevisionBytes(resolved, signal);
   if (bytes)
     return {
-      filePath: displayFor(resolved),
+      filePath: resultPathFor(resolved),
       sha256: sha256(bytes),
       size: bytes.byteLength,
     };
   const metadata = await stat(resolved);
   if (!metadata.isFile()) throw new Error(`Not a regular file: ${filePath}`);
   return {
-    filePath: displayFor(resolved),
+    filePath: resultPathFor(resolved),
     sha256: await sha256File(resolved, signal),
     size: metadata.size,
   };
@@ -637,7 +630,7 @@ export async function inspectWorkspaceFileCapabilitiesSafely(
         const capabilities = historical
           ? await historicalCapabilities(resolved, historical)
           : await inspectFileCapabilities(resolved, undefined, signal, parse);
-        return { ...capabilities, filePath: displayFor(resolved) };
+        return { ...capabilities, filePath: resultPathFor(resolved) };
       },
       signal,
     ),
@@ -909,7 +902,7 @@ async function readFileWithSignal(
             parse,
           );
   signal.throwIfAborted();
-  const displayFilePath = displayFor(resolved);
+  const displayFilePath = resultPathFor(resolved);
   const emitCapabilities = capabilities
     ? { ...capabilities, filePath: displayFilePath }
     : undefined;

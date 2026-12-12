@@ -33,7 +33,7 @@ import {
   resultingFileChattr,
   validateFileChattr,
 } from "../runtime/attributes";
-import { displayPath } from "../runtime/display-path";
+import { resultPathFor } from "../runtime/display-path";
 import {
   type FileCapabilities,
   inspectFileCapabilities,
@@ -79,11 +79,20 @@ import {
 
 const patchSignals = new AsyncLocalStorage<AbortSignal | undefined>();
 
-function displayFor(resolved: string, fallback: string = resolved): string {
-  const workspace = currentWorkspace();
-  return workspace
-    ? displayPath(workspace.checkoutRoot, resolved, workspace.checkoutRoot)
-    : fallback;
+// Internal results carry the absolute createdDirectories rollback ledger;
+// clone+convert a copy for emission so rollback keeps the original array.
+function displayResult(
+  result: Record<string, unknown>,
+): Record<string, unknown> {
+  const createdDirectories = result.createdDirectories;
+  return Array.isArray(createdDirectories)
+    ? {
+        ...result,
+        createdDirectories: createdDirectories.map((directory) =>
+          resultPathFor(directory as string),
+        ),
+      }
+    : result;
 }
 
 async function readText(filePath: string): Promise<string> {
@@ -833,12 +842,12 @@ async function patchPreview(
   return {
     changed: candidate !== context.original,
     ...patchChanges(
-      displayFor(context.filePath),
+      resultPathFor(context.filePath),
       context.original,
       candidate,
       context.request.diff,
     ),
-    filePath: displayFor(context.filePath),
+    filePath: resultPathFor(context.filePath),
     matches: metadata.matches,
     matchMethods: metadata.matchMethods,
     operations: metadata.operations,
@@ -907,7 +916,7 @@ async function applyLockedPatch(
   );
   const candidate = formatted.candidate;
   const changes = patchChanges(
-    displayFor(filePath),
+    resultPathFor(filePath),
     context.original,
     candidate,
     request.diff,
@@ -924,7 +933,7 @@ async function applyLockedPatch(
   return {
     ...prepared.metadata,
     ...changes,
-    filePath: displayFor(filePath),
+    filePath: resultPathFor(filePath),
     preview: false,
     sha256: sha256(candidate),
     ...(formatted.sql ? { sql: formatted.sql } : {}),
@@ -1000,7 +1009,7 @@ async function preflightPatchBatch(
         ? structuredClone(receipt.sqlDecision)
         : undefined,
       result: {
-        filePath: displayFor(filePath),
+        filePath: resultPathFor(filePath),
         matches: receipt.metadata.matches,
         matchMethods: receipt.metadata.matchMethods,
         operations: receipt.metadata.operations,
@@ -1025,7 +1034,7 @@ async function preflightPatchBatch(
     sqlDecision: prepared.sql,
     result: {
       ...prepared.metadata,
-      filePath: displayFor(filePath),
+      filePath: resultPathFor(filePath),
       preview: false,
       sha256: sha256(prepared.candidate),
     },
@@ -1081,7 +1090,7 @@ async function applyPreparedPatch(
     prepared.original === undefined
       ? {}
       : patchChanges(
-          displayFor(filePath),
+          resultPathFor(filePath),
           prepared.original,
           candidate,
           prepared.diffRequested,
@@ -1424,10 +1433,7 @@ async function executeReservedFileBatch<T, Prepared>(
       began = true;
       await durableSnapshots.verify(signal);
     }
-    for (const [
-      index,
-      { inputPath, request, resolvedPath },
-    ] of entries.entries()) {
+    for (const [index, { request, resolvedPath }] of entries.entries()) {
       signal?.throwIfAborted();
       if (mutates(request)) await fence();
       const result = await handler(
@@ -1439,7 +1445,7 @@ async function executeReservedFileBatch<T, Prepared>(
           await fence();
         },
       );
-      files[displayFor(resolvedPath, inputPath)] = result;
+      files[resultPathFor(resolvedPath)] = displayResult(result);
       if (mutates(request)) {
         committed.push({ resolvedPath, result });
         if (typeof result.sha256 !== "string")
@@ -1524,6 +1530,15 @@ async function processFileBatch<T, Prepared>(
       resolvedPath: await resolveWritablePath(inputPath),
     })),
   );
+  const seenTargets = new Set<string>();
+  for (const { resolvedPath } of resolvedEntries) {
+    if (seenTargets.has(resolvedPath))
+      throw Object.assign(
+        new Error(`${tool} target appears more than once: ${resolvedPath}`),
+        { code: "duplicate_target", retryable: false },
+      );
+    seenTargets.add(resolvedPath);
+  }
   const receiptState: ReceiptBatchState = {
     completed: false,
     safeToRelease: true,
@@ -1631,7 +1646,7 @@ export async function tryPatchWithoutAdmission(
                   );
                   receiptState.completed = true;
                   return {
-                    files: { [displayFor(filePath, inputPath)]: result },
+                    files: { [resultPathFor(filePath)]: displayResult(result) },
                   };
                 },
               );
@@ -1698,7 +1713,7 @@ async function writeFileResolved(
     chattr: committed.chattr,
     created: !candidate.existing,
     createdDirectories: committed.createdDirectories,
-    filePath: displayFor(args.filePath),
+    filePath: resultPathFor(args.filePath),
     sha256: committed.sha256,
   };
 }
@@ -1712,8 +1727,12 @@ export async function writeFileSafely(args: {
   const filePath = await resolveWritablePath(args.filePath);
   return withFencedFileLock(
     filePath,
-    (lease) =>
-      writeFileResolved({ ...args, filePath }, undefined, () => lease.fence()),
+    async (lease) =>
+      displayResult(
+        await writeFileResolved({ ...args, filePath }, undefined, () =>
+          lease.fence(),
+        ),
+      ),
     {
       requireSharedCoordination: publishesSharedFileAttributes(args.chattr),
       validateTemporaryScope: canCreatePrivateMutationPath,

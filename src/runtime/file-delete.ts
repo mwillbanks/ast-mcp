@@ -24,7 +24,7 @@ import { ParserWorkerPool } from "../intelligence/parser/index.ts";
 import { currentWorkspace } from "../intelligence/workspace/context.ts";
 import { detectAstLanguage } from "../patch/languages";
 import { createDeadline } from "./deadline";
-import { displayPath } from "./display-path";
+import { resultPathFor } from "./display-path";
 import { sha256File } from "./hash";
 import { withFileLocks } from "./locks";
 import { requiresSharedMutationRemoval } from "./mutation-coordination.ts";
@@ -52,13 +52,6 @@ export interface FileDeleteRequest {
 }
 
 export type FileDeleteBatch = Record<string, FileDeleteRequest>;
-
-function displayFor(resolved: string): string {
-  const workspace = currentWorkspace();
-  return workspace
-    ? displayPath(workspace.checkoutRoot, resolved, workspace.checkoutRoot)
-    : resolved;
-}
 
 interface ReferenceVerification {
   pool: ParserWorkerPool;
@@ -376,7 +369,13 @@ export async function deleteFilesSafely(
   try {
     for (const inputPath of Object.keys(requests)) {
       verification.signal.throwIfAborted();
-      verification.targets.add(await resolveWritablePath(inputPath, "delete"));
+      const resolved = await resolveWritablePath(inputPath, "delete");
+      if (verification.targets.has(resolved))
+        throw Object.assign(
+          new Error(`file_delete target appears more than once: ${resolved}`),
+          { code: "duplicate_target", retryable: false },
+        );
+      verification.targets.add(resolved);
     }
     verification.targetIndex = createReferenceTargetIndex(verification.targets);
     for (const [inputPath, request] of Object.entries(requests)) {
@@ -480,7 +479,7 @@ export async function deleteFilesSafely(
           };
           commits.push(commit);
           await recordMutationCommit(operationId, commit);
-          files[displayFor(filePath)] = {
+          files[resultPathFor(filePath)] = {
             deleted: true,
             forcedReferences:
               importers.length > 0 && request.forceReferences === true,
@@ -593,7 +592,7 @@ export async function deleteFilesSafely(
   return {
     ...outcome,
     removedDirectories: (removedDirectories ?? []).map((directory) =>
-      displayFor(directory),
+      resultPathFor(directory),
     ),
     ...(cleanup ? { cleanup } : {}),
   };

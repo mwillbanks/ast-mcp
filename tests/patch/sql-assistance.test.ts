@@ -1,6 +1,13 @@
 import { expect, test } from "bun:test";
 import { spyOn } from "bun:test";
-import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import {
+  mkdtemp,
+  readFile,
+  readdir,
+  realpath,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 
@@ -37,7 +44,9 @@ async function project(
   work: (root: string, source: string, file: string) => Promise<void>,
   extra = "",
 ) {
-  const root = await mkdtemp(path.join(os.tmpdir(), "ast-mcp-sql-patch-"));
+  const root = await realpath(
+    await mkdtemp(path.join(os.tmpdir(), "ast-mcp-sql-patch-")),
+  );
   const source = "SELECT 1;\n";
   const file = path.join(root, "migration.sql");
   await writeFile(

@@ -31,7 +31,7 @@ import {
   readFileChattrSnapshot,
   FileChattrSnapshots,
 } from "../runtime/attributes";
-import { displayPath } from "../runtime/display-path";
+import { resultPathFor, workspaceIdForResult } from "../runtime/display-path";
 import { deleteFilesSafely } from "../runtime/file-delete";
 import { renameFilesSafely } from "../runtime/file-rename";
 import { withFileLocks } from "../runtime/locks";
@@ -85,6 +85,7 @@ export default function registerLifecycleTools(
               withLanceMutationLifecycle(
                 async () => {
                   signal?.throwIfAborted();
+                  const echoedWorkspaceId = workspaceIdForResult();
                   const entries = await Promise.all(
                     Object.entries(requests).map(
                       async ([inputPath, request]) => ({
@@ -93,6 +94,17 @@ export default function registerLifecycleTools(
                       }),
                     ),
                   );
+                  const seenTargets = new Set<string>();
+                  for (const { filePath } of entries) {
+                    if (seenTargets.has(filePath))
+                      throw Object.assign(
+                        new Error(
+                          `file_chattr target appears more than once: ${filePath}`,
+                        ),
+                        { code: "duplicate_target", retryable: false },
+                      );
+                    seenTargets.add(filePath);
+                  }
                   const files: Record<string, unknown> = {};
                   await withFileLocks(
                     entries.map(({ filePath }) => filePath),
@@ -167,15 +179,7 @@ export default function registerLifecycleTools(
                             filePath,
                             sha256: snapshot.sha256,
                           });
-                          files[
-                            workspace
-                              ? displayPath(
-                                  workspace.checkoutRoot,
-                                  filePath,
-                                  workspace.checkoutRoot,
-                                )
-                              : filePath
-                          ] = {
+                          files[resultPathFor(filePath)] = {
                             chattr: await applyFileChattr(
                               filePath,
                               request.chattr as FileChattr,
@@ -251,7 +255,12 @@ export default function registerLifecycleTools(
                       signal,
                     },
                   );
-                  return { files };
+                  return {
+                    files,
+                    ...(echoedWorkspaceId
+                      ? { workspaceId: echoedWorkspaceId }
+                      : {}),
+                  };
                 },
                 { signal },
               ),
@@ -290,7 +299,13 @@ export default function registerLifecycleTools(
       executeFileMutation(
         execute,
         { files, revision, workspaceId },
-        (signal) => deleteFilesSafely(files, signal),
+        async (signal) => {
+          const echoedWorkspaceId = workspaceIdForResult();
+          const result = await deleteFilesSafely(files, signal);
+          return echoedWorkspaceId
+            ? { ...result, workspaceId: echoedWorkspaceId }
+            : result;
+        },
         context,
         "file_delete",
       ),
@@ -320,7 +335,13 @@ export default function registerLifecycleTools(
       executeFileMutation(
         execute,
         { files, revision, workspaceId },
-        (signal) => renameFilesSafely(files, signal),
+        async (signal) => {
+          const echoedWorkspaceId = workspaceIdForResult();
+          const result = await renameFilesSafely(files, signal);
+          return echoedWorkspaceId
+            ? { ...result, workspaceId: echoedWorkspaceId }
+            : result;
+        },
         context,
         "file_rename",
       ),

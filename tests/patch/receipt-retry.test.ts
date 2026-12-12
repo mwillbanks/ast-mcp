@@ -1,5 +1,12 @@
 import { expect, test } from "bun:test";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  realpath,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 
@@ -30,7 +37,9 @@ async function fixture(
   ) => Promise<void>,
 ) {
   const time = createMockTime();
-  const root = await mkdtemp(path.join(os.tmpdir(), "ast-mcp-receipt-retry-"));
+  const root = await realpath(
+    await mkdtemp(path.join(os.tmpdir(), "ast-mcp-receipt-retry-")),
+  );
   const files = ["first.txt", "second.txt", "alias.txt"].map((name) =>
     path.join(root, name),
   );

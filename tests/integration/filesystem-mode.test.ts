@@ -211,8 +211,8 @@ afterEach(async () => {
 });
 
 async function fixture(extra = "", global = false) {
-  const base = await mkdtemp(
-    path.join(os.tmpdir(), "ast-mcp-filesystem-contract-"),
+  const base = await realpath(
+    await mkdtemp(path.join(os.tmpdir(), "ast-mcp-filesystem-contract-")),
   );
   folders.push(base);
   const root = path.join(base, "project");

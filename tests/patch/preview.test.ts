@@ -5,6 +5,7 @@ import {
   mkdtemp,
   readdir,
   readFile,
+  realpath,
   rm,
   writeFile,
 } from "node:fs/promises";
@@ -19,7 +20,9 @@ function sha256(value: string) {
 }
 
 test("file_patch preview uses the normal AST and Aider contract without committing", async () => {
-  const folder = await mkdtemp(path.join(os.tmpdir(), "ast-mcp-preview-"));
+  const folder = await realpath(
+    await mkdtemp(path.join(os.tmpdir(), "ast-mcp-preview-")),
+  );
   await writeFile(path.join(folder, "ast-mcp.toml"), "version = 1\n");
   process.env.AST_MCP_ROOTS = folder;
   process.env.AST_MCP_ALLOW_EXTERNAL_ROOTS = "1";
@@ -79,8 +82,8 @@ function formatStages(folder: string) {
 }
 
 test("file_patch preview skips formatters until commit", async () => {
-  const folder = await mkdtemp(
-    path.join(os.tmpdir(), "ast-mcp-preview-format-"),
+  const folder = await realpath(
+    await mkdtemp(path.join(os.tmpdir(), "ast-mcp-preview-format-")),
   );
   process.env.AST_MCP_ROOTS = folder;
   process.env.AST_MCP_ALLOW_EXTERNAL_ROOTS = "1";
@@ -248,7 +251,9 @@ test("file_patch preview skips formatters until commit", async () => {
 });
 
 test("file_patch returns changed line counts and a diff only on request", async () => {
-  const folder = await mkdtemp(path.join(os.tmpdir(), "ast-mcp-diff-opt-in-"));
+  const folder = await realpath(
+    await mkdtemp(path.join(os.tmpdir(), "ast-mcp-diff-opt-in-")),
+  );
   await writeFile(path.join(folder, "ast-mcp.toml"), "version = 1\n");
   process.env.AST_MCP_ROOTS = folder;
   process.env.AST_MCP_ALLOW_EXTERNAL_ROOTS = "1";
@@ -334,7 +339,9 @@ test("file_patch returns changed line counts and a diff only on request", async 
 });
 
 test("file_patch counts end-of-file and line-ending changes as real lines", async () => {
-  const folder = await mkdtemp(path.join(os.tmpdir(), "ast-mcp-diff-eof-"));
+  const folder = await realpath(
+    await mkdtemp(path.join(os.tmpdir(), "ast-mcp-diff-eof-")),
+  );
   await writeFile(path.join(folder, "ast-mcp.toml"), "version = 1\n");
   process.env.AST_MCP_ROOTS = folder;
   process.env.AST_MCP_ALLOW_EXTERNAL_ROOTS = "1";

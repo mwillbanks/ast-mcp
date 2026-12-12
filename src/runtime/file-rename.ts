@@ -13,7 +13,7 @@ import {
   recordMutationRollback,
 } from "../intelligence/mutation/index.ts";
 import { currentWorkspace } from "../intelligence/workspace/context.ts";
-import { displayPath } from "./display-path";
+import { resultPathFor } from "./display-path";
 import { sha256File } from "./hash";
 import { withFileLocks } from "./locks";
 import {
@@ -42,13 +42,6 @@ type RenameEntry = {
   filePath: string;
   request: FileRenameRequest;
 };
-
-function displayFor(resolved: string): string {
-  const workspace = currentWorkspace();
-  return workspace
-    ? displayPath(workspace.checkoutRoot, resolved, workspace.checkoutRoot)
-    : resolved;
-}
 
 async function ignoreFailure(operation: Promise<unknown>): Promise<void> {
   try {
@@ -229,8 +222,8 @@ async function moveFilesWithRollback(
         throw error;
       }
       moved.push(entry);
-      files[displayFor(entry.filePath)] = {
-        destinationPath: displayFor(entry.destinationPath),
+      files[resultPathFor(entry.filePath)] = {
+        destinationPath: resultPathFor(entry.destinationPath),
         renamed: true,
       };
     }
