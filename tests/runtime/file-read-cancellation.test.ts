@@ -195,7 +195,11 @@ test("parser infrastructure failures remain observable", async () => {
     ).resolves.toEqual([
       {
         status: "rejected",
-        error: { code: "worker-error", message: "Worker failed" },
+        error: {
+          code: "worker-error",
+          message: "Worker failed",
+          retryable: true,
+        },
       },
     ]);
   } finally {

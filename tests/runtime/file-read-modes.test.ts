@@ -16,6 +16,7 @@ import {
   historicalCapabilities,
   inspectWorkspaceFileCapabilitiesSafely,
   readFileSafely,
+  readFilesSafely,
   FILE_READ_MAX_BYTES,
 } from "../../src/runtime/file-read";
 import { hermeticConfig } from "../support/hermetic-config";
@@ -475,6 +476,155 @@ test("match-lines honors case-insensitive literal, regex mode and lines bounds",
       ]);
       expect(bounded.content).toBe("hit at seven\n");
       expect(bounded.lines.requested).toEqual([5, 10]);
+    });
+  } finally {
+    await rm(root, { force: true, recursive: true });
+  }
+});
+
+test("match-lines reports actual emitted lines and honest exact-cap truncation", async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "ast-mcp-read-match-"));
+  try {
+    const filePath = path.join(root, "value.txt");
+    await writeFile(filePath, "hit one\nmiss\nmiss\nhit two\n");
+    await withConfig(hermeticConfig(root), async () => {
+      const result = await readFileSafely({
+        filePath,
+        mode: "text",
+        match: { pattern: "hit", maxMatches: 2 },
+      });
+      expect(result.matches).toHaveLength(2);
+      expect(result.truncated).toBe(false);
+      expect(result.hasMore).toBe(false);
+      expect(result.lines.returned).toEqual([0, 3]);
+      const overCap = await readFileSafely({
+        filePath,
+        mode: "text",
+        match: { pattern: "hit", maxMatches: 1 },
+      });
+      expect(overCap.matches).toHaveLength(1);
+      expect(overCap.truncated).toBe(true);
+      expect(overCap.content).toBe("hit one\n");
+    });
+  } finally {
+    await rm(root, { force: true, recursive: true });
+  }
+});
+
+test("match-lines dense short lines stay bounded by the charged byte budget", async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "ast-mcp-read-match-"));
+  try {
+    const filePath = path.join(root, "dense.txt");
+    await writeFile(filePath, "a\n".repeat(50_000));
+    await withConfig(hermeticConfig(root), async () => {
+      const result = await readFileSafely({
+        filePath,
+        mode: "text",
+        match: { pattern: "a" },
+      });
+      expect(result.truncated).toBe(true);
+      expect(result.hasMore).toBe(true);
+      expect(result.matches?.length).toBeGreaterThan(0);
+      expect(result.matches?.length).toBeLessThan(50_000);
+      const charged =
+        Buffer.byteLength(result.content) +
+        (result.matches ?? []).reduce(
+          (total, match) => total + Buffer.byteLength(match.text) + 64,
+          0,
+        );
+      expect(charged).toBeLessThanOrEqual(FILE_READ_MAX_BYTES);
+      expect(JSON.stringify(result.matches).length).toBeLessThanOrEqual(
+        FILE_READ_MAX_BYTES,
+      );
+    });
+  } finally {
+    await rm(root, { force: true, recursive: true });
+  }
+});
+
+test("match-lines case-insensitive columns are UTF-16 indices after İ", async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "ast-mcp-read-match-"));
+  try {
+    const filePath = path.join(root, "value.txt");
+    await writeFile(filePath, "İ NEEDLE\n");
+    await withConfig(hermeticConfig(root), async () => {
+      const result = await readFileSafely({
+        filePath,
+        mode: "text",
+        match: { pattern: "needle", caseSensitive: false },
+      });
+      expect(result.matches).toEqual([
+        { line: 1, column: 3, text: "İ NEEDLE" },
+      ]);
+    });
+  } finally {
+    await rm(root, { force: true, recursive: true });
+  }
+});
+
+test("match-lines rejects catastrophic regexes and match with mode ast", async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "ast-mcp-read-match-"));
+  try {
+    const filePath = path.join(root, "value.txt");
+    await writeFile(filePath, "aaaaaaaaaaaa\nababa\n");
+    await withConfig(hermeticConfig(root), async () => {
+      for (const pattern of ["(a+)+$", "(\\d+\\s?)*", "((a)+)+"])
+        await expect(
+          readFileSafely({
+            filePath,
+            mode: "text",
+            match: { pattern, regex: true },
+          }),
+        ).rejects.toMatchObject({
+          code: "invalid_pattern",
+          retryable: false,
+          suggestedNextCall: expect.stringContaining("literal"),
+        });
+      const safe = await readFileSafely({
+        filePath,
+        mode: "text",
+        match: { pattern: "(ab)+", regex: true },
+      });
+      expect(safe.matches).toEqual([{ line: 2, column: 1, text: "ababa" }]);
+      await expect(
+        readFileSafely({
+          filePath,
+          mode: "ast",
+          match: { pattern: "a" },
+        }),
+      ).rejects.toMatchObject({
+        code: "invalid_request",
+        retryable: false,
+      });
+    });
+  } finally {
+    await rm(root, { force: true, recursive: true });
+  }
+});
+
+test("settled batch items retain retryable from read_mode_unavailable", async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "ast-mcp-read-match-"));
+  try {
+    const first = path.join(root, "first.txt");
+    const second = path.join(root, "second.txt");
+    await Promise.all([
+      writeFile(first, "alpha\n"),
+      writeFile(second, "beta\n"),
+    ]);
+    await withConfig(hermeticConfig(root), async () => {
+      const results = await readFilesSafely([
+        { filePath: first, mode: "ast" },
+        { filePath: second, mode: "text" },
+      ]);
+      expect(results[0]).toMatchObject({
+        status: "rejected",
+        error: {
+          code: "read_mode_unavailable",
+          retryable: true,
+          suggestedNextCall: "file_capabilities",
+        },
+      });
+      expect(results[1]).toMatchObject({ status: "fulfilled" });
     });
   } finally {
     await rm(root, { force: true, recursive: true });

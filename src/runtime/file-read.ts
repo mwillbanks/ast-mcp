@@ -24,6 +24,7 @@ import {
   inspectFileCapabilities,
 } from "./file-capabilities";
 import { FILE_HASH_CHUNK_BYTES, sha256, sha256File } from "./hash";
+import { compileLineMatcher } from "./match-pattern";
 import { PathPolicyError } from "./path-policy";
 import { resolveWritablePath } from "./paths";
 
@@ -125,6 +126,7 @@ export interface BatchItemError {
   code?: string;
   details?: unknown;
   message: string;
+  retryable?: boolean;
   suggestedNextCall?: string;
 }
 
@@ -142,6 +144,9 @@ function batchItemError(error: unknown): BatchItemError {
     message: error instanceof Error ? error.message : String(error),
     ...(typeof record.code === "string" ? { code: record.code } : {}),
     ...(details !== undefined ? { details } : {}),
+    ...(typeof record.retryable === "boolean"
+      ? { retryable: record.retryable }
+      : {}),
     ...(typeof record.suggestedNextCall === "string"
       ? { suggestedNextCall: record.suggestedNextCall }
       : {}),
@@ -366,66 +371,41 @@ function compileMatch(match: FileMatchRequest): CompiledMatch {
     (!Number.isInteger(match.maxMatches) || match.maxMatches < 1)
   )
     throw new Error("file_read match maxMatches must be a positive integer");
-  const caseSensitive = match.caseSensitive ?? true;
-  if (match.regex) {
-    let regex: RegExp;
-    try {
-      regex = new RegExp(match.pattern, `g${caseSensitive ? "" : "i"}`);
-    } catch (cause) {
-      throw Object.assign(
-        new Error(
-          `Invalid match pattern: ${cause instanceof Error ? cause.message : String(cause)}`,
-        ),
-        {
-          code: "invalid_pattern",
-          suggestedNextCall: "file_read with match.regex=false (literal mode)",
-        },
-      );
-    }
-    return {
-      contextLines,
-      maxMatches: match.maxMatches,
-      find(text) {
-        const found: number[] = [];
-        regex.lastIndex = 0;
-        for (let hit = regex.exec(text); hit; hit = regex.exec(text)) {
-          found.push(hit.index);
-          if (hit[0].length === 0) regex.lastIndex += 1;
-        }
-        return found;
-      },
-    };
-  }
-  const needle = caseSensitive ? match.pattern : match.pattern.toLowerCase();
+  const matcher = compileLineMatcher({
+    pattern: match.pattern,
+    regex: match.regex,
+    caseSensitive: match.caseSensitive,
+  });
   return {
     contextLines,
     maxMatches: match.maxMatches,
     find(text) {
-      const haystack = caseSensitive ? text : text.toLowerCase();
-      const found: number[] = [];
-      for (
-        let index = haystack.indexOf(needle);
-        index >= 0;
-        index = haystack.indexOf(needle, index + needle.length)
-      )
-        found.push(index);
-      return found;
+      return matcher.find(text);
     },
   };
 }
+
+// Per-match serialized overhead, mirroring text_search's item charge:
+// each match also contributes its line/column/text JSON framing.
+const MATCH_RESULT_OVERHEAD_BYTES = 64;
 
 class MatchLineCollector {
   private pending: Buffer[] = [];
   private pendingBytes = 0;
   private line0 = 0;
   private readonly emittedLines: string[] = [];
-  // Charged for emitted content lines and for each recorded match's text,
-  // so serialized matches cannot expand output beyond maxBytes.
+  private readonly emittedLineNumbers: number[] = [];
+  // Charged for emitted content lines and for each recorded match's text
+  // plus fixed per-match overhead, so serialized matches cannot expand
+  // output beyond maxBytes.
   private outputBytes = 0;
   private readonly matches: FileMatchResult[] = [];
-  private ring: Array<{ line0: number; raw: string }> = [];
+  private readonly ringBuffer: Array<
+    { line0: number; raw: string } | undefined
+  >;
+  private ringStart = 0;
+  private ringCount = 0;
   private lastEmittedLine0 = -1;
-  private firstEmittedLine0: number | undefined;
   private postContextRemaining = 0;
   private stopped = false;
   private truncated = false;
@@ -435,7 +415,9 @@ class MatchLineCollector {
     private readonly bounds: [number, number],
     private readonly requestedLines: [number, number] | undefined,
     private readonly maxBytes: number,
-  ) {}
+  ) {
+    this.ringBuffer = plan.contextLines > 0 ? new Array(plan.contextLines) : [];
+  }
 
   consume(chunk: Buffer) {
     let offset = 0;
@@ -472,13 +454,7 @@ class MatchLineCollector {
         (Number.isFinite(this.bounds[1]) && totalLines > this.bounds[1]),
       lines: {
         requested: this.requestedLines ?? ([0, totalLines] as [number, number]),
-        returned:
-          this.firstEmittedLine0 === undefined
-            ? ([0, 0] as [number, number])
-            : ([this.firstEmittedLine0, this.lastEmittedLine0 + 1] as [
-                number,
-                number,
-              ]),
+        returned: this.emittedLineNumbers,
       },
       matches: this.matches,
       truncated: this.truncated,
@@ -493,20 +469,26 @@ class MatchLineCollector {
     const text = raw.replace(/\r?\n$/, "");
     const hits = this.plan.find(text);
     if (hits.length) {
-      for (const entry of this.ring) {
+      if (
+        this.plan.maxMatches !== undefined &&
+        this.matches.length >= this.plan.maxMatches
+      ) {
+        this.truncated = true;
+        this.stopped = true;
+        return;
+      }
+      for (let ringIndex = 0; ringIndex < this.ringCount; ringIndex += 1) {
+        const entry = this.ringBuffer[
+          (this.ringStart + ringIndex) % this.plan.contextLines
+        ] as { line0: number; raw: string };
         if (entry.line0 > this.lastEmittedLine0 && !this.emit(entry)) return;
       }
-      this.ring = [];
+      this.ringCount = 0;
+      this.ringStart = 0;
       if (!this.emit({ line0: current, raw })) return;
-      const textBytes = Buffer.byteLength(text, "utf8");
+      const charge =
+        Buffer.byteLength(text, "utf8") + MATCH_RESULT_OVERHEAD_BYTES;
       for (const index of hits) {
-        if (textBytes > this.maxBytes - this.outputBytes) {
-          this.truncated = true;
-          this.stopped = true;
-          break;
-        }
-        this.outputBytes += textBytes;
-        this.matches.push({ line: current + 1, column: index + 1, text });
         if (
           this.plan.maxMatches !== undefined &&
           this.matches.length >= this.plan.maxMatches
@@ -515,7 +497,15 @@ class MatchLineCollector {
           this.stopped = true;
           break;
         }
+        if (charge > this.maxBytes - this.outputBytes) {
+          this.truncated = true;
+          this.stopped = true;
+          break;
+        }
+        this.outputBytes += charge;
+        this.matches.push({ line: current + 1, column: index + 1, text });
       }
+      if (this.stopped) return;
       this.postContextRemaining = this.plan.contextLines;
       return;
     }
@@ -525,8 +515,17 @@ class MatchLineCollector {
       return;
     }
     if (this.plan.contextLines > 0) {
-      this.ring.push({ line0: current, raw });
-      if (this.ring.length > this.plan.contextLines) this.ring.shift();
+      const capacity = this.plan.contextLines;
+      if (this.ringCount < capacity) {
+        this.ringBuffer[(this.ringStart + this.ringCount) % capacity] = {
+          line0: current,
+          raw,
+        };
+        this.ringCount += 1;
+      } else {
+        this.ringBuffer[this.ringStart] = { line0: current, raw };
+        this.ringStart = (this.ringStart + 1) % capacity;
+      }
     }
   }
 
@@ -538,9 +537,9 @@ class MatchLineCollector {
       return false;
     }
     this.emittedLines.push(entry.raw);
+    this.emittedLineNumbers.push(entry.line0);
     this.outputBytes += bytes;
     this.lastEmittedLine0 = entry.line0;
-    this.firstEmittedLine0 ??= entry.line0;
     return true;
   }
 }
@@ -864,6 +863,17 @@ async function readFileWithSignal(
   parse: ParserWorkerPool["parse"],
 ): Promise<FileReadResult> {
   signal.throwIfAborted();
+  if (request.match && request.mode === "ast")
+    throw Object.assign(
+      new Error(
+        "match-lines reads are text reads; omit mode or use mode:'text'",
+      ),
+      {
+        code: "invalid_request",
+        retryable: false,
+        suggestedNextCall: "file_read with mode:'text' and match",
+      },
+    );
   const matchPlan = request.match ? compileMatch(request.match) : undefined;
   const resolved = await resolveWritablePath(request.filePath, "read");
   signal.throwIfAborted();
