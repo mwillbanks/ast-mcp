@@ -1,0 +1,14 @@
+tests/integration/revision-read-budget.test.ts
+  h_0d88d2d82561a7 270-272,275-295
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "b6502d3f13e66f7e9002d25c1d252472bc0c59a0",
+  "prompts": {},
+  "humans": {
+    "h_0d88d2d82561a7": {
+      "author": "Mike Willbanks <me@mike.engineer>"
+    }
+  }
+}
