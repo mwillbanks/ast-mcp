@@ -6,6 +6,7 @@ import {
   readFile,
   realpath,
   rm,
+  stat,
   utimes,
   writeFile,
 } from "node:fs/promises";
@@ -376,6 +377,126 @@ test("file_delete marks invalid scanned source as non-retryable", async () => {
     retryable: false,
   });
   expect(await readFile(source, "utf8")).toBe(sourceContent);
+});
+
+// Runs `action` after the scan completes, just before the first lock
+// acquisition, so the under-lock recheck must observe it.
+async function mutateBeforeFirstLock(action: () => Promise<void>) {
+  const originalLocks = mutationLocks.withFileLocks;
+  let mutated = false;
+  const locks = spyOn(mutationLocks, "withFileLocks").mockImplementation(((
+    ...args: Parameters<typeof originalLocks>
+  ) => {
+    if (!mutated) {
+      mutated = true;
+      return (async () => {
+        await action();
+        return originalLocks(...args);
+      })();
+    }
+    return originalLocks(...args);
+  }) as typeof originalLocks);
+  return () => locks.mockRestore();
+}
+
+test("file_delete marks invalid UTF-8 scanned source as non-retryable", async () => {
+  const folder = await temporaryRoot();
+  const source = path.join(folder, "source.ts");
+  const sourceContent = "export const source = 1;\n";
+  await writeFile(source, sourceContent);
+  await writeFile(
+    path.join(folder, "bytes.ts"),
+    new Uint8Array([0xff, 0xfe, 0xfd, 0x00]),
+  );
+  await expect(
+    deleteFilesSafely({
+      [source]: { expectedSha256: sha256(sourceContent) },
+    }),
+  ).rejects.toMatchObject({
+    code: "reference_verification_failed",
+    retryable: false,
+  });
+  expect(await readFile(source, "utf8")).toBe(sourceContent);
+});
+
+test("file_delete rechecks importer files created after the scan and deletes nothing", async () => {
+  const folder = await temporaryRoot();
+  const source = path.join(folder, "source.ts");
+  const sourceContent = "export const source = 1;\n";
+  await writeFile(source, sourceContent);
+  await writeFile(path.join(folder, "importer.ts"), "export const seen = 1;\n");
+  const restore = await mutateBeforeFirstLock(async () => {
+    await writeFile(
+      path.join(folder, "brand-new.ts"),
+      'import { source } from "./source";\nconsole.log(source);\n',
+    );
+  });
+  try {
+    await expect(
+      deleteFilesSafely({
+        [source]: { expectedSha256: sha256(sourceContent) },
+      }),
+    ).rejects.toMatchObject({
+      code: "reference_verification_failed",
+      retryable: false,
+    });
+    expect(await readFile(source, "utf8")).toBe(sourceContent);
+  } finally {
+    restore();
+  }
+});
+
+test("file_delete deletes when a file created after the scan does not reference the target", async () => {
+  const folder = await temporaryRoot();
+  const source = path.join(folder, "source.ts");
+  const sourceContent = "export const source = 1;\n";
+  await writeFile(source, sourceContent);
+  await writeFile(path.join(folder, "importer.ts"), "export const seen = 1;\n");
+  const restore = await mutateBeforeFirstLock(async () => {
+    await writeFile(
+      path.join(folder, "brand-new.ts"),
+      "export const innocent = 1;\n",
+    );
+  });
+  try {
+    await deleteFilesSafely({
+      [source]: { expectedSha256: sha256(sourceContent) },
+    });
+    expect(await Bun.file(source).exists()).toBeFalse();
+  } finally {
+    restore();
+  }
+});
+
+test("file_delete rechecks candidates rewritten with their mtime restored", async () => {
+  const folder = await temporaryRoot();
+  const source = path.join(folder, "source.ts");
+  const importer = path.join(folder, "importer.ts");
+  const sourceContent = "export const source = 1;\n";
+  await writeFile(source, sourceContent);
+  await writeFile(importer, "export const seen = 1;\n");
+  const before = await stat(importer);
+  const restore = await mutateBeforeFirstLock(async () => {
+    await writeFile(
+      importer,
+      'import { source } from "./source";\nconsole.log(source);\n',
+    );
+    // Same mtime as scanned: only ctime/size can expose the rewrite.
+    await utimes(importer, before.atime, before.mtime);
+  });
+  try {
+    await expect(
+      deleteFilesSafely({
+        [source]: { expectedSha256: sha256(sourceContent) },
+      }),
+    ).rejects.toMatchObject({
+      code: "reference_verification_failed",
+      retryable: false,
+    });
+    expect(await readFile(source, "utf8")).toBe(sourceContent);
+  } finally {
+    restore();
+  }
 });
 
 test("file_delete rejects referenced source unless explicitly overridden", async () => {

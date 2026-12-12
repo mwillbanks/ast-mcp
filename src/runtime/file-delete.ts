@@ -74,7 +74,7 @@ interface ReferenceVerification {
   sourceBytes: number;
   directories: Map<string, Dirent[]>;
   imports: Map<string, string[]>;
-  mtimes: Map<string, number>;
+  fingerprints: Map<string, string>;
   roots: Map<string, Map<string, string[]>>;
 }
 
@@ -91,6 +91,16 @@ function referenceFailure(
       "Review references before retrying file_delete with forceReferences",
     ...(details ? { details } : {}),
   });
+}
+
+// ctimeMs cannot be restored by utimes/preserved copies, unlike mtimeMs.
+function fingerprintOf(stats: {
+  ctimeMs: number;
+  ino: number;
+  mtimeMs: number;
+  size: number;
+}): string {
+  return `${stats.mtimeMs}:${stats.ctimeMs}:${stats.size}:${stats.ino}`;
 }
 
 function referenceFailureDetails(verification: ReferenceVerification) {
@@ -147,7 +157,10 @@ async function candidateImports(
   if (cached) return cached;
   const language = detectAstLanguage(candidate);
   if (!language) return [];
-  verification.mtimes.set(candidate, (await lstat(candidate)).mtimeMs);
+  verification.fingerprints.set(
+    candidate,
+    fingerprintOf(await lstat(candidate)),
+  );
   const file = Bun.file(candidate);
   if (file.size > REFERENCE_MAX_FILE_BYTES)
     throw referenceFailure(
@@ -184,7 +197,18 @@ async function candidateImports(
       referenceFailureDetails(verification),
       false,
     );
-  const source = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+  let source: string;
+  try {
+    source = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+  } catch (error) {
+    // Invalid bytes fail identically on every retry: deterministic.
+    throw referenceFailure(
+      "Reference verification encountered invalid source",
+      error,
+      referenceFailureDetails(verification),
+      false,
+    );
+  }
   const facts = await verification.pool.parse(
     {
       languageId: language,
@@ -280,49 +304,53 @@ async function importersFor(
   return importers.get(filePath) ?? [];
 }
 
-/**
- * Re-stat every candidate scanned during verification and reparse only those
- * whose mtime changed since the scan. Called with mutation locks held so a
- * file saved after the scan cannot silently gain a reference to a target.
- */
-export async function recheckChangedReferenceCandidates(
+// Fresh inventory for the recheck: bypasses the scan's cached directories so
+// candidates created after the scan are seen.
+async function* freshReferenceCandidates(
+  root: string,
   verification: ReferenceVerification,
-): Promise<void> {
-  const changed: string[] = [];
-  for (const [candidate, scannedMtimeMs] of verification.mtimes) {
-    let currentMtimeMs: number;
-    try {
-      currentMtimeMs = (await lstat(candidate)).mtimeMs;
-    } catch (error) {
-      // A vanished candidate can no longer reference a target.
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") continue;
-      throw referenceFailure(
-        "Reference recheck could not stat a scanned candidate; no files were deleted",
-        error,
-        referenceFailureDetails(verification),
-      );
+) {
+  const pending = [root];
+  let inventoried = 0;
+  while (pending.length) {
+    verification.signal.throwIfAborted();
+    const directory = pending.pop()!;
+    for await (const entry of await opendir(directory)) {
+      verification.signal.throwIfAborted();
+      if (++inventoried > REFERENCE_INVENTORY_LIMIT)
+        throw referenceFailure(
+          "Reference verification exceeds the inventory limit",
+          undefined,
+          referenceFailureDetails(verification),
+          false,
+        );
+      if (entry.name.startsWith(".") || entry.name === "node_modules") continue;
+      const candidate = path.join(entry.parentPath, entry.name);
+      if (entry.isDirectory()) pending.push(candidate);
+      else if (entry.isFile()) yield candidate;
     }
-    if (currentMtimeMs !== scannedMtimeMs) changed.push(candidate);
   }
-  if (!changed.length) return;
-  const pool = new ParserWorkerPool({
-    minWorkers: 0,
-    maxWorkers: REFERENCE_PARSE_CONCURRENCY,
-  });
-  const previousPool = verification.pool;
-  const previousSourceBytes = verification.sourceBytes;
-  verification.pool = pool;
-  verification.sourceBytes = 0;
-  try {
-    for (const candidate of changed) {
+}
+
+async function parseRecheckCandidates(
+  candidates: string[],
+  verification: ReferenceVerification,
+  fresh: Set<string>,
+): Promise<void> {
+  const laneAbort = new AbortController();
+  const signal = AbortSignal.any([verification.signal, laneAbort.signal]);
+  let next = 0;
+  const lane = async () => {
+    while (true) {
+      signal.throwIfAborted();
+      const index = next;
+      next += 1;
+      if (index >= candidates.length) return;
+      const candidate = candidates[index]!;
       verification.imports.delete(candidate);
       let bases: string[];
       try {
-        bases = await candidateImports(
-          candidate,
-          verification,
-          verification.signal,
-        );
+        bases = await candidateImports(candidate, verification, signal);
       } catch (error) {
         if (
           (error as { code?: string }).code === "reference_verification_failed"
@@ -336,12 +364,100 @@ export async function recheckChangedReferenceCandidates(
       }
       if (referencedTargets(verification.targetIndex, bases).size > 0)
         throw referenceFailure(
-          `Reference verification found a new reference from ${path.basename(candidate)} after the initial scan; no files were deleted`,
+          fresh.has(candidate)
+            ? `Reference verification found a reference from new file ${path.basename(candidate)} after the initial scan; no files were deleted`
+            : `Reference verification found a new reference from ${path.basename(candidate)} after the initial scan; no files were deleted`,
           undefined,
           referenceFailureDetails(verification),
           false,
         );
     }
+  };
+  await Promise.all(
+    Array.from(
+      { length: Math.min(REFERENCE_PARSE_CONCURRENCY, candidates.length) },
+      async () => {
+        try {
+          await lane();
+        } catch (error) {
+          laneAbort.abort(error);
+          throw error;
+        }
+      },
+    ),
+  );
+}
+
+/**
+ * Re-stat every candidate scanned during verification, reparse those whose
+ * fingerprint changed, and parse candidates that did not exist at scan time.
+ * Called with mutation locks held so a file saved or created after the scan
+ * cannot silently gain a reference to a target.
+ */
+export async function recheckChangedReferenceCandidates(
+  verification: ReferenceVerification,
+): Promise<void> {
+  const changed: string[] = [];
+  for (const [candidate, scannedFingerprint] of verification.fingerprints) {
+    let currentFingerprint: string;
+    try {
+      currentFingerprint = fingerprintOf(await lstat(candidate));
+    } catch (error) {
+      // A vanished candidate can no longer reference a target.
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") continue;
+      throw referenceFailure(
+        "Reference recheck could not stat a scanned candidate; no files were deleted",
+        error,
+        referenceFailureDetails(verification),
+      );
+    }
+    if (currentFingerprint !== scannedFingerprint) changed.push(candidate);
+  }
+  const fresh: string[] = [];
+  for (const root of verification.roots.keys()) {
+    try {
+      for await (const candidate of freshReferenceCandidates(
+        root,
+        verification,
+      )) {
+        if (verification.targets.has(candidate)) continue;
+        if (
+          verification.fingerprints.has(candidate) ||
+          verification.imports.has(candidate)
+        )
+          continue;
+        const language = detectAstLanguage(candidate);
+        if (
+          !language ||
+          [".json", ".jsonc", ".toml", ".yaml", ".yml"].includes(
+            path.extname(candidate).toLowerCase(),
+          )
+        )
+          continue;
+        fresh.push(candidate);
+      }
+    } catch (error) {
+      if ((error as { code?: string }).code === "reference_verification_failed")
+        throw error;
+      throw referenceFailure(
+        "Reference recheck could not complete; no files were deleted",
+        error,
+        referenceFailureDetails(verification),
+      );
+    }
+  }
+  const candidates = [...changed, ...fresh];
+  if (!candidates.length) return;
+  const pool = new ParserWorkerPool({
+    minWorkers: 0,
+    maxWorkers: REFERENCE_PARSE_CONCURRENCY,
+  });
+  const previousPool = verification.pool;
+  const previousSourceBytes = verification.sourceBytes;
+  verification.pool = pool;
+  verification.sourceBytes = 0;
+  try {
+    await parseRecheckCandidates(candidates, verification, new Set(fresh));
   } finally {
     verification.pool = previousPool;
     verification.sourceBytes = previousSourceBytes;
@@ -514,8 +630,8 @@ export async function deleteFilesSafely(
   });
   const verification: ReferenceVerification = {
     directories: new Map(),
+    fingerprints: new Map(),
     imports: new Map(),
-    mtimes: new Map(),
     roots: new Map(),
     pool,
     targets: new Set<string>(),
