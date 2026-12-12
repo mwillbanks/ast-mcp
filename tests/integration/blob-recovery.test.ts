@@ -21,7 +21,6 @@ import {
 import { patchFiles, writeFilesSafely } from "../../src/patch/engine.ts";
 import { deleteFilesSafely } from "../../src/runtime/file-delete.ts";
 import { renameFilesSafely } from "../../src/runtime/file-rename.ts";
-import * as formatting from "../../src/runtime/format.ts";
 import { sha256, sha256File } from "../../src/runtime/hash.ts";
 import * as hashing from "../../src/runtime/hash.ts";
 import {
@@ -149,16 +148,13 @@ test.each(["blob", "legacy"] as const)(
   },
 );
 
-test("recovers formatted bytes after a journal update and rollback both fail", async () => {
+test("recovers committed bytes after a journal update and rollback both fail", async () => {
   const { root, workspace, lifecycle, snapshotRoot } = await fixture();
   const target = path.join(root, "formatted.ts");
   const original = "export const n = 0;\n";
-  const formatted = "export const n = 1;\n";
+  const formatted = "export const n=1;\n";
   await fs.writeFile(target, original);
 
-  const format = spyOn(formatting, "formatContent").mockResolvedValue(
-    formatted,
-  );
   const committed = spyOn(lifecycle.journal, "committed").mockRejectedValue(
     new Error("journal update unavailable"),
   );
@@ -190,7 +186,6 @@ test("recovers formatted bytes after a journal update and rollback both fail", a
   } finally {
     replace.mockRestore();
     committed.mockRestore();
-    format.mockRestore();
   }
   expect(await fs.readFile(target, "utf8")).toBe(formatted);
   const records = await lifecycle.journal.unfinished(
@@ -1198,7 +1193,10 @@ test.each(["success", "fence", "mkdir"] as const)(
       expect(began).toBeTrue();
       if (phase === "success") {
         expect(await fs.readFile(target, "utf8")).toBe("new durable output");
+        // commit() syncs the parent after rename; journal completion syncs
+        // the changed parents again.
         expect(directories).toEqual([
+          path.dirname(target),
           path.dirname(target),
           path.join(root, "new"),
           root,

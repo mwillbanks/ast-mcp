@@ -1,6 +1,6 @@
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 
 import { patchFiles, writeFilesSafely } from "../../src/patch/engine";
@@ -129,4 +129,34 @@ test("writeFilesSafely writes a keyed batch", async () => {
   );
   expect(await readFile(first, "utf8")).toBe("first\n");
   expect(await readFile(second, "utf8")).toBe("second\n");
+});
+
+test("patch rejects a target larger than 16 MiB without modifying it", async () => {
+  const folder = await mkdtemp(path.join(process.cwd(), ".tmp-batch-"));
+  folders.push(folder);
+  const file = path.join(folder, "big.txt");
+  const content = "a".repeat(16 * 1024 * 1024 + 1);
+  await writeFile(file, content);
+  await expect(
+    patchFiles({
+      [file]: {
+        aiderBlocks: [{ replace: "b", search: "a" }],
+        expectedSha256: sha256(content),
+        patchStrategy: "aider_block",
+      },
+    }),
+  ).rejects.toMatchObject({ code: "file_too_large", retryable: false });
+  expect((await stat(file)).size).toBe(content.length);
+});
+
+test("write rejects content larger than 16 MiB without creating the file", async () => {
+  const folder = await mkdtemp(path.join(process.cwd(), ".tmp-batch-"));
+  folders.push(folder);
+  const file = path.join(folder, "big.txt");
+  await expect(
+    writeFilesSafely({
+      [file]: { content: "a".repeat(16 * 1024 * 1024 + 1) },
+    }),
+  ).rejects.toMatchObject({ code: "file_too_large", retryable: false });
+  await expect(stat(file)).rejects.toMatchObject({ code: "ENOENT" });
 });

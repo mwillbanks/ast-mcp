@@ -36,7 +36,7 @@ async function fixture(timeoutMs = 1000) {
   await mkdir(path.join(root, ".git"));
   await writeFile(
     path.join(root, "ast-mcp.toml"),
-    'version = 2\n[safety]\nfilesystem = "unrestricted"\n[formatting]\nenabled = false\n',
+    'version = 2\n[safety]\nfilesystem = "unrestricted"\n',
   );
   await writeFile(path.join(root, "value.txt"), "authorized value");
   const old = {
@@ -378,8 +378,6 @@ for (const configDecision of ["allow_once", "allow_session"] as const) {
           path.join(instance.root, "ast-mcp.toml"),
           [
             "version = 2",
-            "[formatting]",
-            "enabled = false",
             "[[paths]]",
             'id = "blocked"',
             "path = " + JSON.stringify(deniedPath),

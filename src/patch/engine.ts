@@ -41,8 +41,10 @@ import {
   validateStructuredCandidate,
 } from "../runtime/file-capabilities";
 import { FILE_READ_MAX_BATCH } from "../runtime/file-read";
-import { readFileSnapshot } from "../runtime/file-snapshot";
-import { formatContent } from "../runtime/format";
+import {
+  FILE_SNAPSHOT_MAX_BYTES,
+  readFileSnapshot,
+} from "../runtime/file-snapshot";
 import { sha256 } from "../runtime/hash";
 import {
   type FileLockLease,
@@ -60,7 +62,9 @@ import { resolveWritablePath } from "../runtime/paths";
 import { requireExpectedHash, verifyExpectedHash } from "../runtime/policy";
 import {
   FileSnapshotCollection,
+  ignoreFailure,
   stageFileSnapshot,
+  syncDirectory,
 } from "../runtime/snapshot-blob";
 import {
   evaluateSqlCandidate,
@@ -158,19 +162,12 @@ async function removeTemporary(filePath: string) {
   }
 }
 
-async function ignoreFailure(operation: Promise<unknown>): Promise<void> {
-  try {
-    await operation;
-  } catch {}
-}
-
 async function commit(
   filePath: string,
   content: string,
   mode?: number,
   expectedSha256?: string,
   chattr?: FileChattr,
-  alreadyFormatted = false,
   beforeReplace?: () => Promise<void>,
 ): Promise<{
   chattr: Awaited<ReturnType<typeof resultingFileChattr>>;
@@ -185,15 +182,12 @@ async function commit(
   const primaryFailures: unknown[] = [];
   try {
     await ensureParentDirectories(filePath, createdDirectories, beforeReplace);
-    const formatted = alreadyFormatted
-      ? content
-      : await formatContent(filePath, content);
     await beforeReplace?.();
     await revalidateWritePath(filePath);
     output = await open(next, "wx", mode);
     temporaryCreated = true;
     const handle = output;
-    await handle.writeFile(formatted, { encoding: "utf8" });
+    await handle.writeFile(content, { encoding: "utf8" });
     if (mode !== undefined) {
       await beforeReplace?.();
       await chmod(next, mode);
@@ -203,16 +197,17 @@ async function commit(
     await output.close();
     output = undefined;
     const committedChattr = await resultingFileChattr(next);
-    const committedSha256 = sha256(formatted);
+    const committedSha256 = sha256(content);
     if (expectedSha256) {
-      const current = await readText(filePath);
-      const actual = sha256(current);
+      const actual = (await readFileSnapshot(filePath, patchSignals.getStore()))
+        .sha256;
       verifyExpectedHash(expectedSha256, actual);
     }
     await beforeReplace?.();
     await revalidateWritePath(filePath);
     await rename(next, filePath);
     temporaryCreated = false;
+    await syncDirectory(path.dirname(filePath));
     committed = true;
     return {
       chattr: committedChattr,
@@ -476,8 +471,6 @@ const previewConfigurationIdentity = (
 ) =>
   sha256(
     JSON.stringify({
-      dependencies: config.dependencies,
-      formatting: config.formatting,
       patch: config.files.patch,
       projectRoot: config.projectRoot,
       safety: config.safety,
@@ -552,7 +545,8 @@ async function withReservedPreviewReceipts<T>(
           reusable = await patchSignals.run(
             undefined,
             async () =>
-              sha256(await readText(receipt.filePath)) === receipt.sourceSha256,
+              (await readFileSnapshot(receipt.filePath)).sha256 ===
+              receipt.sourceSha256,
           );
         } catch {
           reusable = false;
@@ -677,8 +671,8 @@ async function validatePreviewReceipt(filePath: string, token: string) {
       "Preview receipt is stale because configuration changed",
     );
   await resolveWritablePath(filePath);
-  const source = await readText(filePath);
-  const actual = sha256(source);
+  const actual = (await readFileSnapshot(filePath, patchSignals.getStore()))
+    .sha256;
   verifyExpectedHash(receipt.sourceSha256, actual);
   if (sha256(receipt.candidate) !== receipt.candidateSha256)
     throw receiptError(
@@ -871,22 +865,6 @@ async function prepareStrategyPatch(context: PatchContext) {
   };
 }
 
-async function formatCandidate(
-  filePath: string,
-  candidate: string,
-  capabilities: FileCapabilities,
-  binding?: PatchSqlBinding,
-  previousSql?: SqlPatchDecision,
-) {
-  const formatted = await formatContent(filePath, candidate);
-  await validateStructuredCandidate(capabilities, formatted);
-  const sql =
-    formatted === candidate && previousSql
-      ? previousSql
-      : await evaluatePatchSql(formatted, binding);
-  return { candidate: formatted, sql };
-}
-
 async function applyLockedPatch(
   filePath: string,
   request: PatchBatchRequest,
@@ -907,14 +885,7 @@ async function applyLockedPatch(
       prepared.metadata,
       prepared.sql,
     );
-  const formatted = await formatCandidate(
-    filePath,
-    prepared.candidate,
-    context.capabilities,
-    context.sqlBinding,
-    prepared.sql,
-  );
-  const candidate = formatted.candidate;
+  const candidate = prepared.candidate;
   const changes = patchChanges(
     resultPathFor(filePath),
     context.original,
@@ -927,7 +898,6 @@ async function applyLockedPatch(
     context.mode,
     context.actual,
     request.chattr,
-    true,
     beforeReplace,
   );
   return {
@@ -936,7 +906,7 @@ async function applyLockedPatch(
     filePath: resultPathFor(filePath),
     preview: false,
     sha256: sha256(candidate),
-    ...(formatted.sql ? { sql: formatted.sql } : {}),
+    ...(prepared.sql ? { sql: prepared.sql } : {}),
   };
 }
 
@@ -970,7 +940,6 @@ interface PreparedPatch {
   candidate?: string;
   chattr?: FileChattr;
   diffRequested?: boolean;
-  formatted?: Awaited<ReturnType<typeof formatCandidate>>;
   mode?: number;
   original?: string;
   previewResult?: Record<string, unknown>;
@@ -1042,21 +1011,6 @@ async function preflightPatchBatch(
   };
 }
 
-async function formatPreparedCandidate(
-  filePath: string,
-  candidate: string,
-  prepared: PreparedPatch,
-) {
-  return formatCandidate(
-    filePath,
-    candidate,
-    await inspectFileCapabilities(filePath),
-    prepared.sqlBinding,
-    // A receipt crosses operations and must recheck the current validator.
-    prepared.receiptToken ? undefined : prepared.sqlDecision,
-  );
-}
-
 async function applyPreparedPatch(
   filePath: string,
   _request: PatchBatchRequest,
@@ -1071,13 +1025,15 @@ async function applyPreparedPatch(
     prepared.sourceSha256 === undefined
   )
     throw new Error("Patch batch preflight did not produce a commit candidate");
-  const formatted =
-    prepared.formatted ??
-    (await formatPreparedCandidate(filePath, prepared.candidate, prepared));
-  const candidate = formatted.candidate;
+  const candidate = prepared.candidate;
+  // A receipt crosses operations and must recheck the current SQL validator;
+  // a fresh preflight already evaluated this exact candidate above.
+  const sql = prepared.receiptToken
+    ? await evaluatePatchSql(candidate, prepared.sqlBinding)
+    : prepared.sqlDecision;
   if (
     prepared.receiptToken &&
-    JSON.stringify(formatted.sql?.validation.validator) !==
+    JSON.stringify(sql?.validation.validator) !==
       JSON.stringify(prepared.sqlDecision?.validation.validator)
   )
     throw receiptError(
@@ -1101,14 +1057,13 @@ async function applyPreparedPatch(
     prepared.mode,
     prepared.sourceSha256,
     prepared.chattr,
-    true,
     beforeReplace,
   );
   return {
     ...prepared.result,
     ...changes,
     sha256: sha256(candidate),
-    ...(formatted.sql ? { sql: structuredClone(formatted.sql) } : {}),
+    ...(sql ? { sql: structuredClone(sql) } : {}),
   };
 }
 
@@ -1121,7 +1076,7 @@ interface PreparedWrite {
 
 function preparedCandidateSha256(prepared: unknown): string | null {
   const patch = prepared as Partial<PreparedPatch>;
-  const candidate = patch.formatted?.candidate ?? patch.candidate;
+  const candidate = patch.candidate;
   if (typeof candidate === "string") return sha256(candidate);
   const content = (prepared as Partial<PreparedWrite>).content;
   return typeof content === "string" ? sha256(content) : null;
@@ -1133,6 +1088,13 @@ async function preflightFileWrite(
   fence?: () => Promise<void>,
 ): Promise<PreparedWrite> {
   validateFileChattr(request.chattr);
+  if (Buffer.byteLength(request.content) > FILE_SNAPSHOT_MAX_BYTES)
+    throw Object.assign(
+      new Error(
+        `File write content exceeds the ${FILE_SNAPSHOT_MAX_BYTES}-byte patch/write input limit: ${filePath}`,
+      ),
+      { code: "file_too_large", retryable: false },
+    );
   if (sourceParserPackOmitted(filePath)) {
     throw Object.assign(
       new Error(
@@ -1164,7 +1126,7 @@ async function preflightFileWrite(
     });
     return {
       actual,
-      content: await formatContent(filePath, request.content),
+      content: request.content,
       existing: existing !== undefined,
       mode,
     };
@@ -1208,11 +1170,10 @@ type BatchStaging<T, Prepared> = (
   prepared: readonly Prepared[],
 ) => Promise<void>;
 
-const formatPatchBatch: BatchStaging<PatchBatchRequest, PreparedPatch> = async (
-  entries,
-  snapshots,
-  prepared,
-) => {
+const verifyPatchBatchSnapshots: BatchStaging<
+  PatchBatchRequest,
+  PreparedPatch
+> = async (entries, snapshots, prepared) => {
   const signal = patchSignals.getStore();
   for (const [index, { request, resolvedPath }] of entries.entries()) {
     if (request.preview) continue;
@@ -1224,15 +1185,8 @@ const formatPatchBatch: BatchStaging<PatchBatchRequest, PreparedPatch> = async (
       patch?.candidate === undefined ||
       patch.sourceSha256 === undefined
     )
-      throw new Error("Patch formatting requires a preflighted snapshot");
+      throw new Error("Patch batch requires a preflighted snapshot");
     verifyExpectedHash(patch.sourceSha256, sha256(snapshot.content));
-    // Recovery must recognize the exact replacement even if the process
-    // stops between rename and recording the committed hash.
-    patch.formatted = await formatPreparedCandidate(
-      resolvedPath,
-      patch.candidate,
-      patch,
-    );
   }
 };
 
@@ -1318,14 +1272,13 @@ async function rollbackFileBatch(
           process.platform === "win32"
             ? { chmod: snapshot.chattr.chmod }
             : snapshot.chattr,
-          true,
           fence,
         );
         continue;
       }
       verifyExpectedHash(
         String(result.sha256),
-        sha256(await readText(resolvedPath)),
+        (await readFileSnapshot(resolvedPath)).sha256,
       );
       await fence();
       await unlink(resolvedPath);
@@ -1589,8 +1542,7 @@ export async function tryPatchWithoutAdmission(
   fallback?: () => Promise<Record<string, unknown>>,
 ): Promise<Record<string, unknown> | undefined> {
   const config = await currentConfig();
-  if (config.safety.mutationLock !== false || config.formatting.enabled)
-    return undefined;
+  if (config.safety.mutationLock !== false) return undefined;
   const entries = Object.entries(requests);
   if (entries.length !== 1) return undefined;
   const [inputPath, request] = entries[0]!;
@@ -1683,7 +1635,7 @@ export async function patchFiles(
             : undefined,
         ),
       options,
-      formatPatchBatch,
+      verifyPatchBatchSnapshots,
     ),
   );
 }
@@ -1706,7 +1658,6 @@ async function writeFileResolved(
     candidate.mode,
     candidate.actual,
     args.chattr,
-    true,
     beforeReplace,
   );
   return {

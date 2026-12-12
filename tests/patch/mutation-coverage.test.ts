@@ -5,7 +5,6 @@ import path from "node:path";
 
 import { withConfig } from "../../src/config";
 import { patchFile, writeFilesSafely } from "../../src/patch/engine";
-import * as formatting from "../../src/runtime/format";
 import { sha256 } from "../../src/runtime/hash";
 import { hermeticConfig } from "../support/hermetic-config";
 
@@ -16,7 +15,7 @@ async function fixture(operation: (root: string) => Promise<void>) {
   await fs.mkdir(path.join(root, ".git"));
   await fs.writeFile(
     path.join(root, "ast-mcp.toml"),
-    'version = 2\n[formatting]\nenabled = false\n[[paths]]\nid = "fixture"\npath = "."\npolicies = { read = "allow", write = "allow", delete = "allow" }\n',
+    'version = 2\n[[paths]]\nid = "fixture"\npath = "."\npolicies = { read = "allow", write = "allow", delete = "allow" }\n',
   );
   try {
     await withConfig(hermeticConfig(root), () => operation(root));
@@ -25,14 +24,19 @@ async function fixture(operation: (root: string) => Promise<void>) {
   }
 }
 
-test("write preflight reports formatter failure and incomplete owned-parent cleanup", async () => {
+test("write preflight reports parent-creation failure and incomplete owned-parent cleanup", async () => {
   await fixture(async (root) => {
     const parent = path.join(root, "new");
-    const target = path.join(parent, "file.txt");
+    const deep = path.join(parent, "deep");
+    const target = path.join(deep, "file.txt");
     const originalRemove = fs.rmdir;
-    const format = spyOn(formatting, "formatContent").mockRejectedValue(
-      new Error("formatter failure"),
-    );
+    const originalMkdir = fs.mkdir;
+    const mkdir = spyOn(fs, "mkdir").mockImplementation((async (
+      ...args: Parameters<typeof fs.mkdir>
+    ) => {
+      if (String(args[0]) === deep) throw new Error("preflight failure");
+      return originalMkdir(...args);
+    }) as typeof fs.mkdir);
     const remove = spyOn(fs, "rmdir").mockImplementation(async (...args) => {
       if (String(args[0]) === parent)
         throw Object.assign(new Error("cleanup denied"), { code: "EACCES" });
@@ -52,11 +56,11 @@ test("write preflight reports formatter failure and incomplete owned-parent clea
         details: { affectedPaths: [parent] },
       });
       expect((failure as AggregateError).errors[0]).toMatchObject({
-        message: "formatter failure",
+        message: "preflight failure",
       });
       expect(await fs.readdir(parent)).toEqual([]);
     } finally {
-      format.mockRestore();
+      mkdir.mockRestore();
       remove.mockRestore();
     }
   });

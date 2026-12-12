@@ -4,7 +4,6 @@ import os from "node:os";
 import path from "node:path";
 
 import { writeFilesSafely } from "../../src/patch/engine";
-import * as formatting from "../../src/runtime/format";
 import {
   ensureParentDirectories,
   removeCreatedDirectories,
@@ -184,22 +183,6 @@ test("write batch rollback cleans the original ownership ledger", async () => {
     expect(await exists(path.join(root, "other"))).toBe(false);
   } finally {
     rename.mockRestore();
-  }
-});
-
-test("formatter failure removes parents created during write preflight", async () => {
-  const root = await temporaryRoot();
-  const target = path.join(root, "new/deep/a.txt");
-  const format = spyOn(formatting, "formatContent").mockRejectedValue(
-    new Error("formatter failed"),
-  );
-  try {
-    await expect(
-      writeFilesSafely({ [target]: { content: "text" } }),
-    ).rejects.toThrow("formatter failed");
-    expect(await exists(path.join(root, "new"))).toBe(false);
-  } finally {
-    format.mockRestore();
   }
 });
 

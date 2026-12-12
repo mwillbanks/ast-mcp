@@ -46,7 +46,7 @@ async function fixture(
   await mkdir(path.join(root, ".git"));
   await writeFile(
     path.join(root, "ast-mcp.toml"),
-    'version = 2\n[formatting]\nenabled = false\n[[paths]]\nid = "workspace"\npath = "."\npolicies = { read = "allow", write = "allow", delete = "allow" }\n',
+    'version = 2\n[[paths]]\nid = "workspace"\npath = "."\npolicies = { read = "allow", write = "allow", delete = "allow" }\n',
   );
   await Promise.all(files.map((file) => writeFile(file, source)));
   try {

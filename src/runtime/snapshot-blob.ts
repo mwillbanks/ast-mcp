@@ -63,6 +63,15 @@ export async function closeSnapshotHandles(
     throw new AggregateError(errors, "Snapshot descriptor cleanup failed");
 }
 
+/** Swallow a secondary cleanup/journal failure; the primary outcome already decided. */
+export async function ignoreFailure(
+  operation: Promise<unknown>,
+): Promise<void> {
+  try {
+    await operation;
+  } catch {}
+}
+
 async function cleanupSnapshot(
   primary: unknown[],
   actions: Array<() => Promise<unknown>>,

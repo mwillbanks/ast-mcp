@@ -30,7 +30,6 @@ import {
   withApprovalContext,
 } from "../../src/runtime/approval";
 import { renameFilesSafely } from "../../src/runtime/file-rename";
-import { formatContent } from "../../src/runtime/format";
 import { sha256, sha256File } from "../../src/runtime/hash";
 import {
   assertPolicy,
@@ -745,86 +744,6 @@ test("migrated external roots reach the v2 policy engine", async () => {
   ).rejects.toMatchObject({ code: "approval_required" });
 });
 
-test("v2 formatting supports selective stdout and adjacent in-place staging", async () => {
-  const root = await project("ast-mcp-v2-format-");
-  const configFile = path.join(root, "ast-mcp.toml");
-  const bun = process.execPath.replaceAll("\\", "\\\\");
-  const stdoutScript =
-    "process.stdout.write((await Bun.stdin.text()).toUpperCase())";
-  const inPlaceScript =
-    "const file=process.argv[1]; await Bun.write(file,(await Bun.file(file).text())+'!')";
-  await writeFile(
-    configFile,
-    [
-      "version = 2",
-      "[formatting]",
-      "enabled = true",
-      'fallback = "preserve"',
-      "[[formatting.formatters]]",
-      'id = "upper"',
-      "enabled = true",
-      'extensions = [".txt"]',
-      `command = "${bun}"`,
-      `args = ["-e", ${JSON.stringify(stdoutScript)}]`,
-      'mode = "stdout"',
-      "[[formatting.formatters]]",
-      'id = "staged"',
-      "enabled = true",
-      'extensions = [".md"]',
-      `command = "${bun}"`,
-      `args = ["-e", ${JSON.stringify(inPlaceScript)}, "{file}"]`,
-      'mode = "in_place"',
-      "[[formatting.formatters]]",
-      'id = "failing-stage"',
-      "enabled = true",
-      'extensions = [".fail"]',
-      `command = "${bun}"`,
-      `args = ["-e", "process.exit(7)", "{file}"]`,
-      'mode = "in_place"',
-      "",
-    ].join("\n"),
-  );
-  const options = {
-    cwd: root,
-    env: {
-      APPDATA: path.join(root, "xdg"),
-      XDG_CONFIG_HOME: path.join(root, "xdg"),
-    },
-  };
-  expect(
-    await withConfig(options, () =>
-      formatContent(path.join(root, "a.txt"), "hello"),
-    ),
-  ).toBe("HELLO");
-  expect(
-    await withConfig(options, () =>
-      formatContent(path.join(root, "a.md"), "hello"),
-    ),
-  ).toBe("hello!");
-  expect(
-    await withConfig(options, () =>
-      formatContent(path.join(root, "a.yaml"), "hello"),
-    ),
-  ).toBe("hello");
-
-  const nested = path.join(root, "nested/missing/value.md");
-  await withConfig(options, () =>
-    writeFileSafely({ content: "hello", filePath: nested }),
-  );
-  expect(await readFile(nested, "utf8")).toBe("hello!");
-
-  const fallbackParent = path.join(root, "failed/missing");
-  const fallbackTarget = path.join(fallbackParent, "value.fail");
-  await withConfig(options, () =>
-    writeFileSafely({ content: "hello", filePath: fallbackTarget }),
-  );
-  expect(await readFile(fallbackTarget, "utf8")).toBe("hello");
-  const stagingFiles = (await readdir(root, { recursive: true })).filter(
-    (entry) => path.basename(entry).startsWith(".ast-mcp-format-"),
-  );
-  expect(stagingFiles).toEqual([]);
-});
-
 test("v2 policy resolves specificity, deny ties, exclusions, and protected config", async () => {
   const root = await project(
     "ast-mcp-v2-policy-",
@@ -1063,7 +982,7 @@ test("resident registry reloads create, invalid change, recovery, and deletion",
     expect(anotherTarget).toBe(initial);
 
     const file = path.join(root, "ast-mcp.toml");
-    await writeFile(file, 'version = 2\n[formatting]\nfallback = "preserve"\n');
+    await writeFile(file, "version = 2\n[safety]\nrequire_hash = false\n");
     await Bun.sleep(60);
     const createdSnapshot = await registry.snapshot(options);
     expect(createdSnapshot.healthy).toBeTrue();
@@ -1082,9 +1001,9 @@ test("resident registry reloads create, invalid change, recovery, and deletion",
     expect(afterReconcile.error).toBe(unhealthy.error);
     await expect(registry.get(options)).rejects.toThrow("Unrecognized key");
 
-    await writeFile(file, 'version = 2\n[formatting]\nfallback = "reject"\n');
+    await writeFile(file, "version = 2\n[safety]\nrequire_hash = true\n");
     await Bun.sleep(60);
-    expect((await registry.get(options)).formatting.fallback).toBe("reject");
+    expect((await registry.get(options)).safety.requireHash).toBeTrue();
 
     await rm(file);
     await Bun.sleep(60);

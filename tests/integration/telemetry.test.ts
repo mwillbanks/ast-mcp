@@ -23,7 +23,6 @@ import {
   applyConfigCore,
   applyConfigPaths,
 } from "../../src/runtime/config-write";
-import { FormatterError } from "../../src/runtime/format";
 import { verifyExpectedHash } from "../../src/runtime/policy";
 import {
   installProcessFailureHandlers,
@@ -170,16 +169,24 @@ test("config_core persists opt-out while preserving adjacent sections and global
   expect((await resolveConfig(options)).telemetry.enabled).toBe(false);
 });
 
-test("actual approval, formatter, stale hash, Aider, and workspace conflicts remain operational", async () => {
+test("actual approval, stale hash, Aider, and workspace conflicts remain operational", async () => {
+  const coded = (code: string) =>
+    Object.assign(new Error(code), {
+      code,
+      retryable: false,
+      suggestedNextCall: "config_status",
+    });
   const errors: unknown[] = [
-    new FormatterError("formatter_unavailable", "/private/executable"),
-    new FormatterError("formatter_rejected", "source content"),
-    new FormatterError("formatter_cleanup_failed", "private stage"),
+    coded("formatter_unavailable"),
+    coded("formatter_rejected"),
+    coded("formatter_cleanup_failed"),
     new WorkspaceError("workspace_read_only", "private revision"),
     new InputRequiredSignal(inputRequired({ requestState: "approval" })),
   ];
-  expect((errors[0] as FormatterError).retryable).toBe(false);
-  expect((errors[0] as FormatterError).suggestedNextCall).toBe("config_status");
+  expect((errors[0] as { retryable: boolean }).retryable).toBe(false);
+  expect((errors[0] as { suggestedNextCall: string }).suggestedNextCall).toBe(
+    "config_status",
+  );
   try {
     verifyExpectedHash("private", "actual");
   } catch (error) {

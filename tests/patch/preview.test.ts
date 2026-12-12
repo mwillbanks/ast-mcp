@@ -81,48 +81,17 @@ function formatStages(folder: string) {
   );
 }
 
-test("file_patch preview skips formatters until commit", async () => {
+test("file_patch preview commits the previewed candidate unchanged", async () => {
   const folder = await realpath(
     await mkdtemp(path.join(os.tmpdir(), "ast-mcp-preview-format-")),
   );
   process.env.AST_MCP_ROOTS = folder;
   process.env.AST_MCP_ALLOW_EXTERNAL_ROOTS = "1";
   await mkdir(path.join(folder, ".git"));
-  const bun = process.execPath.replaceAll("\\", "\\\\");
-  const stdoutScript =
-    "process.stdout.write((await Bun.stdin.text()).toUpperCase())";
-  const inPlaceScript =
-    "const file=process.argv[1]; await Bun.write(file,(await Bun.file(file).text())+'!')";
-  const tsScript =
-    'process.stdout.write((await Bun.stdin.text()) + "// formatted\\n")';
   await writeFile(
     path.join(folder, "ast-mcp.toml"),
     [
       "version = 2",
-      "[formatting]",
-      "enabled = true",
-      'fallback = "preserve"',
-      "[[formatting.formatters]]",
-      'id = "upper"',
-      "enabled = true",
-      'extensions = [".txt"]',
-      `command = "${bun}"`,
-      `args = ["-e", ${JSON.stringify(stdoutScript)}]`,
-      'mode = "stdout"',
-      "[[formatting.formatters]]",
-      'id = "staged"',
-      "enabled = true",
-      'extensions = [".md"]',
-      `command = "${bun}"`,
-      `args = ["-e", ${JSON.stringify(inPlaceScript)}, "{file}"]`,
-      'mode = "in_place"',
-      "[[formatting.formatters]]",
-      'id = "ts-mark"',
-      "enabled = true",
-      'extensions = [".ts"]',
-      `command = "${bun}"`,
-      `args = ["-e", ${JSON.stringify(tsScript)}]`,
-      'mode = "stdout"',
       "[[paths]]",
       'id = "workspace"',
       'path = "."',
@@ -178,9 +147,9 @@ test("file_patch preview skips formatters until commit", async () => {
       const committedResult = (
         committed.files as Record<string, Record<string, unknown>>
       )[notes];
-      expect(await readFile(notes, "utf8")).toBe("HI WORLD\n");
-      expect(committedResult.sha256).toBe(sha256("HI WORLD\n"));
-      expect(committedResult.sha256).not.toBe(result.sha256);
+      expect(await readFile(notes, "utf8")).toBe("hi world\n");
+      expect(committedResult.sha256).toBe(sha256("hi world\n"));
+      expect(committedResult.sha256).toBe(result.sha256);
       expect(committedResult.receiptCommitted).toBeTrue();
 
       const markdown = path.join(folder, "notes.md");
@@ -210,7 +179,7 @@ test("file_patch preview skips formatters until commit", async () => {
           patchStrategy: "aider_block",
         },
       });
-      expect(await readFile(markdown, "utf8")).toBe("beta\n!");
+      expect(await readFile(markdown, "utf8")).toBe("beta\n");
       expect(await formatStages(folder)).toEqual([]);
 
       const source = path.join(folder, "value.ts");
@@ -240,7 +209,9 @@ test("file_patch preview skips formatters until commit", async () => {
           patchStrategy: "ast",
         },
       });
-      expect(await readFile(source, "utf8")).toContain("// formatted");
+      expect(await readFile(source, "utf8")).toBe(
+        "const value = 2\nconst other=2;\n",
+      );
       expect(await formatStages(folder)).toEqual([]);
     });
   } finally {

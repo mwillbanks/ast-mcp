@@ -27,9 +27,6 @@ async function configuredRoot(prefix: string): Promise<string> {
     path.join(root, "ast-mcp.toml"),
     [
       "version = 2",
-      "[formatting]",
-      "enabled = false",
-      'fallback = "preserve"',
       "[[paths]]",
       'id = "workspace"',
       'path = "."',
@@ -369,85 +366,6 @@ test("batch preflight cleans preview receipts when a later entry fails", async (
         }),
       ),
     ).rejects.toThrow("Stale file context");
-  } finally {
-    await rm(root, { force: true, recursive: true });
-  }
-});
-
-test("patch and write batches roll back earlier commits after a commit-time source change", async () => {
-  const root = await configuredRoot("ast-mcp-batch-rollback-");
-  const first = path.join(root, "first.txt");
-  const blocked = path.join(root, "blocked");
-  const second = path.join(blocked, "second.deny");
-  const created = path.join(root, "created.txt");
-  await mkdir(blocked);
-  await writeFile(first, "first-before\n");
-  await writeFile(second, "second-before\n");
-  const firstMode = (await stat(first)).mode & 0o777;
-  const formatter = path.join(root, "formatter.mjs");
-  await writeFile(
-    formatter,
-    'let input = ""; for await (const chunk of process.stdin) input += chunk; await Bun.write(process.argv[2], input); process.stdout.write(input);',
-  );
-  await writeFile(
-    path.join(root, "ast-mcp.toml"),
-    [
-      "version = 2",
-      "[formatting]",
-      "enabled = true",
-      'fallback = "preserve"',
-      "[[formatting.formatters]]",
-      'id = "change-source-after-lock"',
-      "enabled = true",
-      'extensions = [".deny"]',
-      `command = ${JSON.stringify(process.execPath)}`,
-      `args = ${JSON.stringify([formatter, "{source_file}"])}`,
-      'mode = "stdout"',
-      "[[paths]]",
-      'id = "workspace"',
-      'path = "."',
-      'policies = { read = "allow", write = "allow", delete = "allow" }',
-      "",
-    ].join("\n"),
-  );
-  try {
-    await expect(
-      withConfig(hermeticConfig(root), () =>
-        patchFiles({
-          [first]: {
-            aiderBlocks: [{ replace: "first-after", search: "first-before" }],
-            expectedSha256: sha256("first-before\n"),
-            patchStrategy: "aider_block",
-          },
-          [second]: {
-            aiderBlocks: [{ replace: "second-after", search: "second-before" }],
-            expectedSha256: sha256("second-before\n"),
-            patchStrategy: "aider_block",
-          },
-        }),
-      ),
-    ).rejects.toThrow("Stale file context");
-    expect(await readFile(first, "utf8")).toBe("first-before\n");
-    expect((await stat(first)).mode & 0o777).toBe(firstMode);
-
-    await writeFile(second, "second-before\n");
-    await expect(
-      withConfig(hermeticConfig(root), () =>
-        writeFilesSafely({
-          [created]: { content: "created\n" },
-          [second]: {
-            content: "second-written\n",
-            expectedSha256: sha256("second-before\n"),
-          },
-        }),
-      ),
-    ).rejects.toThrow("Stale file context");
-    expect(
-      await stat(created).then(
-        () => true,
-        () => false,
-      ),
-    ).toBeFalse();
   } finally {
     await rm(root, { force: true, recursive: true });
   }

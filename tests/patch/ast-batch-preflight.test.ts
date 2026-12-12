@@ -27,9 +27,6 @@ test("AST batch preflight preserves bounded match locations before commit", asyn
     path.join(root, "ast-mcp.toml"),
     [
       "version = 2",
-      "[formatting]",
-      "enabled = false",
-      'fallback = "preserve"',
       "[[paths]]",
       'id = "workspace"',
       'path = "."',
