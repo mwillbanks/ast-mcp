@@ -1,5 +1,3 @@
-import { randomUUID } from "node:crypto";
-
 import {
   McpServer,
   SUPPORTED_PROTOCOL_VERSIONS,
@@ -37,10 +35,6 @@ export interface ServerOptions {
   telemetry?: Telemetry;
   transport?: "stdio" | "http" | "unknown";
 }
-
-// Request-scoped (modern HTTP) servers are created per request; their preview
-// receipts bind to this stable identity instead of the ephemeral server.
-const REQUEST_SCOPED_RECEIPT_SERVER_ID = randomUUID();
 
 export function createServer(
   intelligenceOptions: IntelligenceRuntimeOptions = {},
@@ -122,8 +116,6 @@ export function createServer(
 
   if (options.receiptServerId)
     setReceiptServerId(server, options.receiptServerId);
-  else if (execution.requestScoped)
-    setReceiptServerId(server, REQUEST_SCOPED_RECEIPT_SERVER_ID);
   const telemetry = options.telemetry ?? new Telemetry(telemetryOptions);
   const intelligence =
     options.intelligence ?? createIntelligenceToolService(intelligenceOptions);
