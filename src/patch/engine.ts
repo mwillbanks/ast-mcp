@@ -33,6 +33,7 @@ import {
   resultingFileChattr,
   validateFileChattr,
 } from "../runtime/attributes";
+import { displayPath } from "../runtime/display-path";
 import {
   type FileCapabilities,
   inspectFileCapabilities,
@@ -77,6 +78,13 @@ import {
 } from "./strategy";
 
 const patchSignals = new AsyncLocalStorage<AbortSignal | undefined>();
+
+function displayFor(resolved: string, fallback: string = resolved): string {
+  const workspace = currentWorkspace();
+  return workspace
+    ? displayPath(workspace.checkoutRoot, resolved, workspace.checkoutRoot)
+    : fallback;
+}
 
 async function readText(filePath: string): Promise<string> {
   const { content: bytes } = await readFileSnapshot(
@@ -825,12 +833,12 @@ async function patchPreview(
   return {
     changed: candidate !== context.original,
     ...patchChanges(
-      context.filePath,
+      displayFor(context.filePath),
       context.original,
       candidate,
       context.request.diff,
     ),
-    filePath: context.filePath,
+    filePath: displayFor(context.filePath),
     matches: metadata.matches,
     matchMethods: metadata.matchMethods,
     operations: metadata.operations,
@@ -899,7 +907,7 @@ async function applyLockedPatch(
   );
   const candidate = formatted.candidate;
   const changes = patchChanges(
-    filePath,
+    displayFor(filePath),
     context.original,
     candidate,
     request.diff,
@@ -916,7 +924,7 @@ async function applyLockedPatch(
   return {
     ...prepared.metadata,
     ...changes,
-    filePath,
+    filePath: displayFor(filePath),
     preview: false,
     sha256: sha256(candidate),
     ...(formatted.sql ? { sql: formatted.sql } : {}),
@@ -992,7 +1000,7 @@ async function preflightPatchBatch(
         ? structuredClone(receipt.sqlDecision)
         : undefined,
       result: {
-        filePath,
+        filePath: displayFor(filePath),
         matches: receipt.metadata.matches,
         matchMethods: receipt.metadata.matchMethods,
         operations: receipt.metadata.operations,
@@ -1017,7 +1025,7 @@ async function preflightPatchBatch(
     sqlDecision: prepared.sql,
     result: {
       ...prepared.metadata,
-      filePath,
+      filePath: displayFor(filePath),
       preview: false,
       sha256: sha256(prepared.candidate),
     },
@@ -1073,7 +1081,7 @@ async function applyPreparedPatch(
     prepared.original === undefined
       ? {}
       : patchChanges(
-          filePath,
+          displayFor(filePath),
           prepared.original,
           candidate,
           prepared.diffRequested,
@@ -1431,7 +1439,7 @@ async function executeReservedFileBatch<T, Prepared>(
           await fence();
         },
       );
-      files[inputPath] = result;
+      files[displayFor(resolvedPath, inputPath)] = result;
       if (mutates(request)) {
         committed.push({ resolvedPath, result });
         if (typeof result.sha256 !== "string")
@@ -1622,7 +1630,9 @@ export async function tryPatchWithoutAdmission(
                     },
                   );
                   receiptState.completed = true;
-                  return { files: { [inputPath]: result } };
+                  return {
+                    files: { [displayFor(filePath, inputPath)]: result },
+                  };
                 },
               );
             },
@@ -1688,7 +1698,7 @@ async function writeFileResolved(
     chattr: committed.chattr,
     created: !candidate.existing,
     createdDirectories: committed.createdDirectories,
-    filePath: args.filePath,
+    filePath: displayFor(args.filePath),
     sha256: committed.sha256,
   };
 }

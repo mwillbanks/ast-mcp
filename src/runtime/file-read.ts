@@ -134,6 +134,13 @@ export type BatchOutcome<T> =
   | { status: "fulfilled"; value: T }
   | { status: "rejected"; error: BatchItemError };
 
+function displayFor(resolved: string): string {
+  const workspace = currentWorkspace();
+  return workspace
+    ? displayPath(workspace.checkoutRoot, resolved, workspace.checkoutRoot)
+    : resolved;
+}
+
 function batchItemError(error: unknown): BatchItemError {
   const record =
     typeof error === "object" && error !== null
@@ -601,14 +608,14 @@ async function hashFileSafely(filePath: string, signal: AbortSignal) {
   const bytes = await readWorkspaceRevisionBytes(resolved, signal);
   if (bytes)
     return {
-      filePath: resolved,
+      filePath: displayFor(resolved),
       sha256: sha256(bytes),
       size: bytes.byteLength,
     };
   const metadata = await stat(resolved);
   if (!metadata.isFile()) throw new Error(`Not a regular file: ${filePath}`);
   return {
-    filePath: resolved,
+    filePath: displayFor(resolved),
     sha256: await sha256File(resolved, signal),
     size: metadata.size,
   };
@@ -627,9 +634,10 @@ export async function inspectWorkspaceFileCapabilitiesSafely(
         signal.throwIfAborted();
         const historical = await readWorkspaceRevisionBytes(resolved, signal);
         signal.throwIfAborted();
-        return historical
-          ? historicalCapabilities(resolved, historical)
-          : inspectFileCapabilities(resolved, undefined, signal, parse);
+        const capabilities = historical
+          ? await historicalCapabilities(resolved, historical)
+          : await inspectFileCapabilities(resolved, undefined, signal, parse);
+        return { ...capabilities, filePath: displayFor(resolved) };
       },
       signal,
     ),
@@ -901,6 +909,10 @@ async function readFileWithSignal(
             parse,
           );
   signal.throwIfAborted();
+  const displayFilePath = displayFor(resolved);
+  const emitCapabilities = capabilities
+    ? { ...capabilities, filePath: displayFilePath }
+    : undefined;
   if (
     capabilities &&
     !matchPlan &&
@@ -915,13 +927,14 @@ async function readFileWithSignal(
       ? resolveReadMode(requestedMode, capabilities)
       : "text";
   if (capabilities)
-    assertReadMode(resolved, requestedMode, resolvedMode, capabilities);
+    assertReadMode(
+      resolved,
+      requestedMode,
+      resolvedMode,
+      emitCapabilities ?? capabilities,
+    );
   else
     assertTextModeEnabled(resolved, (await currentConfig()).files.read.modes);
-  const workspace = currentWorkspace();
-  const displayFilePath = workspace
-    ? displayPath(workspace.checkoutRoot, resolved, workspace.checkoutRoot)
-    : resolved;
   if (resolvedMode === "ast" && capabilities) {
     const digest = historicalBytes
       ? sha256(historicalBytes)
@@ -939,7 +952,9 @@ async function readFileWithSignal(
     );
     return {
       ast,
-      ...(includeCapabilities ? { capabilities } : {}),
+      ...(includeCapabilities
+        ? { capabilities: emitCapabilities ?? capabilities }
+        : {}),
       content: JSON.stringify(ast),
       filePath: displayFilePath,
       hasMore: false,
@@ -984,7 +999,9 @@ async function readFileWithSignal(
         );
     return {
       ...matchSlice,
-      ...(includeCapabilities && capabilities ? { capabilities } : {}),
+      ...(includeCapabilities && capabilities
+        ? { capabilities: emitCapabilities }
+        : {}),
       filePath: displayFilePath,
       requestedMode,
       resolvedMode,
@@ -1004,7 +1021,9 @@ async function readFileWithSignal(
     : await readLineRange(resolved, size, lines, maxBytes, signal);
   return {
     ...slice,
-    ...(includeCapabilities && capabilities ? { capabilities } : {}),
+    ...(includeCapabilities && capabilities
+      ? { capabilities: emitCapabilities }
+      : {}),
     filePath: displayFilePath,
     requestedMode,
     resolvedMode,

@@ -85,9 +85,9 @@ test.skipIf(unsupported)(
             const preview = await patchFiles({
               [file]: { ...candidate, preview: true },
             });
-            const result = (
-              preview.files as Record<string, Record<string, unknown>>
-            )[file]!;
+            const result = Object.values(
+              preview.files as Record<string, Record<string, unknown>>,
+            )[0]!;
             expect(result.previewReceipt).toBeString();
             const receipt = {
               expectedSha256: sha256(original),
@@ -145,7 +145,10 @@ test.skipIf(unsupported)(
             );
             expect(committed).toMatchObject({
               files: {
-                [file]: { receiptCommitted: true, sha256: sha256(updated) },
+                "source.ts": {
+                  receiptCommitted: true,
+                  sha256: sha256(updated),
+                },
               },
             });
             expect(await readFile(file, "utf8")).toBe(updated);

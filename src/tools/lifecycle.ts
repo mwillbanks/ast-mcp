@@ -31,6 +31,7 @@ import {
   readFileChattrSnapshot,
   FileChattrSnapshots,
 } from "../runtime/attributes";
+import { displayPath } from "../runtime/display-path";
 import { deleteFilesSafely } from "../runtime/file-delete";
 import { renameFilesSafely } from "../runtime/file-rename";
 import { withFileLocks } from "../runtime/locks";
@@ -166,7 +167,15 @@ export default function registerLifecycleTools(
                             filePath,
                             sha256: snapshot.sha256,
                           });
-                          files[filePath] = {
+                          files[
+                            workspace
+                              ? displayPath(
+                                  workspace.checkoutRoot,
+                                  filePath,
+                                  workspace.checkoutRoot,
+                                )
+                              : filePath
+                          ] = {
                             chattr: await applyFileChattr(
                               filePath,
                               request.chattr as FileChattr,
