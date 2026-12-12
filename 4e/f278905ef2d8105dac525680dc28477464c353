@@ -1,0 +1,16 @@
+src/runtime/display-path.ts
+  h_0d88d2d82561a7 29,39
+tests/tools/display-path.test.ts
+  h_0d88d2d82561a7 3,22-29
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "4ef278905ef2d8105dac525680dc28477464c353",
+  "prompts": {},
+  "humans": {
+    "h_0d88d2d82561a7": {
+      "author": "Mike Willbanks <me@mike.engineer>"
+    }
+  }
+}
