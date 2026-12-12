@@ -17,6 +17,7 @@ import {
   withWorkspaceContext,
   type WorkspaceHandle,
 } from "../../src/intelligence/workspace/context.ts";
+import { displayPath } from "../../src/runtime/display-path.ts";
 import { deleteFilesSafely } from "../../src/runtime/file-delete.ts";
 import {
   hashFilesSafely,
@@ -284,12 +285,17 @@ async function invokeHashTool(
   if (result.isError) throw new Error(JSON.stringify(result));
   const outcome = result.structuredContent?.data?.files?.[0];
   const file = outcome?.status === "fulfilled" ? outcome.value : undefined;
+  // Under a selected workspace, filePath fields emit displayPath; without
+  // one they keep the resolved absolute path.
+  const expectedFilePath = workspace
+    ? displayPath(path.dirname(filePath), filePath, path.dirname(filePath))
+    : filePath.split(path.sep).join("/");
   if (
     !result.structuredContent?.ok ||
     !file ||
     file.sha256 !== expected ||
     file.size !== bytes ||
-    file.filePath !== filePath
+    file.filePath !== expectedFilePath
   )
     throw new Error("tool_hash_contract_mismatch");
   JSON.parse(JSON.stringify(result));

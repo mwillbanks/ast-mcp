@@ -304,7 +304,10 @@ async function runFixture(root: string, mode: FixtureMode): Promise<void> {
         },
       }),
     );
-    const previewReceipt = files[source]?.previewReceipt;
+    // Write-side batch results key by displayPath under a selected workspace.
+    const previewReceipt =
+      files[path.relative(checkout, source).split(path.sep).join("/")]
+        ?.previewReceipt;
     expect(previewReceipt).toBeDefined();
     expect(await readFile(source, "utf8")).toBe(previous + "\n");
     expect(await deferredRefresh.readRefreshState(transactionPath)).toEqual(
