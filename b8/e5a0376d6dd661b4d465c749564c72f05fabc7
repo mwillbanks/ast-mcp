@@ -1,0 +1,16 @@
+scripts/benchmark/benchmark-file-operations.ts
+  h_0d88d2d82561a7 20,288-292,298
+tests/integration/experimental-deferred-refresh-mcp.test.ts
+  h_0d88d2d82561a7 307-310
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "b8e5a0376d6dd661b4d465c749564c72f05fabc7",
+  "prompts": {},
+  "humans": {
+    "h_0d88d2d82561a7": {
+      "author": "Mike Willbanks <me@mike.engineer>"
+    }
+  }
+}
