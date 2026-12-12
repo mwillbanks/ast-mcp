@@ -350,6 +350,23 @@ async function normalizeLayer(
   };
 }
 
+// Removed keys (formatting, dependencies.dprint_binary) are stripped
+// silently so pre-removal configs still load; everything else stays strict.
+function stripRemovedKeys(parsed: unknown): void {
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return;
+  const record = parsed as Record<string, unknown>;
+  delete record.formatting;
+  const dependencies = record.dependencies;
+  if (
+    dependencies &&
+    typeof dependencies === "object" &&
+    !Array.isArray(dependencies)
+  ) {
+    delete (dependencies as Record<string, unknown>).dprint_binary;
+    if (Object.keys(dependencies).length === 0) delete record.dependencies;
+  }
+}
+
 function parseLayerValue(filePath: string, source: string): AstMcpFileConfig {
   let parsed: unknown;
   try {
@@ -359,6 +376,7 @@ function parseLayerValue(filePath: string, source: string): AstMcpFileConfig {
       `${filePath}: invalid TOML: ${error instanceof Error ? error.message : String(error)}`,
     );
   }
+  stripRemovedKeys(parsed);
   const version =
     parsed &&
     typeof parsed === "object" &&

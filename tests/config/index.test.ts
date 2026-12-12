@@ -171,23 +171,21 @@ test("resolves defaults and platform global paths", async () => {
   ).toBe(path.join(root, "home", "AppData/Roaming/ast-mcp/ast-mcp.toml"));
 });
 
-test("configs with removed formatting settings fail validation loudly", async () => {
+test("configs with removed formatting settings load with keys stripped", async () => {
   const root = await project("ast-mcp-config-removed-formatting-");
   await writeFile(
     path.join(root, "ast-mcp.toml"),
     'version = 2\n[formatting]\nenabled = true\nfallback = "dprint"\n',
   );
-  await expect(resolveConfig({ cwd: root, env: {} })).rejects.toThrow(
-    "formatting",
-  );
+  const formatting = await resolveConfig({ cwd: root, env: {} });
+  expect("formatting" in formatting).toBeFalse();
   clearConfigCache();
   await writeFile(
     path.join(root, "ast-mcp.toml"),
     'version = 2\n[dependencies]\ndprint_binary = "./bin/dprint"\n',
   );
-  await expect(resolveConfig({ cwd: root, env: {} })).rejects.toThrow(
-    "dependencies",
-  );
+  const dependencies = await resolveConfig({ cwd: root, env: {} });
+  expect("dependencies" in dependencies).toBeFalse();
 });
 
 test("identical multi-root policies resolve and differing policies conflict", async () => {
@@ -434,6 +432,46 @@ test("reports malformed TOML, unknown keys, and invalid environment values", asy
   );
   await expect(resolveConfig({ cwd: root, env: {} })).rejects.toThrow(
     "cannot be both allowed and blocked",
+  );
+});
+
+test("strips removed formatting keys at load but still rejects other unknown keys", async () => {
+  const root = await project("ast-mcp-config-removed-keys-");
+  const file = path.join(root, "ast-mcp.toml");
+  await writeFile(
+    file,
+    [
+      "version = 2",
+      "[formatting]",
+      "enabled = false",
+      "[dependencies]",
+      'dprint_binary = "/usr/bin/dprint"',
+      "[telemetry]",
+      "enabled = false",
+      "",
+    ].join("\n"),
+  );
+  const config = await resolveConfig({ cwd: root, env: {} });
+  expect(config.telemetry.enabled).toBeFalse();
+  expect(config.provenance["telemetry.enabled"]).toBe("project");
+  expect("formatting" in config).toBeFalse();
+
+  clearConfigCache();
+  await writeFile(
+    file,
+    [
+      "version = 2",
+      "[formatting]",
+      "enabled = false",
+      "[dependencies]",
+      'dprint_binary = "/usr/bin/dprint"',
+      "[bogus]",
+      "key = true",
+      "",
+    ].join("\n"),
+  );
+  await expect(resolveConfig({ cwd: root, env: {} })).rejects.toThrow(
+    'Unrecognized key: "bogus"',
   );
 });
 
