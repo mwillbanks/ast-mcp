@@ -6,9 +6,9 @@
 - Make `file_read` lean by default: capabilities are included only when `includeCapabilities` is true; every result still carries the streaming whole-file SHA-256. Available since NEXT_RELEASE.
 - Add `file_read` match-lines reads: `match` returns matching lines with optional context and a `matches` array (`{line, column, text}`), with zero matches returning empty `matches` instead of an error. Available since NEXT_RELEASE.
 - Return one settled outcome per request for `file_read`, `file_capabilities`, and `file_hash` (`{status:'fulfilled',value}` or `{status:'rejected',error:{message,code?,suggestedNextCall?}}`), so one bad file never loses sibling results. Available since NEXT_RELEASE.
-- Page truncated or windowed scans with a `scan.continuation` cursor (`{cursor, remaining}`) instead of re-scanning from zero. Available since NEXT_RELEASE.
+- Supporting scans can carry a `scan.continuation` cursor (`{cursor, remaining}`) when truncated or windowed, instead of re-scanning from zero. Available since NEXT_RELEASE.
 - Surface a best-effort index summary on `workspace_open` (`workspace.index`) without blocking the open, kicking a background refresh when stale or pending. Available since NEXT_RELEASE.
-- Emit repo-relative result paths when a workspace or root is known, with no `../` segments. Available since NEXT_RELEASE.
+- Emit repo-relative scan and intelligence result paths when a workspace or root is known, with no `../` segments. `file_hash` still returns resolved paths. Available since NEXT_RELEASE.
 
 ## 0.9.3
 

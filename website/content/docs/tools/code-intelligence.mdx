@@ -52,4 +52,4 @@ Bulk scans return available results when source-size, aggregate source-byte, or 
 
 When a scan is windowed or truncated, its coverage can carry a `continuation` (`{cursor, remaining}`); pass that opaque cursor back as `cursor` to page the remainder instead of re-scanning from zero. Available since NEXT_RELEASE. `text_search` scans line by line without AST parsing and reports oversized and binary files under scan omitted paths by reason instead of failing the call; its `total` counts only the items returned by that call.
 
-An oversized exact-file request still returns a typed error. Mutation reference verification remains strict and does not treat partial intelligence as proof of safety.
+An oversized exact-file request returns partial data with omitted accounting instead of failing. Mutation reference verification remains strict, returns typed errors, and does not treat partial intelligence as proof of safety.

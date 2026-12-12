@@ -13,7 +13,7 @@ Opens an absolute checkout or repository directory for this server session and r
 
 **Choose this tool:** Open a checkout before a persistent query, a historical read, or selecting storage.
 
-**Side effects:** Creates a session-local handle. Resolves Git, configuration, and storage; does not build an index.
+**Side effects:** Creates a session-local handle. Resolves Git, configuration, and storage; does not build synchronously; may kick a background refresh when stale or pending.
 
 **Approval:** The checkout must satisfy trusted roots and path policy. Requested access requires host approval.
 

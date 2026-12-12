@@ -19,8 +19,8 @@ Reuse the `sha256` returned by `file_read` directly as `expectedSha256` when pat
 
 ## Continuation paging and index surfacing
 
-Truncated or windowed scans carry a `scan.continuation` cursor (`{cursor, remaining}`) so callers can page the remainder in one follow-up instead of re-scanning from zero. Available since NEXT_RELEASE.
+Supporting scans can carry a `scan.continuation` cursor (`{cursor, remaining}`) when truncated or windowed, so callers can page the remainder instead of re-scanning from zero. Available since NEXT_RELEASE.
 
 `workspace_open` returns a best-effort `workspace.index` summary without blocking on indexing, and kicks a background refresh when the index is stale or pending. Available since NEXT_RELEASE.
 
-Result paths are repo-relative when a workspace or root is known, with no `../` segments. Available since NEXT_RELEASE.
+Scan and intelligence result paths are repo-relative when a workspace or root is known, with no `../` segments. `file_hash` still returns resolved paths. Available since NEXT_RELEASE.
