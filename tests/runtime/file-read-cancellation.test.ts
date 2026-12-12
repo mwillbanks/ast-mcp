@@ -143,7 +143,7 @@ for (const kind of ["read", "capabilities"] as const)
       await expect(operation).rejects.toMatchObject({ code: "timeout" });
       expect(signal.aborted).toBe(true);
       expect(parse).toHaveBeenCalledTimes(1);
-      expect(close).toHaveBeenCalledTimes(1);
+      expect(close).not.toHaveBeenCalled();
     } finally {
       parse.mockRestore();
       close.mockRestore();
