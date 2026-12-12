@@ -236,7 +236,23 @@ export async function executeLeanTasks(
         },
       ],
     });
-    requireData(reply, "file_read match-lines");
+    const matchOutcome = requireData(reply, "file_read match-lines").files[0];
+    if (matchOutcome?.status !== "fulfilled")
+      throw new Error("match-lines-read file_read was not fulfilled");
+    const matchValue = matchOutcome.value;
+    if (!Array.isArray(matchValue.matches) || matchValue.matches.length === 0)
+      throw new Error("match-lines-read returned no matches");
+    const expectedMatches = [
+      { line: 101, column: 1, text: "NEEDLE alpha" },
+      { line: 5001, column: 3, text: "xxNEEDLE yyNEEDLE" },
+      { line: 5001, column: 12, text: "xxNEEDLE yyNEEDLE" },
+    ];
+    if (JSON.stringify(matchValue.matches) !== JSON.stringify(expectedMatches))
+      throw new Error(
+        `match-lines-read matches differ: ${JSON.stringify(matchValue.matches)}`,
+      );
+    if (matchValue.content !== "NEEDLE alpha\nxxNEEDLE yyNEEDLE\n")
+      throw new Error("match-lines-read content differs from expected matches");
     return [reply];
   });
 
@@ -247,7 +263,20 @@ export async function executeLeanTasks(
         mode: "text",
       })),
     });
-    requireData(reply, "file_read batch");
+    const batchFiles = requireData(reply, "file_read batch").files;
+    const statuses = Array.isArray(batchFiles)
+      ? batchFiles.map((entry: any) => entry?.status)
+      : [];
+    const expectedStatuses = [
+      "fulfilled",
+      "rejected",
+      "fulfilled",
+      "fulfilled",
+    ];
+    if (JSON.stringify(statuses) !== JSON.stringify(expectedStatuses))
+      throw new Error(
+        `partial-batch per-item statuses differ: ${JSON.stringify(statuses)}`,
+      );
     return [reply];
   });
 
@@ -268,6 +297,9 @@ export async function executeLeanTasks(
       },
     });
     requireData(patched, "file_patch");
+    const landed = await readFile(fixture.patchFile, "utf8");
+    if (!landed.includes("'after'"))
+      throw new Error(`patch-from-read-sha did not land: ${landed}`);
     return [read, patched];
   });
 
@@ -289,6 +321,7 @@ type Baseline = Record<
 const BASELINE_PATH = path.join(import.meta.dir, "lean-surface-baseline.json");
 
 async function main(): Promise<number> {
+  const updateBaseline = process.argv.includes("--update-baseline");
   const root = await mkdtemp(path.join(os.tmpdir(), "ast-mcp-lean-bench-"));
   const failures: string[] = [];
   try {
@@ -315,11 +348,32 @@ async function main(): Promise<number> {
     ) as Baseline;
 
     let baseline: Partial<Baseline> | undefined;
+    let baselineError: string | undefined;
     try {
-      baseline = JSON.parse(await readFile(BASELINE_PATH, "utf8"));
-    } catch {
+      const parsed = JSON.parse(await readFile(BASELINE_PATH, "utf8"));
+      const tasks = Object.keys(LEAN_CALL_TARGETS) as LeanTaskId[];
+      const valid =
+        parsed &&
+        typeof parsed === "object" &&
+        tasks.every((task) => {
+          const entry = parsed[task];
+          return (
+            entry &&
+            Number.isFinite(entry.calls) &&
+            Number.isFinite(entry.wallMs) &&
+            Number.isFinite(entry.outputBytes)
+          );
+        });
+      if (!valid) throw new Error("baseline has an unexpected shape");
+      baseline = parsed;
+    } catch (error) {
       baseline = undefined;
+      baselineError = error instanceof Error ? error.message : String(error);
     }
+    if (!updateBaseline && !baseline)
+      failures.push(
+        `baseline missing, corrupt, or unreadable (${baselineError}); run with --update-baseline to create it`,
+      );
     for (const task of Object.keys(LEAN_CALL_TARGETS) as LeanTaskId[]) {
       const measured = measurements[task];
       if (measured.calls > LEAN_MAX_CALLS[task])
@@ -336,17 +390,26 @@ async function main(): Promise<number> {
           "broad-symbol-search: continuation used without a truncated first page",
         );
       const prior = baseline?.[task];
-      if (
-        prior &&
-        prior.outputBytes > 0 &&
-        measured.outputBytes > prior.outputBytes * 1.2
-      )
-        failures.push(
-          `${task}: outputBytes ${measured.outputBytes} regressed >20% vs baseline ${prior.outputBytes}`,
-        );
+      if (prior && !updateBaseline) {
+        if (
+          prior.outputBytes > 0 &&
+          measured.outputBytes > prior.outputBytes * 1.2
+        )
+          failures.push(
+            `${task}: outputBytes ${measured.outputBytes} exceeds allowed max ${Math.floor(prior.outputBytes * 1.2)} (1.2x baseline ${prior.outputBytes})`,
+          );
+        if (
+          Number.isFinite(prior.wallMs) &&
+          prior.wallMs > 0 &&
+          measured.wallMs > prior.wallMs * 2
+        )
+          failures.push(
+            `${task}: wallMs ${measured.wallMs} exceeds allowed max ${Math.floor(prior.wallMs * 2)} (2x baseline ${prior.wallMs})`,
+          );
+      }
     }
 
-    if (failures.length === 0)
+    if (updateBaseline && failures.length === 0)
       await writeFile(
         BASELINE_PATH,
         JSON.stringify(measurements, null, 2) + "\n",

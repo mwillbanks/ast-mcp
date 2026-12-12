@@ -107,7 +107,7 @@
     "audit:deps": "bun audit && bun audit --cwd website",
     "build": "bun run scripts/build/build.ts",
     "check": "bun run tools:check && bun run templates:check && bun run prose:check && bun run lint && bun run test",
-    "check:coverage": "bun run tools:check && bun run templates:check && bun run prose:check && bun run lint && bun run test:coverage",
+    "check:coverage": "bun run tools:check && bun run templates:check && bun run prose:check && bun run lint && bun run test:coverage && bun run lean:measure",
     "dev": "bun run --watch src/index.ts",
     "dev:http": "bun run --watch src/http/entry.ts",
     "evals:check": "bun run templates/skills/ast-mcp/evals/validate.ts",
