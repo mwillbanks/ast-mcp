@@ -1,0 +1,14 @@
+tests/config/index.test.ts
+  h_0d88d2d82561a7 400
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "d816132e658f85fad2b1117f000a4464ecd6aec4",
+  "prompts": {},
+  "humans": {
+    "h_0d88d2d82561a7": {
+      "author": "Mike Willbanks <me@mike.engineer>"
+    }
+  }
+}
