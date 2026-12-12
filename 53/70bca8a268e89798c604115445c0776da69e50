@@ -1,0 +1,14 @@
+tests/tools/configured-revision-guard.test.ts
+  h_0d88d2d82561a7 1,10,108-137
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "5370bca8a268e89798c604115445c0776da69e50",
+  "prompts": {},
+  "humans": {
+    "h_0d88d2d82561a7": {
+      "author": "Mike Willbanks <me@mike.engineer>"
+    }
+  }
+}
