@@ -1,0 +1,18 @@
+src/tools/configured.ts
+  h_0d88d2d82561a7 117,122-150,153-156,174,179,181-186
+src/tools/files.ts
+  h_0d88d2d82561a7 90-93,129,165,201
+tests/tools/files.test.ts
+  h_0d88d2d82561a7 12-16,142-163,218-221,223-225,381-459
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "daf700f48e88e0add9dffaa43dcdac39c255a465",
+  "prompts": {},
+  "humans": {
+    "h_0d88d2d82561a7": {
+      "author": "Mike Willbanks <me@mike.engineer>"
+    }
+  }
+}
