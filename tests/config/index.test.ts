@@ -397,7 +397,7 @@ test("globalTelemetryEnabled picks up config file changes by mtime", async () =>
   expect(await globalTelemetryEnabled(options)).toBeFalse();
   expect(await globalTelemetryEnabled(options)).toBeFalse();
   await writeFile(global, "version = 2\n[telemetry]\nenabled = true\n");
-  const later = new Date(Date.now() + 10_000);
+  const later = new Date("2035-01-01T00:00:00.000Z");
   await utimes(global, later, later);
   expect(await globalTelemetryEnabled(options)).toBeTrue();
 });
