@@ -1,0 +1,16 @@
+src/tools/text-search.ts
+  h_0d88d2d82561a7 11-12,54-57,60-68,77-101,104-123,125-127,131-140,144-146,167-173,200-209,319-323,329-333,337-341
+tests/tools/text-search.test.ts
+  h_0d88d2d82561a7 523-617
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "d23f372ae8c2ad8afe1cf3247198e6007ad0de29",
+  "prompts": {},
+  "humans": {
+    "h_0d88d2d82561a7": {
+      "author": "Mike Willbanks <me@mike.engineer>"
+    }
+  }
+}
