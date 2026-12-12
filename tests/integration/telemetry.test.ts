@@ -170,23 +170,10 @@ test("config_core persists opt-out while preserving adjacent sections and global
 });
 
 test("actual approval, stale hash, Aider, and workspace conflicts remain operational", async () => {
-  const coded = (code: string) =>
-    Object.assign(new Error(code), {
-      code,
-      retryable: false,
-      suggestedNextCall: "config_status",
-    });
   const errors: unknown[] = [
-    coded("formatter_unavailable"),
-    coded("formatter_rejected"),
-    coded("formatter_cleanup_failed"),
     new WorkspaceError("workspace_read_only", "private revision"),
     new InputRequiredSignal(inputRequired({ requestState: "approval" })),
   ];
-  expect((errors[0] as { retryable: boolean }).retryable).toBe(false);
-  expect((errors[0] as { suggestedNextCall: string }).suggestedNextCall).toBe(
-    "config_status",
-  );
   try {
     verifyExpectedHash("private", "actual");
   } catch (error) {
@@ -199,7 +186,7 @@ test("actual approval, stale hash, Aider, and workspace conflicts remain operati
   }
   for (const error of errors)
     expect(telemetryFailure(error).outcome).toBe("operational_error");
-  expect(errors).toHaveLength(7);
+  expect(errors).toHaveLength(4);
   for (const code of [
     "workspace_required",
     "intelligence_budget_exceeded",

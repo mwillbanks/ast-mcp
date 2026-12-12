@@ -1399,7 +1399,7 @@ export function configRequestPaths(value: unknown): string[] {
 
 const activeConfig = new AsyncLocalStorage<ResolvedConfig>();
 
-// Telemetry checks this per event; stat (mtime+size) is cheaper than re-reading and re-parsing.
+// Telemetry checks this per event; stat (mtime+ctime+inode+size) is cheaper than re-reading and re-parsing.
 const telemetryEnabledCache = new Map<
   string,
   { fingerprint: string; promise: Promise<boolean> }
@@ -1415,7 +1415,7 @@ export async function globalTelemetryEnabled(
         error.code === "ENOENT" ? undefined : Promise.reject(error),
     );
     const fingerprint = metadata
-      ? `${metadata.mtimeMs}:${metadata.size}`
+      ? `${metadata.mtimeMs}:${metadata.ctimeMs}:${metadata.ino}:${metadata.size}`
       : "missing";
     const cached = telemetryEnabledCache.get(filePath);
     if (cached?.fingerprint === fingerprint) return cached.promise;

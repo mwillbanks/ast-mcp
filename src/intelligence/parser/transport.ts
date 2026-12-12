@@ -14,9 +14,6 @@ export function createParserTransport(workerUrl: string): Worker {
       closing = true;
       return active.terminate();
     },
-    unref() {
-      active.unref();
-    },
   };
   active.unref();
   active.on("message", (data: unknown) =>
