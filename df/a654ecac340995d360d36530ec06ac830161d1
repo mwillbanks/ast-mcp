@@ -1,0 +1,24 @@
+scripts/build/qualify-standalone.ts
+  s_6e6a6d9becc0dc::t_9a9022ac5aa243 243-245,249-255
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "dfa654ecac340995d360d36530ec06ac830161d1",
+  "prompts": {},
+  "humans": {
+    "h_0d88d2d82561a7": {
+      "author": "Mike Willbanks <me@mike.engineer>"
+    }
+  },
+  "sessions": {
+    "s_6e6a6d9becc0dc": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2679b-a1a5-7372-91d9-8231815ec3d5",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": "Mike Willbanks <me@mike.engineer>"
+    }
+  }
+}
