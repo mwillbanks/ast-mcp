@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 
+import { resultPathFor } from "../../src/runtime/display-path.ts";
 import { displayPath } from "../../src/tools/code-intelligence.ts";
 
 describe("displayPath", () => {
@@ -16,6 +17,14 @@ describe("displayPath", () => {
       "/elsewhere/a.ts",
     );
     expect(displayPath("/tmp/srv", "/elsewhere/a.ts")).toBe("/elsewhere/a.ts");
+  });
+
+  test("returns a Windows-style absolute fallback byte-identically", () => {
+    const win = "C:\\Users\\runneradmin\\AppData\\Local\\Temp\\note.xml";
+    expect(displayPath("C:\\srv", win, "C:\\repo")).toBe(win);
+    expect(displayPath("/tmp/srv", win, "/repo")).toBe(win);
+    expect(resultPathFor(win)).toBe(win);
+    expect(resultPathFor("/elsewhere/a.ts")).toBe("/elsewhere/a.ts");
   });
 
   test("never emits ../ segments for cwd-unrelated roots", () => {

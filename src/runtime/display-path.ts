@@ -26,7 +26,7 @@ export function displayPath(
     )
       return candidate;
   }
-  return file.split(path.sep).join("/");
+  return file;
 }
 
 /**
@@ -36,9 +36,7 @@ export function displayPath(
  */
 export function resultPathFor(resolved: string): string {
   const root = currentWorkspace()?.checkoutRoot;
-  return root
-    ? displayPath(root, resolved, root)
-    : resolved.split(path.sep).join("/");
+  return root ? displayPath(root, resolved, root) : resolved;
 }
 
 /** Selection id to echo beside display-relative paths so callers can re-supply it. */
