@@ -6,6 +6,7 @@ import {
   readFile,
   realpath,
   rm,
+  utimes,
   writeFile,
 } from "node:fs/promises";
 import os from "node:os";
@@ -315,6 +316,67 @@ test("file_delete still blocks a referenced target over more than 16 MiB of sour
   ).rejects.toThrow("referenced by importer.ts");
   expect(await readFile(target, "utf8")).toBe(targetContent);
 }, 60_000);
+
+test("file_delete rechecks candidates changed after the scan and deletes nothing", async () => {
+  const folder = await temporaryRoot();
+  const source = path.join(folder, "source.ts");
+  const importer = path.join(folder, "importer.ts");
+  const sourceContent = "export const source = 1;\n";
+  await writeFile(source, sourceContent);
+  await writeFile(importer, "export const seen = 1;\n");
+
+  // Mutate the importer after its scan, just before lock acquisition: the
+  // recheck under lock must see the new import and fail closed.
+  const originalLocks = mutationLocks.withFileLocks;
+  let mutated = false;
+  const locks = spyOn(mutationLocks, "withFileLocks").mockImplementation(((
+    ...args: Parameters<typeof originalLocks>
+  ) => {
+    if (!mutated) {
+      mutated = true;
+      return (async () => {
+        await writeFile(
+          importer,
+          'import { source } from "./source";\nconsole.log(source);\n',
+        );
+        const later = new Date("2035-01-01T00:00:00.000Z");
+        await utimes(importer, later, later);
+        return originalLocks(...args);
+      })();
+    }
+    return originalLocks(...args);
+  }) as typeof originalLocks);
+  try {
+    await expect(
+      deleteFilesSafely({
+        [source]: { expectedSha256: sha256(sourceContent) },
+      }),
+    ).rejects.toMatchObject({
+      code: "reference_verification_failed",
+      retryable: false,
+    });
+    expect(await readFile(source, "utf8")).toBe(sourceContent);
+  } finally {
+    locks.mockRestore();
+  }
+});
+
+test("file_delete marks invalid scanned source as non-retryable", async () => {
+  const folder = await temporaryRoot();
+  const source = path.join(folder, "source.ts");
+  const sourceContent = "export const source = 1;\n";
+  await writeFile(source, sourceContent);
+  await writeFile(path.join(folder, "broken.ts"), "export const = ;\n");
+  await expect(
+    deleteFilesSafely({
+      [source]: { expectedSha256: sha256(sourceContent) },
+    }),
+  ).rejects.toMatchObject({
+    code: "reference_verification_failed",
+    retryable: false,
+  });
+  expect(await readFile(source, "utf8")).toBe(sourceContent);
+});
 
 test("file_delete rejects referenced source unless explicitly overridden", async () => {
   const folder = await temporaryRoot();

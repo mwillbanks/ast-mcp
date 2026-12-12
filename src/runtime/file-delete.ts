@@ -74,6 +74,7 @@ interface ReferenceVerification {
   sourceBytes: number;
   directories: Map<string, Dirent[]>;
   imports: Map<string, string[]>;
+  mtimes: Map<string, number>;
   roots: Map<string, Map<string, string[]>>;
 }
 
@@ -81,10 +82,11 @@ function referenceFailure(
   message: string,
   cause?: unknown,
   details?: Record<string, unknown>,
+  retryable = true,
 ): Error {
   return Object.assign(new Error(message, { cause }), {
     code: "reference_verification_failed",
-    retryable: true,
+    retryable,
     suggestedNextCall:
       "Review references before retrying file_delete with forceReferences",
     ...(details ? { details } : {}),
@@ -120,6 +122,7 @@ async function* referenceCandidates(
             "Reference verification exceeds the inventory limit",
             undefined,
             referenceFailureDetails(verification),
+            false,
           );
         entries.push(entry);
       }
@@ -144,12 +147,14 @@ async function candidateImports(
   if (cached) return cached;
   const language = detectAstLanguage(candidate);
   if (!language) return [];
+  verification.mtimes.set(candidate, (await lstat(candidate)).mtimeMs);
   const file = Bun.file(candidate);
   if (file.size > REFERENCE_MAX_FILE_BYTES)
     throw referenceFailure(
       "Reference verification source exceeds the byte limit",
       undefined,
       referenceFailureDetails(verification),
+      false,
     );
   signal.throwIfAborted();
   const stream = createReadStream(candidate, {
@@ -177,6 +182,7 @@ async function candidateImports(
       "Reference verification exceeds the source byte limit",
       undefined,
       referenceFailureDetails(verification),
+      false,
     );
   const source = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
   const facts = await verification.pool.parse(
@@ -191,6 +197,7 @@ async function candidateImports(
       "Reference verification encountered invalid source",
       undefined,
       referenceFailureDetails(verification),
+      false,
     );
   const bases = facts.imports
     .filter((entry) => entry.source.startsWith("."))
@@ -258,6 +265,10 @@ async function importersFor(
       ),
     );
   } catch (error) {
+    // Deterministic failures (byte caps, invalid source) keep their
+    // non-retryable marker instead of being re-wrapped as transient.
+    if ((error as { code?: string }).code === "reference_verification_failed")
+      throw error;
     throw referenceFailure(
       "Reference verification could not complete within parser, input, or inventory limits; no files were deleted",
       error,
@@ -267,6 +278,75 @@ async function importersFor(
   for (const matches of importers.values()) matches.sort();
   verification.roots.set(root, importers);
   return importers.get(filePath) ?? [];
+}
+
+/**
+ * Re-stat every candidate scanned during verification and reparse only those
+ * whose mtime changed since the scan. Called with mutation locks held so a
+ * file saved after the scan cannot silently gain a reference to a target.
+ */
+export async function recheckChangedReferenceCandidates(
+  verification: ReferenceVerification,
+): Promise<void> {
+  const changed: string[] = [];
+  for (const [candidate, scannedMtimeMs] of verification.mtimes) {
+    let currentMtimeMs: number;
+    try {
+      currentMtimeMs = (await lstat(candidate)).mtimeMs;
+    } catch (error) {
+      // A vanished candidate can no longer reference a target.
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") continue;
+      throw referenceFailure(
+        "Reference recheck could not stat a scanned candidate; no files were deleted",
+        error,
+        referenceFailureDetails(verification),
+      );
+    }
+    if (currentMtimeMs !== scannedMtimeMs) changed.push(candidate);
+  }
+  if (!changed.length) return;
+  const pool = new ParserWorkerPool({
+    minWorkers: 0,
+    maxWorkers: REFERENCE_PARSE_CONCURRENCY,
+  });
+  const previousPool = verification.pool;
+  const previousSourceBytes = verification.sourceBytes;
+  verification.pool = pool;
+  verification.sourceBytes = 0;
+  try {
+    for (const candidate of changed) {
+      verification.imports.delete(candidate);
+      let bases: string[];
+      try {
+        bases = await candidateImports(
+          candidate,
+          verification,
+          verification.signal,
+        );
+      } catch (error) {
+        if (
+          (error as { code?: string }).code === "reference_verification_failed"
+        )
+          throw error;
+        throw referenceFailure(
+          "Reference recheck could not complete; no files were deleted",
+          error,
+          referenceFailureDetails(verification),
+        );
+      }
+      if (referencedTargets(verification.targetIndex, bases).size > 0)
+        throw referenceFailure(
+          `Reference verification found a new reference from ${path.basename(candidate)} after the initial scan; no files were deleted`,
+          undefined,
+          referenceFailureDetails(verification),
+          false,
+        );
+    }
+  } finally {
+    verification.pool = previousPool;
+    verification.sourceBytes = previousSourceBytes;
+    await pool.close({ drain: false });
+  }
 }
 
 function ancestorPaths(filePath: string, root: string): string[] {
@@ -351,6 +431,9 @@ async function authorizedImporters(
   if (!config.files.read.modes.includes("ast"))
     throw referenceFailure(
       "Reference verification requires AST read access; no files were deleted",
+      undefined,
+      undefined,
+      false,
     );
   return importersFor(filePath, referenceRoot, verification);
 }
@@ -432,6 +515,7 @@ export async function deleteFilesSafely(
   const verification: ReferenceVerification = {
     directories: new Map(),
     imports: new Map(),
+    mtimes: new Map(),
     roots: new Map(),
     pool,
     targets: new Set<string>(),
@@ -482,6 +566,20 @@ export async function deleteFilesSafely(
       const fence = async () => {
         for (const lease of leases) await lease.fence();
       };
+      // Locks are held: reparse only candidates changed since the scan, and
+      // only against targets whose references were actually verified.
+      const verifiedTargets = entries
+        .filter(({ referencesVerified }) => referencesVerified)
+        .map(({ filePath }) => filePath);
+      if (verifiedTargets.length) {
+        const previousTargetIndex = verification.targetIndex;
+        verification.targetIndex = createReferenceTargetIndex(verifiedTargets);
+        try {
+          await recheckChangedReferenceCandidates(verification);
+        } finally {
+          verification.targetIndex = previousTargetIndex;
+        }
+      }
       await using snapshots = new FileSnapshotCollection();
       for (const { filePath, request } of entries) {
         await requireExpectedHash(request.expectedSha256, "file_delete");
