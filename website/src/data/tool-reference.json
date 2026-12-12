@@ -39,11 +39,7 @@
           "type": "integer"
         },
         "detail": {
-          "enum": [
-            "names",
-            "signatures",
-            "full"
-          ],
+          "enum": ["names", "signatures", "full"],
           "type": "string"
         },
         "direct": {
@@ -143,11 +139,7 @@
           "type": "integer"
         },
         "detail": {
-          "enum": [
-            "names",
-            "signatures",
-            "full"
-          ],
+          "enum": ["names", "signatures", "full"],
           "type": "string"
         },
         "direct": {
@@ -243,21 +235,11 @@
               "additionalProperties": false,
               "properties": {
                 "interactive": {
-                  "enum": [
-                    "human",
-                    "json",
-                    "yaml",
-                    "toml"
-                  ],
+                  "enum": ["human", "json", "yaml", "toml"],
                   "type": "string"
                 },
                 "non_interactive": {
-                  "enum": [
-                    "human",
-                    "json",
-                    "yaml",
-                    "toml"
-                  ],
+                  "enum": ["human", "json", "yaml", "toml"],
                   "type": "string"
                 }
               },
@@ -305,11 +287,7 @@
                       "type": "string"
                     },
                     "policy": {
-                      "enum": [
-                        "advisory",
-                        "required",
-                        "skip"
-                      ],
+                      "enum": ["advisory", "required", "skip"],
                       "type": "string"
                     },
                     "variant": {
@@ -329,10 +307,7 @@
                 },
                 "strategies": {
                   "items": {
-                    "enum": [
-                      "ast",
-                      "aider_block"
-                    ],
+                    "enum": ["ast", "aider_block"],
                     "type": "string"
                   },
                   "maxItems": 2,
@@ -346,10 +321,7 @@
               "properties": {
                 "modes": {
                   "items": {
-                    "enum": [
-                      "ast",
-                      "text"
-                    ],
+                    "enum": ["ast", "text"],
                     "type": "string"
                   },
                   "maxItems": 2,
@@ -379,11 +351,7 @@
               "type": "boolean"
             },
             "fallback": {
-              "enum": [
-                "preserve",
-                "dprint",
-                "reject"
-              ],
+              "enum": ["preserve", "dprint", "reject"],
               "type": "string"
             },
             "formatters": {
@@ -430,10 +398,7 @@
                   },
                   "mode": {
                     "default": "stdout",
-                    "enum": [
-                      "stdout",
-                      "in_place"
-                    ],
+                    "enum": ["stdout", "in_place"],
                     "type": "string"
                   },
                   "timeout_ms": {
@@ -442,10 +407,7 @@
                     "type": "integer"
                   }
                 },
-                "required": [
-                  "command",
-                  "id"
-                ],
+                "required": ["command", "id"],
                 "type": "object"
               },
               "maxItems": 64,
@@ -501,11 +463,7 @@
                   "anyOf": [
                     {
                       "additionalProperties": {
-                        "type": [
-                          "string",
-                          "number",
-                          "boolean"
-                        ]
+                        "type": ["string", "number", "boolean"]
                       },
                       "propertyNames": {
                         "type": "string"
@@ -525,11 +483,7 @@
               "properties": {
                 "embedding": {
                   "additionalProperties": {
-                    "type": [
-                      "string",
-                      "number",
-                      "boolean"
-                    ]
+                    "type": ["string", "number", "boolean"]
                   },
                   "propertyNames": {
                     "type": "string"
@@ -547,10 +501,7 @@
               "properties": {
                 "placement": {
                   "additionalProperties": {
-                    "type": [
-                      "string",
-                      "number"
-                    ]
+                    "type": ["string", "number"]
                   },
                   "propertyNames": {
                     "type": "string"
@@ -585,10 +536,7 @@
           "additionalProperties": false,
           "properties": {
             "filesystem": {
-              "enum": [
-                "restricted",
-                "unrestricted"
-              ],
+              "enum": ["restricted", "unrestricted"],
               "type": "string"
             },
             "hook": {
@@ -626,10 +574,7 @@
           "type": "object"
         },
         "target": {
-          "enum": [
-            "global",
-            "project"
-          ],
+          "enum": ["global", "project"],
           "type": "string"
         },
         "telemetry": {
@@ -653,11 +598,7 @@
               "type": "array"
             },
             "worktrees": {
-              "enum": [
-                "include",
-                "request",
-                "ignore"
-              ],
+              "enum": ["include", "request", "ignore"],
               "type": "string"
             }
           },
@@ -726,49 +667,27 @@
                         "additionalProperties": false,
                         "properties": {
                           "delete": {
-                            "enum": [
-                              "allow",
-                              "deny",
-                              "request"
-                            ],
+                            "enum": ["allow", "deny", "request"],
                             "type": "string"
                           },
                           "read": {
-                            "enum": [
-                              "allow",
-                              "deny",
-                              "request"
-                            ],
+                            "enum": ["allow", "deny", "request"],
                             "type": "string"
                           },
                           "write": {
-                            "enum": [
-                              "allow",
-                              "deny",
-                              "request"
-                            ],
+                            "enum": ["allow", "deny", "request"],
                             "type": "string"
                           }
                         },
-                        "required": [
-                          "read",
-                          "write"
-                        ],
+                        "required": ["read", "write"],
                         "type": "object"
                       }
                     },
-                    "required": [
-                      "path",
-                      "policies",
-                      "id"
-                    ],
+                    "required": ["path", "policies", "id"],
                     "type": "object"
                   }
                 },
-                "required": [
-                  "op",
-                  "rule"
-                ],
+                "required": ["op", "rule"],
                 "type": "object"
               },
               {
@@ -813,27 +732,15 @@
                         "additionalProperties": false,
                         "properties": {
                           "delete": {
-                            "enum": [
-                              "allow",
-                              "deny",
-                              "request"
-                            ],
+                            "enum": ["allow", "deny", "request"],
                             "type": "string"
                           },
                           "read": {
-                            "enum": [
-                              "allow",
-                              "deny",
-                              "request"
-                            ],
+                            "enum": ["allow", "deny", "request"],
                             "type": "string"
                           },
                           "write": {
-                            "enum": [
-                              "allow",
-                              "deny",
-                              "request"
-                            ],
+                            "enum": ["allow", "deny", "request"],
                             "type": "string"
                           }
                         },
@@ -843,11 +750,7 @@
                     "type": "object"
                   }
                 },
-                "required": [
-                  "id",
-                  "op",
-                  "rule"
-                ],
+                "required": ["id", "op", "rule"],
                 "type": "object"
               },
               {
@@ -863,10 +766,7 @@
                     "type": "string"
                   }
                 },
-                "required": [
-                  "id",
-                  "op"
-                ],
+                "required": ["id", "op"],
                 "type": "object"
               }
             ]
@@ -876,16 +776,11 @@
           "type": "array"
         },
         "target": {
-          "enum": [
-            "global",
-            "project"
-          ],
+          "enum": ["global", "project"],
           "type": "string"
         }
       },
-      "required": [
-        "operations"
-      ],
+      "required": ["operations"],
       "type": "object"
     },
     "name": "config_paths",
@@ -913,9 +808,7 @@
                   "type": "string"
                 }
               },
-              "required": [
-                "kind"
-              ],
+              "required": ["kind"],
               "type": "object"
             },
             {
@@ -926,9 +819,7 @@
                   "type": "string"
                 }
               },
-              "required": [
-                "kind"
-              ],
+              "required": ["kind"],
               "type": "object"
             },
             {
@@ -951,10 +842,7 @@
                   ]
                 }
               },
-              "required": [
-                "kind",
-                "oid"
-              ],
+              "required": ["kind", "oid"],
               "type": "object"
             },
             {
@@ -969,10 +857,7 @@
                   "type": "string"
                 }
               },
-              "required": [
-                "kind",
-                "name"
-              ],
+              "required": ["kind", "name"],
               "type": "object"
             },
             {
@@ -987,10 +872,7 @@
                   "type": "string"
                 }
               },
-              "required": [
-                "kind",
-                "name"
-              ],
+              "required": ["kind", "name"],
               "type": "object"
             }
           ]
@@ -1028,11 +910,7 @@
           "type": "integer"
         },
         "detail": {
-          "enum": [
-            "names",
-            "signatures",
-            "full"
-          ],
+          "enum": ["names", "signatures", "full"],
           "type": "string"
         },
         "direct": {
@@ -1329,11 +1207,7 @@
           "type": "string"
         },
         "detail": {
-          "enum": [
-            "names",
-            "signatures",
-            "full"
-          ],
+          "enum": ["names", "signatures", "full"],
           "type": "string"
         },
         "file": {
@@ -1434,9 +1308,7 @@
                   "type": "string"
                 }
               },
-              "required": [
-                "kind"
-              ],
+              "required": ["kind"],
               "type": "object"
             },
             {
@@ -1447,9 +1319,7 @@
                   "type": "string"
                 }
               },
-              "required": [
-                "kind"
-              ],
+              "required": ["kind"],
               "type": "object"
             },
             {
@@ -1472,10 +1342,7 @@
                   ]
                 }
               },
-              "required": [
-                "kind",
-                "oid"
-              ],
+              "required": ["kind", "oid"],
               "type": "object"
             },
             {
@@ -1490,10 +1357,7 @@
                   "type": "string"
                 }
               },
-              "required": [
-                "kind",
-                "name"
-              ],
+              "required": ["kind", "name"],
               "type": "object"
             },
             {
@@ -1508,10 +1372,7 @@
                   "type": "string"
                 }
               },
-              "required": [
-                "kind",
-                "name"
-              ],
+              "required": ["kind", "name"],
               "type": "object"
             }
           ]
@@ -1529,10 +1390,7 @@
           "type": "string"
         }
       },
-      "required": [
-        "filePath",
-        "selectors"
-      ],
+      "required": ["filePath", "selectors"],
       "type": "object"
     },
     "name": "document_query",
@@ -1568,9 +1426,7 @@
                   "type": "string"
                 }
               },
-              "required": [
-                "kind"
-              ],
+              "required": ["kind"],
               "type": "object"
             },
             {
@@ -1581,9 +1437,7 @@
                   "type": "string"
                 }
               },
-              "required": [
-                "kind"
-              ],
+              "required": ["kind"],
               "type": "object"
             },
             {
@@ -1606,10 +1460,7 @@
                   ]
                 }
               },
-              "required": [
-                "kind",
-                "oid"
-              ],
+              "required": ["kind", "oid"],
               "type": "object"
             },
             {
@@ -1624,10 +1475,7 @@
                   "type": "string"
                 }
               },
-              "required": [
-                "kind",
-                "name"
-              ],
+              "required": ["kind", "name"],
               "type": "object"
             },
             {
@@ -1642,10 +1490,7 @@
                   "type": "string"
                 }
               },
-              "required": [
-                "kind",
-                "name"
-              ],
+              "required": ["kind", "name"],
               "type": "object"
             }
           ]
@@ -1655,9 +1500,7 @@
           "type": "string"
         }
       },
-      "required": [
-        "filePaths"
-      ],
+      "required": ["filePaths"],
       "type": "object"
     },
     "name": "file_capabilities",
@@ -1698,10 +1541,7 @@
                         "type": "integer"
                       }
                     },
-                    "required": [
-                      "gid",
-                      "uid"
-                    ],
+                    "required": ["gid", "uid"],
                     "type": "object"
                   }
                 },
@@ -1713,9 +1553,7 @@
                 "type": "string"
               }
             },
-            "required": [
-              "chattr"
-            ],
+            "required": ["chattr"],
             "type": "object"
           },
           "propertyNames": {
@@ -1734,9 +1572,7 @@
                   "type": "string"
                 }
               },
-              "required": [
-                "kind"
-              ],
+              "required": ["kind"],
               "type": "object"
             },
             {
@@ -1747,9 +1583,7 @@
                   "type": "string"
                 }
               },
-              "required": [
-                "kind"
-              ],
+              "required": ["kind"],
               "type": "object"
             },
             {
@@ -1772,10 +1606,7 @@
                   ]
                 }
               },
-              "required": [
-                "kind",
-                "oid"
-              ],
+              "required": ["kind", "oid"],
               "type": "object"
             },
             {
@@ -1790,10 +1621,7 @@
                   "type": "string"
                 }
               },
-              "required": [
-                "kind",
-                "name"
-              ],
+              "required": ["kind", "name"],
               "type": "object"
             },
             {
@@ -1808,10 +1636,7 @@
                   "type": "string"
                 }
               },
-              "required": [
-                "kind",
-                "name"
-              ],
+              "required": ["kind", "name"],
               "type": "object"
             }
           ]
@@ -1821,9 +1646,7 @@
           "type": "string"
         }
       },
-      "required": [
-        "files"
-      ],
+      "required": ["files"],
       "type": "object"
     },
     "name": "file_chattr",
@@ -1871,9 +1694,7 @@
                   "type": "string"
                 }
               },
-              "required": [
-                "kind"
-              ],
+              "required": ["kind"],
               "type": "object"
             },
             {
@@ -1884,9 +1705,7 @@
                   "type": "string"
                 }
               },
-              "required": [
-                "kind"
-              ],
+              "required": ["kind"],
               "type": "object"
             },
             {
@@ -1909,10 +1728,7 @@
                   ]
                 }
               },
-              "required": [
-                "kind",
-                "oid"
-              ],
+              "required": ["kind", "oid"],
               "type": "object"
             },
             {
@@ -1927,10 +1743,7 @@
                   "type": "string"
                 }
               },
-              "required": [
-                "kind",
-                "name"
-              ],
+              "required": ["kind", "name"],
               "type": "object"
             },
             {
@@ -1945,10 +1758,7 @@
                   "type": "string"
                 }
               },
-              "required": [
-                "kind",
-                "name"
-              ],
+              "required": ["kind", "name"],
               "type": "object"
             }
           ]
@@ -1958,9 +1768,7 @@
           "type": "string"
         }
       },
-      "required": [
-        "files"
-      ],
+      "required": ["files"],
       "type": "object"
     },
     "name": "file_delete",
@@ -1996,9 +1804,7 @@
                   "type": "string"
                 }
               },
-              "required": [
-                "kind"
-              ],
+              "required": ["kind"],
               "type": "object"
             },
             {
@@ -2009,9 +1815,7 @@
                   "type": "string"
                 }
               },
-              "required": [
-                "kind"
-              ],
+              "required": ["kind"],
               "type": "object"
             },
             {
@@ -2034,10 +1838,7 @@
                   ]
                 }
               },
-              "required": [
-                "kind",
-                "oid"
-              ],
+              "required": ["kind", "oid"],
               "type": "object"
             },
             {
@@ -2052,10 +1853,7 @@
                   "type": "string"
                 }
               },
-              "required": [
-                "kind",
-                "name"
-              ],
+              "required": ["kind", "name"],
               "type": "object"
             },
             {
@@ -2070,10 +1868,7 @@
                   "type": "string"
                 }
               },
-              "required": [
-                "kind",
-                "name"
-              ],
+              "required": ["kind", "name"],
               "type": "object"
             }
           ]
@@ -2083,9 +1878,7 @@
           "type": "string"
         }
       },
-      "required": [
-        "filePaths"
-      ],
+      "required": ["filePaths"],
       "type": "object"
     },
     "name": "file_hash",
@@ -2117,10 +1910,7 @@
                       "type": "string"
                     }
                   },
-                  "required": [
-                    "replace",
-                    "search"
-                  ],
+                  "required": ["replace", "search"],
                   "type": "object"
                 },
                 "maxItems": 50,
@@ -2142,10 +1932,7 @@
                       "type": "string"
                     }
                   },
-                  "required": [
-                    "fix",
-                    "pattern"
-                  ],
+                  "required": ["fix", "pattern"],
                   "type": "object"
                 },
                 "maxItems": 50,
@@ -2171,10 +1958,7 @@
                         "type": "integer"
                       }
                     },
-                    "required": [
-                      "gid",
-                      "uid"
-                    ],
+                    "required": ["gid", "uid"],
                     "type": "object"
                   }
                 },
@@ -2189,10 +1973,7 @@
                 "type": "string"
               },
               "patchStrategy": {
-                "enum": [
-                  "ast",
-                  "aider_block"
-                ],
+                "enum": ["ast", "aider_block"],
                 "type": "string"
               },
               "preview": {
@@ -2213,11 +1994,7 @@
                     "type": "string"
                   },
                   "policy": {
-                    "enum": [
-                      "advisory",
-                      "required",
-                      "skip"
-                    ],
+                    "enum": ["advisory", "required", "skip"],
                     "type": "string"
                   },
                   "variant": {
@@ -2254,9 +2031,7 @@
                   "type": "string"
                 }
               },
-              "required": [
-                "kind"
-              ],
+              "required": ["kind"],
               "type": "object"
             },
             {
@@ -2267,9 +2042,7 @@
                   "type": "string"
                 }
               },
-              "required": [
-                "kind"
-              ],
+              "required": ["kind"],
               "type": "object"
             },
             {
@@ -2292,10 +2065,7 @@
                   ]
                 }
               },
-              "required": [
-                "kind",
-                "oid"
-              ],
+              "required": ["kind", "oid"],
               "type": "object"
             },
             {
@@ -2310,10 +2080,7 @@
                   "type": "string"
                 }
               },
-              "required": [
-                "kind",
-                "name"
-              ],
+              "required": ["kind", "name"],
               "type": "object"
             },
             {
@@ -2328,10 +2095,7 @@
                   "type": "string"
                 }
               },
-              "required": [
-                "kind",
-                "name"
-              ],
+              "required": ["kind", "name"],
               "type": "object"
             }
           ]
@@ -2341,9 +2105,7 @@
           "type": "string"
         }
       },
-      "required": [
-        "files"
-      ],
+      "required": ["files"],
       "type": "object"
     },
     "name": "file_patch",
@@ -2418,9 +2180,7 @@
                     "type": "boolean"
                   }
                 },
-                "required": [
-                  "pattern"
-                ],
+                "required": ["pattern"],
                 "type": "object"
               },
               "maxBytes": {
@@ -2429,11 +2189,7 @@
                 "type": "integer"
               },
               "mode": {
-                "enum": [
-                  "auto",
-                  "ast",
-                  "text"
-                ],
+                "enum": ["auto", "ast", "text"],
                 "type": "string"
               },
               "range": {
@@ -2450,10 +2206,7 @@
                     "type": "integer"
                   }
                 },
-                "required": [
-                  "end",
-                  "start"
-                ],
+                "required": ["end", "start"],
                 "type": "object"
               },
               "selectors": {
@@ -2473,9 +2226,7 @@
                 "type": "array"
               }
             },
-            "required": [
-              "filePath"
-            ],
+            "required": ["filePath"],
             "type": "object"
           },
           "maxItems": 50,
@@ -2492,9 +2243,7 @@
                   "type": "string"
                 }
               },
-              "required": [
-                "kind"
-              ],
+              "required": ["kind"],
               "type": "object"
             },
             {
@@ -2505,9 +2254,7 @@
                   "type": "string"
                 }
               },
-              "required": [
-                "kind"
-              ],
+              "required": ["kind"],
               "type": "object"
             },
             {
@@ -2530,10 +2277,7 @@
                   ]
                 }
               },
-              "required": [
-                "kind",
-                "oid"
-              ],
+              "required": ["kind", "oid"],
               "type": "object"
             },
             {
@@ -2548,10 +2292,7 @@
                   "type": "string"
                 }
               },
-              "required": [
-                "kind",
-                "name"
-              ],
+              "required": ["kind", "name"],
               "type": "object"
             },
             {
@@ -2566,10 +2307,7 @@
                   "type": "string"
                 }
               },
-              "required": [
-                "kind",
-                "name"
-              ],
+              "required": ["kind", "name"],
               "type": "object"
             }
           ]
@@ -2579,9 +2317,7 @@
           "type": "string"
         }
       },
-      "required": [
-        "files"
-      ],
+      "required": ["files"],
       "type": "object"
     },
     "name": "file_read",
@@ -2612,9 +2348,7 @@
                 "type": "string"
               }
             },
-            "required": [
-              "destination"
-            ],
+            "required": ["destination"],
             "type": "object"
           },
           "propertyNames": {
@@ -2633,9 +2367,7 @@
                   "type": "string"
                 }
               },
-              "required": [
-                "kind"
-              ],
+              "required": ["kind"],
               "type": "object"
             },
             {
@@ -2646,9 +2378,7 @@
                   "type": "string"
                 }
               },
-              "required": [
-                "kind"
-              ],
+              "required": ["kind"],
               "type": "object"
             },
             {
@@ -2671,10 +2401,7 @@
                   ]
                 }
               },
-              "required": [
-                "kind",
-                "oid"
-              ],
+              "required": ["kind", "oid"],
               "type": "object"
             },
             {
@@ -2689,10 +2416,7 @@
                   "type": "string"
                 }
               },
-              "required": [
-                "kind",
-                "name"
-              ],
+              "required": ["kind", "name"],
               "type": "object"
             },
             {
@@ -2707,10 +2431,7 @@
                   "type": "string"
                 }
               },
-              "required": [
-                "kind",
-                "name"
-              ],
+              "required": ["kind", "name"],
               "type": "object"
             }
           ]
@@ -2720,9 +2441,7 @@
           "type": "string"
         }
       },
-      "required": [
-        "files"
-      ],
+      "required": ["files"],
       "type": "object"
     },
     "name": "file_rename",
@@ -2763,10 +2482,7 @@
                         "type": "integer"
                       }
                     },
-                    "required": [
-                      "gid",
-                      "uid"
-                    ],
+                    "required": ["gid", "uid"],
                     "type": "object"
                   }
                 },
@@ -2781,9 +2497,7 @@
                 "type": "string"
               }
             },
-            "required": [
-              "content"
-            ],
+            "required": ["content"],
             "type": "object"
           },
           "propertyNames": {
@@ -2802,9 +2516,7 @@
                   "type": "string"
                 }
               },
-              "required": [
-                "kind"
-              ],
+              "required": ["kind"],
               "type": "object"
             },
             {
@@ -2815,9 +2527,7 @@
                   "type": "string"
                 }
               },
-              "required": [
-                "kind"
-              ],
+              "required": ["kind"],
               "type": "object"
             },
             {
@@ -2840,10 +2550,7 @@
                   ]
                 }
               },
-              "required": [
-                "kind",
-                "oid"
-              ],
+              "required": ["kind", "oid"],
               "type": "object"
             },
             {
@@ -2858,10 +2565,7 @@
                   "type": "string"
                 }
               },
-              "required": [
-                "kind",
-                "name"
-              ],
+              "required": ["kind", "name"],
               "type": "object"
             },
             {
@@ -2876,10 +2580,7 @@
                   "type": "string"
                 }
               },
-              "required": [
-                "kind",
-                "name"
-              ],
+              "required": ["kind", "name"],
               "type": "object"
             }
           ]
@@ -2889,9 +2590,7 @@
           "type": "string"
         }
       },
-      "required": [
-        "files"
-      ],
+      "required": ["files"],
       "type": "object"
     },
     "name": "file_write",
@@ -3085,10 +2784,7 @@
                         "type": "integer"
                       }
                     },
-                    "required": [
-                      "line",
-                      "column"
-                    ],
+                    "required": ["line", "column"],
                     "type": "object"
                   },
                   "endByte": {
@@ -3109,10 +2805,7 @@
                         "type": "integer"
                       }
                     },
-                    "required": [
-                      "line",
-                      "column"
-                    ],
+                    "required": ["line", "column"],
                     "type": "object"
                   },
                   "startByte": {
@@ -3121,12 +2814,7 @@
                     "type": "integer"
                   }
                 },
-                "required": [
-                  "startByte",
-                  "endByte",
-                  "start",
-                  "end"
-                ],
+                "required": ["startByte", "endByte", "start", "end"],
                 "type": "object"
               },
               "scope": {
@@ -3313,10 +3001,7 @@
               "type": "string"
             }
           },
-          "required": [
-            "generationId",
-            "workspaceId"
-          ],
+          "required": ["generationId", "workspaceId"],
           "type": "object"
         },
         "budget": {
@@ -3396,17 +3081,11 @@
               "type": "string"
             }
           },
-          "required": [
-            "generationId",
-            "workspaceId"
-          ],
+          "required": ["generationId", "workspaceId"],
           "type": "object"
         }
       },
-      "required": [
-        "base",
-        "target"
-      ],
+      "required": ["base", "target"],
       "type": "object"
     },
     "name": "graph_diff",
@@ -3499,10 +3178,7 @@
           "type": "string"
         }
       },
-      "required": [
-        "workspaceId",
-        "nodeId"
-      ],
+      "required": ["workspaceId", "nodeId"],
       "type": "object"
     },
     "name": "graph_explain",
@@ -3572,10 +3248,7 @@
         },
         "direction": {
           "default": "forward",
-          "enum": [
-            "forward",
-            "reverse"
-          ],
+          "enum": ["forward", "reverse"],
           "type": "string"
         },
         "edgeKinds": {
@@ -3632,11 +3305,7 @@
           "type": "string"
         }
       },
-      "required": [
-        "workspaceId",
-        "sourceNodeId",
-        "targetNodeId"
-      ],
+      "required": ["workspaceId", "sourceNodeId", "targetNodeId"],
       "type": "object"
     },
     "name": "graph_path",
@@ -3711,10 +3380,7 @@
         },
         "direction": {
           "default": "forward",
-          "enum": [
-            "forward",
-            "reverse"
-          ],
+          "enum": ["forward", "reverse"],
           "type": "string"
         },
         "edgeKinds": {
@@ -3742,11 +3408,7 @@
         },
         "operation": {
           "default": "traverse",
-          "enum": [
-            "traverse",
-            "impact",
-            "components"
-          ],
+          "enum": ["traverse", "impact", "components"],
           "type": "string"
         },
         "resolutionStatuses": {
@@ -3781,10 +3443,7 @@
           "type": "string"
         }
       },
-      "required": [
-        "workspaceId",
-        "startNodeIds"
-      ],
+      "required": ["workspaceId", "startNodeIds"],
       "type": "object"
     },
     "name": "graph_query",
@@ -3813,11 +3472,7 @@
           "type": "integer"
         },
         "detail": {
-          "enum": [
-            "names",
-            "signatures",
-            "full"
-          ],
+          "enum": ["names", "signatures", "full"],
           "type": "string"
         },
         "direct": {
@@ -3994,13 +3649,7 @@
       "properties": {
         "action": {
           "default": "status",
-          "enum": [
-            "build",
-            "refresh",
-            "verify",
-            "collect",
-            "status"
-          ],
+          "enum": ["build", "refresh", "verify", "collect", "status"],
           "type": "string"
         },
         "collection": {
@@ -4043,9 +3692,7 @@
           "type": "string"
         }
       },
-      "required": [
-        "workspaceId"
-      ],
+      "required": ["workspaceId"],
       "type": "object"
     },
     "name": "index",
@@ -4082,9 +3729,7 @@
           "type": "string"
         }
       },
-      "required": [
-        "workspaceId"
-      ],
+      "required": ["workspaceId"],
       "type": "object"
     },
     "name": "index_status",
@@ -4113,11 +3758,7 @@
           "type": "string"
         },
         "detail": {
-          "enum": [
-            "names",
-            "signatures",
-            "full"
-          ],
+          "enum": ["names", "signatures", "full"],
           "type": "string"
         },
         "file": {
@@ -4209,11 +3850,7 @@
             "additionalProperties": false,
             "properties": {
               "operation": {
-                "enum": [
-                  "read",
-                  "write",
-                  "delete"
-                ],
+                "enum": ["read", "write", "delete"],
                 "type": "string"
               },
               "path": {
@@ -4221,10 +3858,7 @@
                 "type": "string"
               }
             },
-            "required": [
-              "operation",
-              "path"
-            ],
+            "required": ["operation", "path"],
             "type": "object"
           },
           "maxItems": 50,
@@ -4241,9 +3875,7 @@
                   "type": "string"
                 }
               },
-              "required": [
-                "kind"
-              ],
+              "required": ["kind"],
               "type": "object"
             },
             {
@@ -4254,9 +3886,7 @@
                   "type": "string"
                 }
               },
-              "required": [
-                "kind"
-              ],
+              "required": ["kind"],
               "type": "object"
             },
             {
@@ -4279,10 +3909,7 @@
                   ]
                 }
               },
-              "required": [
-                "kind",
-                "oid"
-              ],
+              "required": ["kind", "oid"],
               "type": "object"
             },
             {
@@ -4297,10 +3924,7 @@
                   "type": "string"
                 }
               },
-              "required": [
-                "kind",
-                "name"
-              ],
+              "required": ["kind", "name"],
               "type": "object"
             },
             {
@@ -4315,10 +3939,7 @@
                   "type": "string"
                 }
               },
-              "required": [
-                "kind",
-                "name"
-              ],
+              "required": ["kind", "name"],
               "type": "object"
             }
           ]
@@ -4328,9 +3949,7 @@
           "type": "string"
         }
       },
-      "required": [
-        "checks"
-      ],
+      "required": ["checks"],
       "type": "object"
     },
     "name": "policy_check",
@@ -4425,9 +4044,7 @@
           "type": "string"
         }
       },
-      "required": [
-        "symbols"
-      ],
+      "required": ["symbols"],
       "type": "object"
     },
     "name": "read_symbols",
@@ -4534,11 +4151,7 @@
         },
         "intent": {
           "default": "implementation",
-          "enum": [
-            "implementation",
-            "behavior",
-            "documentation"
-          ],
+          "enum": ["implementation", "behavior", "documentation"],
           "type": "string"
         },
         "languages": {
@@ -4567,10 +4180,7 @@
           "type": "string"
         }
       },
-      "required": [
-        "workspaceId",
-        "query"
-      ],
+      "required": ["workspaceId", "query"],
       "type": "object"
     },
     "name": "retrieve",
@@ -4888,11 +4498,7 @@
           "type": "string"
         },
         "detail": {
-          "enum": [
-            "names",
-            "signatures",
-            "full"
-          ],
+          "enum": ["names", "signatures", "full"],
           "type": "string"
         },
         "file": {
@@ -5185,9 +4791,7 @@
                   "type": "string"
                 }
               },
-              "required": [
-                "kind"
-              ],
+              "required": ["kind"],
               "type": "object"
             },
             {
@@ -5198,9 +4802,7 @@
                   "type": "string"
                 }
               },
-              "required": [
-                "kind"
-              ],
+              "required": ["kind"],
               "type": "object"
             },
             {
@@ -5223,10 +4825,7 @@
                   ]
                 }
               },
-              "required": [
-                "kind",
-                "oid"
-              ],
+              "required": ["kind", "oid"],
               "type": "object"
             },
             {
@@ -5241,10 +4840,7 @@
                   "type": "string"
                 }
               },
-              "required": [
-                "kind",
-                "name"
-              ],
+              "required": ["kind", "name"],
               "type": "object"
             },
             {
@@ -5259,10 +4855,7 @@
                   "type": "string"
                 }
               },
-              "required": [
-                "kind",
-                "name"
-              ],
+              "required": ["kind", "name"],
               "type": "object"
             }
           ]
@@ -5281,9 +4874,7 @@
           "type": "string"
         }
       },
-      "required": [
-        "pattern"
-      ],
+      "required": ["pattern"],
       "type": "object"
     },
     "name": "text_search",
@@ -5312,11 +4903,7 @@
           "type": "integer"
         },
         "detail": {
-          "enum": [
-            "names",
-            "signatures",
-            "full"
-          ],
+          "enum": ["names", "signatures", "full"],
           "type": "string"
         },
         "direct": {
@@ -5419,9 +5006,7 @@
                   "type": "string"
                 }
               },
-              "required": [
-                "kind"
-              ],
+              "required": ["kind"],
               "type": "object"
             },
             {
@@ -5432,9 +5017,7 @@
                   "type": "string"
                 }
               },
-              "required": [
-                "kind"
-              ],
+              "required": ["kind"],
               "type": "object"
             },
             {
@@ -5457,10 +5040,7 @@
                   ]
                 }
               },
-              "required": [
-                "kind",
-                "oid"
-              ],
+              "required": ["kind", "oid"],
               "type": "object"
             },
             {
@@ -5475,10 +5055,7 @@
                   "type": "string"
                 }
               },
-              "required": [
-                "kind",
-                "name"
-              ],
+              "required": ["kind", "name"],
               "type": "object"
             },
             {
@@ -5493,10 +5070,7 @@
                   "type": "string"
                 }
               },
-              "required": [
-                "kind",
-                "name"
-              ],
+              "required": ["kind", "name"],
               "type": "object"
             }
           ]
@@ -5511,9 +5085,7 @@
                   "type": "string"
                 }
               },
-              "required": [
-                "kind"
-              ],
+              "required": ["kind"],
               "type": "object"
             },
             {
@@ -5524,9 +5096,7 @@
                   "type": "string"
                 }
               },
-              "required": [
-                "kind"
-              ],
+              "required": ["kind"],
               "type": "object"
             },
             {
@@ -5542,10 +5112,7 @@
                   "type": "integer"
                 }
               },
-              "required": [
-                "kind",
-                "levels"
-              ],
+              "required": ["kind", "levels"],
               "type": "object"
             },
             {
@@ -5559,18 +5126,13 @@
                   "type": "string"
                 }
               },
-              "required": [
-                "kind",
-                "path"
-              ],
+              "required": ["kind", "path"],
               "type": "object"
             }
           ]
         }
       },
-      "required": [
-        "directory"
-      ],
+      "required": ["directory"],
       "type": "object"
     },
     "name": "workspace_open",
@@ -5599,4 +5161,3 @@
     "title": "Inspect Workspace Status"
   }
 ]
-

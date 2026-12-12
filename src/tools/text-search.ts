@@ -326,11 +326,11 @@ async function executeTextSearch(
   } else if (beyond.length > 0 && windowFiles.length > 0) {
     const attemptedEnd = start.offset + windowFiles.length;
     continuation = {
-      cursor: encodeCursor(
-        fingerprint,
-        display(eligible[attemptedEnd]!),
-        { col: 0, line: 0, offset: attemptedEnd },
-      ),
+      cursor: encodeCursor(fingerprint, display(eligible[attemptedEnd]!), {
+        col: 0,
+        line: 0,
+        offset: attemptedEnd,
+      }),
       remaining: eligible.length - attemptedEnd,
     };
   }
