@@ -1891,7 +1891,7 @@
       "openWorldHint": false,
       "readOnlyHint": false
     },
-    "description": "Patches files in one batch with patchStrategy 'ast' or 'aider_block'; every result reports changedLines, and diff=true adds a unified diff. Preview applies without formatting or committing; formatting runs only at commit, including previewReceipt commits. Receipts are reserved across the batch: retry only after confirmed no-change or verified rollback, otherwise preview again.",
+    "description": "Patches files in one batch with patchStrategy 'ast' or 'aider_block'; every result reports changedLines, and diff=true adds a unified diff. expectedSha256 required by default; supplied hashes enforced. Preview applies without formatting or committing; formatting runs only at commit, including previewReceipt commits. Receipts are reserved across the batch: retry only after confirmed no-change or verified rollback, otherwise preview again.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -2118,7 +2118,7 @@
       "openWorldHint": false,
       "readOnlyHint": true
     },
-    "description": "Reads files in auto, ast, or text mode; match returns matching lines with line/column and is a text read (omit mode or use mode:'text'). Each result is a settled outcome in request order with a whole-file SHA-256; capabilities appear only with includeCapabilities. If every item rejects, the call errors with the first item's error.",
+    "description": "Reads files in auto, ast, or text mode; match returns matching lines with line/column and is a text read (omit mode or use mode:'text'). Slices default to [0,100], capped at 1000 lines / 1MiB. Each result is a settled outcome in request order with a whole-file SHA-256; capabilities appear only with includeCapabilities. If every item rejects, the call errors with the first item's error.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,

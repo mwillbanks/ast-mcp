@@ -2,6 +2,7 @@ import { beforeEach, expect, test } from "bun:test";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 
 import { resolveConfig, withConfig } from "../../src/config";
 import { configRegistry } from "../../src/config/registry";
@@ -457,3 +458,95 @@ test("single missing file errors at top level through local and configured execu
     await rm(folder, { force: true, recursive: true });
   }
 });
+
+test("workspace file results echo workspaceId and round-trip its relative paths", async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "ast-mcp-file-tools-id-"));
+  try {
+    await mkdir(path.join(root, ".git"));
+    await writeFile(
+      path.join(root, "ast-mcp.toml"),
+      [
+        "version = 2",
+        "[[paths]]",
+        'id = "workspace"',
+        'path = "."',
+        'policies = { read = "allow", write = "allow", delete = "allow" }',
+        "",
+      ].join("\n"),
+    );
+    const notes = path.join(root, "notes.txt");
+    await writeFile(notes, "alpha\n");
+    const handlers = new Map<string, RegisteredTool>();
+    const server = {
+      server: {
+        getClientCapabilities: () => ({ roots: {} }),
+        listRoots: async () => ({
+          roots: [{ name: path.basename(root), uri: pathToFileURL(root).href }],
+        }),
+        setNotificationHandler: () => {},
+      },
+      registerTool(
+        name: string,
+        _definition: unknown,
+        handler: RegisteredTool,
+      ) {
+        handlers.set(name, handler);
+      },
+    };
+    const execute = configuredExecution(server as never);
+    registerFileTools(server as never, execute);
+    const workspace = await execute.openWorkspace!({ directory: root });
+    const workspaceId = workspace.selectionWorkspaceId ?? workspace.workspaceId;
+    type Data = {
+      files: Array<{
+        status: string;
+        value?: { filePath: string; sha256: string };
+      }>;
+      workspaceId?: string;
+    };
+    const call = (
+      name: string,
+      args: Record<string, unknown>,
+    ): Promise<unknown> =>
+      (
+        handlers.get(name)! as unknown as (
+          input: Record<string, unknown>,
+          context: unknown,
+        ) => Promise<unknown>
+      )(args, {});
+    const readResult = (await call("file_read", {
+      files: [{ filePath: "notes.txt", mode: "text" }],
+      workspaceId,
+    })) as unknown as { isError?: boolean; structuredContent: { data: Data } };
+    expect(readResult.isError, JSON.stringify(readResult)).not.toBeTrue();
+    const readData = readResult.structuredContent.data;
+    expect(readData.workspaceId).toBe(workspaceId);
+    expect(readData.files[0]).toMatchObject({
+      status: "fulfilled",
+      value: { filePath: "notes.txt" },
+    });
+    const echoedPath = readData.files[0]!.value!.filePath;
+    const hashed = (await call("file_hash", {
+      filePaths: [echoedPath],
+      workspaceId: readData.workspaceId,
+    })) as unknown as { isError?: boolean; structuredContent: { data: Data } };
+    expect(hashed.isError, JSON.stringify(hashed)).not.toBeTrue();
+    expect(hashed.structuredContent.data.workspaceId).toBe(workspaceId);
+    expect(hashed.structuredContent.data.files[0]).toMatchObject({
+      status: "fulfilled",
+      value: {
+        filePath: "notes.txt",
+        sha256: new Bun.CryptoHasher("sha256").update("alpha\n").digest("hex"),
+      },
+    });
+    const capabilities = (await call("file_capabilities", {
+      filePaths: [echoedPath],
+      workspaceId: readData.workspaceId,
+    })) as unknown as { isError?: boolean; structuredContent: { data: Data } };
+    expect(capabilities.isError, JSON.stringify(capabilities)).not.toBeTrue();
+    expect(capabilities.structuredContent.data.workspaceId).toBe(workspaceId);
+  } finally {
+    await configRegistry.close();
+    await rm(root, { force: true, recursive: true });
+  }
+}, 45_000);

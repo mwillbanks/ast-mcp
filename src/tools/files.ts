@@ -18,6 +18,7 @@ import {
   tryPatchWithoutAdmission,
   writeFilesSafely,
 } from "../patch/engine";
+import { workspaceIdForResult } from "../runtime/display-path";
 import {
   FILE_READ_MAX_BATCH,
   FILE_READ_MAX_BYTES,
@@ -127,7 +128,7 @@ export default function registerFileTools(
         readOnlyHint: true,
       },
       description:
-        "Reads files in auto, ast, or text mode; match returns matching lines with line/column and is a text read (omit mode or use mode:'text'). Each result is a settled outcome in request order with a whole-file SHA-256; capabilities appear only with includeCapabilities. If every item rejects, the call errors with the first item's error.",
+        "Reads files in auto, ast, or text mode; match returns matching lines with line/column and is a text read (omit mode or use mode:'text'). Slices default to [0,100], capped at 1000 lines / 1MiB. Each result is a settled outcome in request order with a whole-file SHA-256; capabilities appear only with includeCapabilities. If every item rejects, the call errors with the first item's error.",
       inputSchema: z
         .object({
           files: z.array(readTarget).min(1).max(FILE_READ_MAX_BATCH),
@@ -139,13 +140,19 @@ export default function registerFileTools(
     },
     async ({ files, revision, workspaceId }, context) => {
       try {
+        let echoedWorkspaceId: string | undefined;
+        const results = await execute(
+          { files, revision, workspaceId },
+          async (signal) => {
+            echoedWorkspaceId = workspaceIdForResult();
+            return readFilesSafely(files, { signal });
+          },
+          context,
+          "file_read",
+        );
         return toolSuccess({
-          files: await execute(
-            { files, revision, workspaceId },
-            (signal) => readFilesSafely(files, { signal }),
-            context,
-            "file_read",
-          ),
+          files: results,
+          ...(echoedWorkspaceId ? { workspaceId: echoedWorkspaceId } : {}),
         });
       } catch (error) {
         return failure(error);
@@ -175,14 +182,21 @@ export default function registerFileTools(
     },
     async ({ filePaths, revision, workspaceId }, context) => {
       try {
+        let echoedWorkspaceId: string | undefined;
+        const results = await execute(
+          { filePaths, revision, workspaceId },
+          async (signal) => {
+            echoedWorkspaceId = workspaceIdForResult();
+            return inspectWorkspaceFileCapabilitiesSafely(filePaths, {
+              signal,
+            });
+          },
+          context,
+          "file_capabilities",
+        );
         return toolSuccess({
-          files: await execute(
-            { filePaths, revision, workspaceId },
-            (signal) =>
-              inspectWorkspaceFileCapabilitiesSafely(filePaths, { signal }),
-            context,
-            "file_capabilities",
-          ),
+          files: results,
+          ...(echoedWorkspaceId ? { workspaceId: echoedWorkspaceId } : {}),
         });
       } catch (error) {
         return failure(error);
@@ -211,13 +225,19 @@ export default function registerFileTools(
     },
     async ({ filePaths, revision, workspaceId }, context) => {
       try {
+        let echoedWorkspaceId: string | undefined;
+        const results = await execute(
+          { filePaths, revision, workspaceId },
+          async (signal) => {
+            echoedWorkspaceId = workspaceIdForResult();
+            return hashFilesSafely(filePaths, { signal });
+          },
+          context,
+          "file_hash",
+        );
         return toolSuccess({
-          files: await execute(
-            { filePaths, revision, workspaceId },
-            (signal) => hashFilesSafely(filePaths, { signal }),
-            context,
-            "file_hash",
-          ),
+          files: results,
+          ...(echoedWorkspaceId ? { workspaceId: echoedWorkspaceId } : {}),
         });
       } catch (error) {
         return failure(error);
@@ -247,7 +267,13 @@ export default function registerFileTools(
       executeFileMutation(
         execute,
         { files, revision, workspaceId },
-        (signal) => writeFilesSafely(files, { signal }),
+        async (signal) => {
+          const echoedWorkspaceId = workspaceIdForResult();
+          const result = await writeFilesSafely(files, { signal });
+          return echoedWorkspaceId
+            ? { ...result, workspaceId: echoedWorkspaceId }
+            : result;
+        },
         context,
         "file_write",
       ),
@@ -263,7 +289,7 @@ export default function registerFileTools(
         readOnlyHint: false,
       },
       description:
-        "Patches files in one batch with patchStrategy 'ast' or 'aider_block'; every result reports changedLines, and diff=true adds a unified diff. Preview applies without formatting or committing; formatting runs only at commit, including previewReceipt commits. Receipts are reserved across the batch: retry only after confirmed no-change or verified rollback, otherwise preview again.",
+        "Patches files in one batch with patchStrategy 'ast' or 'aider_block'; every result reports changedLines, and diff=true adds a unified diff. expectedSha256 required by default; supplied hashes enforced. Preview applies without formatting or committing; formatting runs only at commit, including previewReceipt commits. Receipts are reserved across the batch: retry only after confirmed no-change or verified rollback, otherwise preview again.",
       inputSchema: boundedFileBatch(
         z
           .object({
@@ -311,19 +337,24 @@ export default function registerFileTools(
         (file) => file.preview === true,
       );
       try {
+        let echoedWorkspaceId: string | undefined;
+        const result = await execute(
+          { files, revision, workspaceId },
+          async (signal) => {
+            echoedWorkspaceId = workspaceIdForResult();
+            const patch = () => patchFiles(files, { signal });
+            return (
+              (await tryPatchWithoutAdmission(files, signal, patch)) ??
+              withLanceMutationLifecycle(patch, { signal, preview })
+            );
+          },
+          context,
+          "file_patch",
+        );
         return toolSuccess(
-          await execute(
-            { files, revision, workspaceId },
-            async (signal) => {
-              const patch = () => patchFiles(files, { signal });
-              return (
-                (await tryPatchWithoutAdmission(files, signal, patch)) ??
-                withLanceMutationLifecycle(patch, { signal, preview })
-              );
-            },
-            context,
-            "file_patch",
-          ),
+          echoedWorkspaceId
+            ? { ...result, workspaceId: echoedWorkspaceId }
+            : result,
         );
       } catch (error) {
         return failure(error);

@@ -411,6 +411,8 @@ test("dense long line: output bytes stay bounded and continuation pages the rema
     ]);
     expect(firstData).toMatchObject({ exhaustive: false, truncated: true });
     expect(firstData.scan.continuation?.cursor.length).toBeGreaterThan(0);
+    // Budget cuts resume mid-file, so the top-level cursor is presented.
+    expect(firstData.cursor).toBe(firstData.scan.continuation?.cursor);
 
     const collected = firstData.items.map((item) => item.column);
     let cursor = firstData.scan.continuation?.cursor;

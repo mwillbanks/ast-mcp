@@ -58,7 +58,6 @@ export const ScanCoverageSchema = z
   .strict();
 const CommonIntelligenceDataSchema = z
   .object({
-    cursor: z.string().min(1).optional(),
     freshness: z
       .object({
         dirtyOverlayId: DirtyOverlayArtifactIdSchema.nullable(),

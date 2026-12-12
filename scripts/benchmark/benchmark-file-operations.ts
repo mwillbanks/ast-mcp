@@ -288,7 +288,7 @@ async function invokeHashTool(
   // Under a selected workspace, filePath fields emit displayPath; without
   // one they keep the resolved absolute path.
   const expectedFilePath = workspace
-    ? displayPath(path.dirname(filePath), filePath, path.dirname(filePath))
+    ? displayPath(workspace.checkoutRoot, filePath, workspace.checkoutRoot)
     : filePath.split(path.sep).join("/");
   if (
     !result.structuredContent?.ok ||

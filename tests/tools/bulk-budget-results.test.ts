@@ -495,6 +495,7 @@ test("scan_limit continuation is gated to unionable tools", async () => {
       scan: { parsed: 2, omitted: { scanLimit: 1 } },
     });
     expect(graphed.structuredContent.data.scan.continuation).toBeUndefined();
+    expect(graphed.structuredContent.data.cursor).toBeUndefined();
     expect(graphed.structuredContent.data.suggestedNextCall).toContain(
       "narrower",
     );
@@ -680,7 +681,10 @@ test("scan cursor resumes at its next file after an earlier file is inserted", a
       parsed: 2,
       continuation: { remaining: 1 },
     });
-    const cursor = first.structuredContent.data.scan.continuation?.cursor;
+    expect(first.structuredContent.data.cursor).toBe(
+      first.structuredContent.data.scan.continuation?.cursor,
+    );
+    const cursor = first.structuredContent.data.cursor;
     // Sorts before the cursor's next file (m3.ts) but after m1.ts.
     await writeFile(
       path.join(root, "m1b.ts"),
@@ -736,6 +740,7 @@ test("output-truncated page suppresses scan continuation", async () => {
     // 50 hits were cut inside page 1 by the default limit; a cursor to b.ts
     // must not be presented as completing those lost items.
     expect(first.structuredContent.data.scan.continuation).toBeUndefined();
+    expect(first.structuredContent.data.cursor).toBeUndefined();
     expect(first.structuredContent.data.suggestedNextCall).toContain(
       "narrower",
     );
