@@ -23,7 +23,7 @@ Read a reference only when its trigger occurs:
 
 - `references/tool-catalog.md` for a tool, input, or limit that the call shapes below do not cover.
 - `references/patch-state-machine.md` after a rejected patch, a stale receipt, or an ambiguous match.
-- `references/configuration.md` for path rules, approvals, formatting, and telemetry.
+- `references/configuration.md` for path rules, approvals, and telemetry.
 - `references/installation.md` for missing, disconnected, outdated, or incompatible tools and stale instructions.
 
 ## Call shapes
@@ -62,7 +62,7 @@ Use shell commands only for Git metadata, repository validation, runtime checks,
 
 ## Stop and recover
 
-Stop on missing tools, disconnections, stale hashes, stale receipts, ambiguous matches, capped results, permission failures, or formatter failures.
+Stop on missing tools, disconnections, stale hashes, stale receipts, ambiguous matches, capped results, permission failures.
 Reinspect affected files and rebuild the guarded operation. Never switch to a fallback writer.
 The host controls reconnection and skill activation. A skill cannot reconnect its server.
 Follow the installation reference before repairing package versions, host entries, runtime configuration, or selected manual skills.
