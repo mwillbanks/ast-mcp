@@ -1,0 +1,20 @@
+AGENTS.md
+  h_0d88d2d82561a7 39,41
+templates/AGENTS.md
+  h_0d88d2d82561a7 37,39
+templates/skills/ast-mcp/references/agents-guidance.md
+  h_0d88d2d82561a7 37,39
+tests/tooling/guidance-routing.test.ts
+  h_0d88d2d82561a7 35
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "30a84ec61a31523db5b162b344d14bacbedeb5aa",
+  "prompts": {},
+  "humans": {
+    "h_0d88d2d82561a7": {
+      "author": "Mike Willbanks <me@mike.engineer>"
+    }
+  }
+}
