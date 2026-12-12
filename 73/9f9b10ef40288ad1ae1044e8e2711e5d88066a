@@ -1,0 +1,16 @@
+src/config/index.ts
+  h_0d88d2d82561a7 353-369,379
+tests/config/index.test.ts
+  h_0d88d2d82561a7 174,180-181,187-188,438-477
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "739f9b10ef40288ad1ae1044e8e2711e5d88066a",
+  "prompts": {},
+  "humans": {
+    "h_0d88d2d82561a7": {
+      "author": "Mike Willbanks <me@mike.engineer>"
+    }
+  }
+}
