@@ -290,7 +290,7 @@ export default function registerFileTools(
         readOnlyHint: false,
       },
       description:
-        "Patches 1-50 files (ast/aider_block); changedLines, diff=true adds diff. expectedSha256 required unless safety.require_hash=false; supplied enforced. Preview: no format/commit; format only at commit incl. previewReceipt. Receipts reserved: retry after no-change/rollback confirmed, else re-preview. Approval top-level.",
+        "Patches 1-50 files (ast/aider_block); changedLines, diff=true adds diff. expectedSha256 required unless safety.require_hash=false; supplied enforced. Preview: no commit. Receipts reserved: retry after no-change/rollback confirmed, else re-preview. Approval top-level.",
       inputSchema: boundedFileBatch(
         z
           .object({

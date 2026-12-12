@@ -1798,7 +1798,7 @@
       "openWorldHint": false,
       "readOnlyHint": false
     },
-    "description": "Patches 1-50 files (ast/aider_block); changedLines, diff=true adds diff. expectedSha256 required unless safety.require_hash=false; supplied enforced. Preview: no format/commit; format only at commit incl. previewReceipt. Receipts reserved: retry after no-change/rollback confirmed, else re-preview. Approval top-level.",
+    "description": "Patches 1-50 files (ast/aider_block); changedLines, diff=true adds diff. expectedSha256 required unless safety.require_hash=false; supplied enforced. Preview: no commit. Receipts reserved: retry after no-change/rollback confirmed, else re-preview. Approval top-level.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,

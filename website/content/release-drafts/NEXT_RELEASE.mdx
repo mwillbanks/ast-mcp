@@ -31,6 +31,6 @@ The top-level `cursor` is absent when the page itself was truncated, so followin
 
 ## Breaking change: source formatting removed
 
-Source formatting is removed. The `[formatting]` section, `[[formatting.formatters]]` entries, `[dependencies] dprint_binary`, and the `AST_MCP_DPRINT_CONFIG` and `DPRINT_BINARY` environment overrides no longer exist. `file_patch` and `file_write` no longer run formatters; run your own formatter on changed files. Configuration files containing the removed keys now fail validation loudly. Version 1 migration deletes removed sections and warns. The unused direct `sharp` dependency and its override are also removed. Removed since NEXT_RELEASE.
+Source formatting is removed. The `[formatting]` section, `[[formatting.formatters]]` entries, `[dependencies] dprint_binary`, and the `AST_MCP_DPRINT_CONFIG` and `DPRINT_BINARY` environment overrides no longer exist. `file_patch` and `file_write` no longer run formatters; run your own formatter on changed files. Removed keys are silently stripped at load; migration deletes them with a warning. The unused direct `sharp` dependency and its override are also removed. Removed since NEXT_RELEASE.
 
 The installer now preserves comments in commented JSONC host configuration files it edits. Available since NEXT_RELEASE.
