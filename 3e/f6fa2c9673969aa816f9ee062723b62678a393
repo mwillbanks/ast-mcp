@@ -1,0 +1,24 @@
+templates/skills/ast-mcp/scripts/binary-resolution.ts
+  s_5e4ae74fed1384::t_c93afcadc80ebf 1,218-244
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "3ef6fa2c9673969aa816f9ee062723b62678a393",
+  "prompts": {},
+  "humans": {
+    "h_0d88d2d82561a7": {
+      "author": "Mike Willbanks <me@mike.engineer>"
+    }
+  },
+  "sessions": {
+    "s_5e4ae74fed1384": {
+      "agent_id": {
+        "tool": "cursor",
+        "id": "81b01f40-7a8b-4ca3-b603-05731afb7eb7",
+        "model": "headless"
+      },
+      "human_author": "Mike Willbanks <me@mike.engineer>"
+    }
+  }
+}
