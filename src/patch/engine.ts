@@ -172,6 +172,7 @@ async function commit(
 ): Promise<{
   chattr: Awaited<ReturnType<typeof resultingFileChattr>>;
   createdDirectories: string[];
+  directorySyncFailed?: boolean;
   sha256: string;
 }> {
   const next = temporary(filePath);
@@ -208,10 +209,19 @@ async function commit(
     await rename(next, filePath);
     temporaryCreated = false;
     committed = true;
-    await syncDirectory(path.dirname(filePath));
+    // The rename has landed; a directory-sync failure (e.g. EINVAL on some
+    // FUSE/network filesystems) must not fail the write or skip rollback
+    // bookkeeping. Report it on the result instead.
+    let directorySyncFailed = false;
+    try {
+      await syncDirectory(path.dirname(filePath));
+    } catch {
+      directorySyncFailed = true;
+    }
     return {
       chattr: committedChattr,
       createdDirectories,
+      ...(directorySyncFailed ? { directorySyncFailed: true } : {}),
       sha256: committedSha256,
     };
   } catch (error) {
@@ -892,7 +902,7 @@ async function applyLockedPatch(
     candidate,
     request.diff,
   );
-  await commit(
+  const committed = await commit(
     filePath,
     candidate,
     context.mode,
@@ -906,6 +916,7 @@ async function applyLockedPatch(
     filePath: resultPathFor(filePath),
     preview: false,
     sha256: sha256(candidate),
+    ...(committed.directorySyncFailed ? { directorySyncFailed: true } : {}),
     ...(prepared.sql ? { sql: prepared.sql } : {}),
   };
 }
@@ -1051,7 +1062,7 @@ async function applyPreparedPatch(
           candidate,
           prepared.diffRequested,
         );
-  await commit(
+  const committed = await commit(
     filePath,
     candidate,
     prepared.mode,
@@ -1063,6 +1074,7 @@ async function applyPreparedPatch(
     ...prepared.result,
     ...changes,
     sha256: sha256(candidate),
+    ...(committed.directorySyncFailed ? { directorySyncFailed: true } : {}),
     ...(sql ? { sql: structuredClone(sql) } : {}),
   };
 }
@@ -1664,6 +1676,7 @@ async function writeFileResolved(
     chattr: committed.chattr,
     created: !candidate.existing,
     createdDirectories: committed.createdDirectories,
+    ...(committed.directorySyncFailed ? { directorySyncFailed: true } : {}),
     filePath: resultPathFor(args.filePath),
     sha256: committed.sha256,
   };
