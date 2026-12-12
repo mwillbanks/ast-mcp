@@ -1,0 +1,24 @@
+CHANGELOG.md
+  h_0d88d2d82561a7 14
+CONTRIBUTING.md
+  h_0d88d2d82561a7 3,64,84,92
+README.md
+  h_0d88d2d82561a7 29,49,55,90,178,180,204
+src/tools/files.ts
+  h_0d88d2d82561a7 293
+website/content/release-drafts/NEXT_RELEASE.mdx
+  h_0d88d2d82561a7 34
+website/src/data/tool-reference.json
+  h_0d88d2d82561a7 1801
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "57083f0d690065d048b3c73be139ec263a3cf342",
+  "prompts": {},
+  "humans": {
+    "h_0d88d2d82561a7": {
+      "author": "Mike Willbanks <me@mike.engineer>"
+    }
+  }
+}
