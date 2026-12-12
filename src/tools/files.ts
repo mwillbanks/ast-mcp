@@ -126,7 +126,8 @@ export default function registerFileTools(
         openWorldHint: false,
         readOnlyHint: true,
       },
-      description: `Reads files using an agent-selected auto, ast, or text mode. AST mode returns a source map/requested symbols or RFC 6901-selected structured-document values; text mode returns a bounded slice. With match, returns matching lines and each hit's line/column; match reads are text reads, so omit mode or use mode:'text'. Each result includes a streaming whole-file SHA-256; capabilities are included only when includeCapabilities is true. Text slices default to lines [0, 100] and are capped at ${FILE_READ_MAX_LINES} lines and ${FILE_READ_MAX_BYTES} bytes. Returns one settled outcome per request in request order ({status:'fulfilled',value} or {status:'rejected',error:{message,code?,retryable?,details?,suggestedNextCall?}}): one bad file never loses sibling reads. If every item rejects, the call itself errors with the first item's error. Abort rejects the whole call.`,
+      description:
+        "Reads files in auto, ast, or text mode; match returns matching lines with line/column and is a text read (omit mode or use mode:'text'). Each result is a settled outcome in request order with a whole-file SHA-256; capabilities appear only with includeCapabilities. If every item rejects, the call errors with the first item's error.",
       inputSchema: z
         .object({
           files: z.array(readTarget).min(1).max(FILE_READ_MAX_BATCH),
@@ -262,7 +263,7 @@ export default function registerFileTools(
         readOnlyHint: false,
       },
       description:
-        "Patches multiple files in one declared files batch. Each value contains a patchStrategy, ordered aiderBlocks or astRules, and optional preview mode. Every result, including a receipt commit, reports changedLines counts; set diff=true to also return a unified diff. A fresh expectedSha256 is required by default; safety.require_hash=false makes it optional, but supplied hashes remain enforced. Preview applies the strategy without formatting or committing; formatting runs only at commit, including previewReceipt commit. Receipts are reserved across the batch and consumed after mutation completion; confirmed no-change or verified rollback permits retry until expiry, while changed source or uncertain recovery requires a new preview.",
+        "Patches files in one batch with patchStrategy 'ast' or 'aider_block'; every result reports changedLines, and diff=true adds a unified diff. Preview applies without formatting or committing; formatting runs only at commit, including previewReceipt commits. Receipts are reserved across the batch: retry only after confirmed no-change or verified rollback, otherwise preview again.",
       inputSchema: boundedFileBatch(
         z
           .object({
