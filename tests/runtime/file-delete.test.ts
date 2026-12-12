@@ -897,8 +897,10 @@ test("file_delete aggregates failures when rollback verification fails", async (
     ...args: Parameters<typeof fsPromises.chmod>
   ) => {
     // Restore with the wrong mode so rollback verification must fail.
+    // Toggle owner-write: Windows chmod honours only that bit (readonly),
+    // so a fixed 0o777 collapses to the writable snapshot mode there.
     if (rollbackArmed && String(args[0]).endsWith("a.txt"))
-      return originalChmod(args[0], 0o777);
+      return originalChmod(args[0], Number(args[1]) ^ 0o200);
     return originalChmod(...args);
   }) as typeof fsPromises.chmod);
   let failure: unknown;
@@ -922,6 +924,7 @@ test("file_delete aggregates failures when rollback verification fails", async (
     ).details?.affectedPaths,
   ).toEqual([await realpath(a)]);
   expect(await readFile(b, "utf8")).toBe("b\n");
+  await originalChmod(a, 0o666); // undo any Windows readonly bit for cleanup
 });
 
 test("file_delete rechecks importers created while the recheck itself parses", async () => {
