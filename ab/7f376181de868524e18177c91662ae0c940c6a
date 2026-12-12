@@ -1,0 +1,16 @@
+src/installer/index.ts
+  h_0d88d2d82561a7 524-531,560
+tests/installer/host-preservation.test.ts
+  h_0d88d2d82561a7 148-169
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "ab7f376181de868524e18177c91662ae0c940c6a",
+  "prompts": {},
+  "humans": {
+    "h_0d88d2d82561a7": {
+      "author": "Mike Willbanks <me@mike.engineer>"
+    }
+  }
+}
