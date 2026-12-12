@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import path from "node:path";
 
 import type { McpServer, ServerContext } from "@modelcontextprotocol/server";
@@ -16,6 +17,7 @@ import { withWorkspaceGitContext } from "../intelligence/workspace/git.ts";
 import {
   currentWorkspace,
   WorkspaceError,
+  type WorkspaceExpectations,
   type WorkspaceHandle,
   WorkspaceRegistry,
   withWorkspaceContext,
@@ -24,6 +26,68 @@ import { withApprovalContext } from "../runtime/approval";
 import { assertReadableTree } from "../runtime/path-policy";
 import { canonicalPathWithin } from "../runtime/path-utils";
 import type { Telemetry } from "../runtime/telemetry";
+
+interface WorkspaceMemo {
+  handles: Map<string, WorkspaceHandle>;
+}
+
+const workspaceMemo = new AsyncLocalStorage<WorkspaceMemo>();
+
+function withWorkspaceMemo<T>(operation: () => T): T {
+  if (workspaceMemo.getStore()) return operation();
+  return workspaceMemo.run({ handles: new Map() }, operation);
+}
+
+function memoizeWorkspace(workspace: WorkspaceHandle): void {
+  const memo = workspaceMemo.getStore();
+  if (!memo) return;
+  memo.handles.set(workspace.workspaceId, workspace);
+  if (workspace.selectionWorkspaceId)
+    memo.handles.set(workspace.selectionWorkspaceId, workspace);
+}
+
+function expectationsMatch(
+  workspace: WorkspaceHandle,
+  workspaceId: string,
+  expectations: WorkspaceExpectations,
+): boolean {
+  if (
+    workspaceId !== workspace.workspaceId &&
+    workspaceId !== workspace.selectionWorkspaceId
+  )
+    return false;
+  if (
+    expectations.configurationGeneration !== undefined &&
+    expectations.configurationGeneration !== workspace.configurationGeneration
+  )
+    return false;
+  if (
+    expectations.revisionId !== undefined &&
+    expectations.revisionId !== workspace.selectedRevision.revisionId
+  )
+    return false;
+  if (
+    expectations.storageDomainId !== undefined &&
+    expectations.storageDomainId !== workspace.storageDomain.domainId
+  )
+    return false;
+  return true;
+}
+
+async function memoizedGet(
+  registry: WorkspaceRegistry,
+  workspaceId: string,
+  expectations: WorkspaceExpectations = {},
+): Promise<WorkspaceHandle> {
+  const memo = workspaceMemo.getStore();
+  const cached = memo?.handles.get(workspaceId);
+  if (cached && expectationsMatch(cached, workspaceId, expectations))
+    return cached;
+  const workspace = await registry.get(workspaceId, expectations);
+  memoizeWorkspace(workspace);
+  memo?.handles.set(workspaceId, workspace);
+  return workspace;
+}
 
 export interface OpenConfiguredWorkspace {
   directory: string;
@@ -263,6 +327,7 @@ async function configuredWorkspace(
       };
     },
   });
+  memoizeWorkspace(workspace);
   const current = await configRegistry.get(resolution);
   if (workspace.configurationGeneration !== current.generation)
     throw new WorkspaceError(
@@ -275,7 +340,8 @@ async function configuredWorkspace(
       true,
       "workspace_open",
     );
-  const verified = await registry.get(
+  const verified = await memoizedGet(
+    registry,
     workspace.selectionWorkspaceId ?? workspace.workspaceId,
     {
       configurationGeneration: current.generation,
@@ -407,7 +473,7 @@ export function configuredExecution(
     let workspace =
       request.workspaceId === undefined
         ? undefined
-        : await registry.get(request.workspaceId);
+        : await memoizedGet(registry, request.workspaceId);
     if (workspace) {
       if (request.workspaceId !== undefined || !isFileOperation(tool))
         await registry.validateRequestPaths(
@@ -421,7 +487,8 @@ export function configuredExecution(
         launchCwd: options.launchCwd,
         requestPaths: [workspaceDirectory(workspace)],
       });
-      workspace = await registry.get(
+      workspace = await memoizedGet(
+        registry,
         workspace.selectionWorkspaceId ?? workspace.workspaceId,
         {
           configurationGeneration: current.generation,
@@ -525,12 +592,14 @@ export function configuredExecution(
     context,
     tool = "ast-mcp",
   ) =>
-    withWorkspaceGitContext({ signal: requestSignal(context) }, () =>
-      telemetry
-        ? telemetry.run(tool, () =>
-            executeConfigured(args, operation, context, tool),
-          )
-        : executeConfigured(args, operation, context, tool),
+    withWorkspaceMemo(() =>
+      withWorkspaceGitContext({ signal: requestSignal(context) }, () =>
+        telemetry
+          ? telemetry.run(tool, () =>
+              executeConfigured(args, operation, context, tool),
+            )
+          : executeConfigured(args, operation, context, tool),
+      ),
     );
   execute.clientRoots = clientRoots;
   execute.configurationSnapshot = async (context) => {
@@ -589,8 +658,10 @@ export function configuredExecution(
       telemetry?.select(opened.config);
       return opened;
     };
-    return withWorkspaceGitContext({ signal: requestSignal(context) }, () =>
-      telemetry ? telemetry.run("workspace_open", open) : open(),
+    return withWorkspaceMemo(() =>
+      withWorkspaceGitContext({ signal: requestSignal(context) }, () =>
+        telemetry ? telemetry.run("workspace_open", open) : open(),
+      ),
     );
   };
   execute.openWorkspace = async (input, context) =>

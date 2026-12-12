@@ -155,6 +155,8 @@ function matchedRoots(roots: string[], requestPaths: string[]): string[] {
   ];
 }
 
+const MAX_WORKSPACES = 128;
+
 export class WorkspaceRegistry {
   readonly #workspaces = new Map<string, WorkspaceRecord>();
   readonly #revalidations = new WeakMap<WorkspaceRecord, Promise<void>>();
@@ -652,6 +654,11 @@ export class WorkspaceRegistry {
       openingWorkspaceId: workspace.workspaceId,
       workspace,
     });
+    while (this.#workspaces.size > MAX_WORKSPACES) {
+      const oldest = this.#workspaces.keys().next().value;
+      if (oldest === undefined) break;
+      this.#workspaces.delete(oldest);
+    }
     return workspace;
   }
 

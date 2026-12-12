@@ -302,3 +302,27 @@ test("a late revalidation cannot overwrite a reopened selection", async () => {
   expect(current.workspaceId).toBe(late.workspaceId);
   expect(await registry.get(current.workspaceId)).toBe(current);
 });
+test("registry evicts oldest workspaces beyond the cap", async () => {
+  const root = await temporary();
+  const registry = new WorkspaceRegistry();
+  const opened: string[] = [];
+  for (let index = 0; index < 130; index++) {
+    const directory = path.join(root, String(index));
+    await mkdir(directory);
+    const workspace = await registry.open({
+      configurationGeneration: 1,
+      directory,
+    });
+    opened.push(workspace.selectionWorkspaceId!);
+  }
+  expect(registry.workspaceIds()).toHaveLength(128);
+  expect(registry.workspaceIds()).not.toContain(opened[0]);
+  expect(registry.workspaceIds()).not.toContain(opened[1]);
+  expect(registry.workspaceIds()).toContain(opened[129]);
+  await expect(registry.get(opened[129]!)).resolves.toMatchObject({
+    workspaceId: expect.any(String),
+  });
+  await expect(registry.get(opened[0]!)).rejects.toMatchObject({
+    code: "workspace_not_found",
+  });
+}, 60_000);
