@@ -1,0 +1,16 @@
+tests/patch/mutation-coverage.test.ts
+  h_0d88d2d82561a7 292-303,305-336
+tests/runtime/file-delete.test.ts
+  h_0d88d2d82561a7 2,16,18-19,480-487,489-493,495,497-503,539-1017
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "c2e0cfdd3b9f8cae4da20a81afd4cc234aa72d67",
+  "prompts": {},
+  "humans": {
+    "h_0d88d2d82561a7": {
+      "author": "Mike Willbanks <me@mike.engineer>"
+    }
+  }
+}
