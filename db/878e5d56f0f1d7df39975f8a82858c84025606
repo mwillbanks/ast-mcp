@@ -1,0 +1,18 @@
+src/tools/files.ts
+  h_0d88d2d82561a7 131
+src/tools/intelligence.ts
+  h_0d88d2d82561a7 1646
+website/src/data/tool-reference.json
+  h_0d88d2d82561a7 2121,3645
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "db878e5d56f0f1d7df39975f8a82858c84025606",
+  "prompts": {},
+  "humans": {
+    "h_0d88d2d82561a7": {
+      "author": "Mike Willbanks <me@mike.engineer>"
+    }
+  }
+}
