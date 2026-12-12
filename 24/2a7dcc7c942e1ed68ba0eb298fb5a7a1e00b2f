@@ -1,0 +1,16 @@
+src/intelligence/workspace/registry.ts
+  h_0d88d2d82561a7 211-215,217-224,246-251,662
+tests/intelligence/workspace/validation.test.ts
+  h_0d88d2d82561a7 305,309,319-332,334,339-342
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "242a7dcc7c942e1ed68ba0eb298fb5a7a1e00b2f",
+  "prompts": {},
+  "humans": {
+    "h_0d88d2d82561a7": {
+      "author": "Mike Willbanks <me@mike.engineer>"
+    }
+  }
+}
