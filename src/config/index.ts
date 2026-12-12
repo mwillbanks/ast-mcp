@@ -36,9 +36,7 @@ import {
 import {
   cliSchema,
   type CliOutputFormat,
-  createFormatterSchema,
   createHookSchema,
-  dependenciesSchema,
   httpSchema,
   type WorktreesMode,
   workspaceSchema,
@@ -50,19 +48,9 @@ export type { WorktreesMode };
 const schemaVersion = 1 as const;
 const hookSchema = createHookSchema(64);
 
-const formatterSchema = createFormatterSchema({});
 const fileV1Schema = z
   .object({
     cli: cliSchema.optional(),
-    dependencies: dependenciesSchema.optional(),
-    formatting: z
-      .object({
-        dprint_config: z.string().min(1).optional(),
-        enabled: z.boolean().optional(),
-        formatters: z.array(formatterSchema).max(64).optional(),
-      })
-      .strict()
-      .optional(),
     http: httpSchema.optional(),
     telemetry: z
       .object({ enabled: z.boolean().optional() })
@@ -94,7 +82,6 @@ export interface ResolvedConfig {
   cli: {
     output: { interactive: CliOutputFormat; nonInteractive: CliOutputFormat };
   };
-  dependencies: { dprintBinary?: string };
   files: {
     patch: {
       aiderMatchers: Array<
@@ -104,21 +91,6 @@ export interface ResolvedConfig {
       sql?: SqlAssistanceOptions;
     };
     read: { modes: Array<"ast" | "text"> };
-  };
-  formatting: {
-    dprintConfig: string;
-    enabled: boolean;
-    fallback: "preserve" | "dprint" | "reject";
-    formatters: Array<{
-      args: string[];
-      command: string;
-      enabled?: boolean;
-      extensions: string[];
-      globs: string[];
-      id: string;
-      mode: "stdout" | "in_place";
-      timeoutMs: number;
-    }>;
   };
   generation: number;
   intelligence: {
@@ -227,7 +199,6 @@ interface InternalConfig {
       non_interactive?: CliOutputFormat;
     };
   };
-  dependencies?: { dprint_binary?: string };
   files?: {
     patch?: {
       aider_matchers?: Array<
@@ -237,21 +208,6 @@ interface InternalConfig {
       sql?: SqlAssistanceOptions;
     };
     read?: { modes?: Array<"ast" | "text"> };
-  };
-  formatting?: {
-    dprint_config?: string;
-    enabled?: boolean;
-    fallback?: "preserve" | "dprint" | "reject";
-    formatters?: Array<{
-      args?: string[];
-      command: string;
-      enabled?: boolean;
-      extensions?: string[];
-      globs?: string[];
-      id?: string;
-      mode?: "stdout" | "in_place";
-      timeout_ms?: number;
-    }>;
   };
   intelligence?: {
     federation?: { enabled?: boolean };
@@ -338,48 +294,6 @@ const resolvedCache = new Map<
   string,
   { fingerprint: string; value: ResolvedConfig }
 >();
-const dprintConfigCache = new Map<
-  string,
-  { fingerprint: string; promise: Promise<string> }
->();
-
-async function validateDprintConfig(filePath: string): Promise<string> {
-  const metadata = await stat(filePath).catch((error) => {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
-    throw error;
-  });
-  if (!metadata)
-    throw new ConfigurationError(
-      `formatting.dprint_config does not exist: ${filePath}`,
-    );
-  if (!metadata.isFile())
-    throw new ConfigurationError(
-      `formatting.dprint_config is not a file: ${filePath}`,
-    );
-  const fingerprint = `${metadata.mtimeMs}:${metadata.size}`;
-  const cached = dprintConfigCache.get(filePath);
-  if (cached?.fingerprint === fingerprint) return cached.promise;
-  const promise = Bun.file(filePath)
-    .text()
-    .then((source) => {
-      let parsed: unknown;
-      try {
-        parsed = Bun.JSONC.parse(source);
-      } catch (error) {
-        throw new ConfigurationError(
-          `Invalid dprint configuration at ${filePath}: ${error instanceof Error ? error.message : String(error)}`,
-        );
-      }
-      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed))
-        throw new ConfigurationError(
-          `Invalid dprint configuration at ${filePath}: expected an object`,
-        );
-      return fingerprint;
-    });
-  dprintConfigCache.set(filePath, { fingerprint, promise });
-  return promise;
-}
-
 function resolveFileUri(value: string) {
   if (!value.startsWith("file:")) return value;
   try {
@@ -537,14 +451,6 @@ function environmentRoots(
   return usage.use("AST_MCP_ROOTS", roots);
 }
 
-function environmentDependencies(
-  env: NodeJS.ProcessEnv,
-  usage: EnvironmentUsage,
-) {
-  const dprintBinary = usage.use("DPRINT_BINARY", env.DPRINT_BINARY);
-  return dprintBinary ? { dprint_binary: dprintBinary } : undefined;
-}
-
 function environmentIntelligence(
   env: NodeJS.ProcessEnv,
   usage: EnvironmentUsage,
@@ -560,18 +466,6 @@ function environmentIntelligence(
   return modelId
     ? { retrieval: { embedding: { model_id: modelId.trim() } } }
     : undefined;
-}
-
-function environmentFormatting(
-  env: NodeJS.ProcessEnv,
-  cwd: string,
-  usage: EnvironmentUsage,
-) {
-  const configured = env.AST_MCP_DPRINT_CONFIG
-    ? path.resolve(cwd, env.AST_MCP_DPRINT_CONFIG)
-    : undefined;
-  const dprintConfig = usage.use("AST_MCP_DPRINT_CONFIG", configured);
-  return dprintConfig ? { dprint_config: dprintConfig } : undefined;
 }
 
 function environmentHttp(env: NodeJS.ProcessEnv, usage: EnvironmentUsage) {
@@ -629,15 +523,11 @@ function environmentLayer(
   const environmentRootsValue = environmentRoots(env, cwd, usage);
   const roots = suppressRootSelectors ? undefined : environmentRootsValue;
   const safety = environmentSafety(env, usage);
-  const formatting = environmentFormatting(env, cwd, usage);
   const intelligence = environmentIntelligence(env, usage);
-  const dependencies = environmentDependencies(env, usage);
   const http = environmentHttp(env, usage);
   return {
     names: usage.names,
     value: {
-      dependencies,
-      formatting,
       http,
       intelligence,
       safety,
@@ -673,11 +563,6 @@ const leaves = [
   "files.patch.sql.policy",
   "files.patch.sql.variant",
   "files.patch.sql.version",
-  "formatting.dprint_config",
-  "formatting.enabled",
-  "formatting.fallback",
-  "formatting.formatters",
-  "dependencies.dprint_binary",
   "intelligence.federation.enabled",
   "intelligence.generation.enabled",
   "intelligence.generation.provider",
@@ -708,8 +593,6 @@ const mergeSections = [
   "telemetry",
   "safety",
   "files",
-  "formatting",
-  "dependencies",
   "intelligence",
   "http",
   "mcp",
@@ -932,19 +815,9 @@ function matchedProjectRoots(
   return matched.length ? matched : [candidates[0] as string];
 }
 
-function defaultInternalConfig(
-  candidates: string[],
-  projectRoot: string,
-): InternalConfig {
+function defaultInternalConfig(candidates: string[]): InternalConfig {
   return {
     cli: { output: { interactive: "human", non_interactive: "json" } },
-    dependencies: {},
-    formatting: {
-      dprint_config: path.join(projectRoot, "dprint.json"),
-      enabled: false,
-      fallback: "preserve",
-      formatters: [],
-    },
     intelligence: {
       federation: { enabled: false },
       generation: { enabled: false, provider: null },
@@ -1003,29 +876,6 @@ function configProvenance(layers: ConfigLayer[]) {
     }
   }
   return provenance;
-}
-
-function resolvedFormatting(
-  value: InternalConfig,
-  dprintConfig: string,
-): ResolvedConfig["formatting"] {
-  return {
-    dprintConfig,
-    enabled: value.formatting?.enabled ?? false,
-    fallback: value.formatting?.fallback ?? "preserve",
-    formatters: (value.formatting?.formatters ?? []).map(
-      (formatter, index) => ({
-        args: formatter.args ?? [],
-        command: formatter.command,
-        enabled: formatter.enabled,
-        extensions: formatter.extensions ?? [],
-        globs: formatter.globs ?? [],
-        id: formatter.id ?? `legacy-${index + 1}`,
-        mode: formatter.mode ?? "stdout",
-        timeoutMs: formatter.timeout_ms ?? 30_000,
-      }),
-    ),
-  };
 }
 
 function resolvedFiles(value: InternalConfig): ResolvedConfig["files"] {
@@ -1206,7 +1056,6 @@ function resolvedWorkspace(
 
 function resolvedConfiguration(args: {
   candidates: string[];
-  dprintConfig: string;
   environment: ReturnType<typeof environmentLayer>;
   global: LoadedLayer;
   languagePacks: ResolvedLanguagePacks;
@@ -1218,7 +1067,6 @@ function resolvedConfiguration(args: {
 }): ResolvedConfig {
   const {
     candidates,
-    dprintConfig,
     environment,
     global,
     languagePacks,
@@ -1235,11 +1083,7 @@ function resolvedConfiguration(args: {
         nonInteractive: value.cli?.output?.non_interactive ?? "json",
       },
     },
-    dependencies: {
-      dprintBinary: value.dependencies?.dprint_binary,
-    },
     files: resolvedFiles(value),
-    formatting: resolvedFormatting(value, dprintConfig),
     generation: 0,
     intelligence: resolvedIntelligence(value),
     http: resolvedHttp(value),
@@ -1297,16 +1141,6 @@ async function loadResolutionLayers(
       ? loadLayer(projectPath)
       : Promise.resolve(missingProjectLayer(projectRoot)),
   ]);
-}
-
-async function resolvedDprint(value: InternalConfig, projectRoot: string) {
-  const enabled =
-    value.formatting?.enabled === true &&
-    value.formatting.fallback === "dprint";
-  const config =
-    value.formatting?.dprint_config ?? path.join(projectRoot, "dprint.json");
-  const fingerprint = enabled ? await validateDprintConfig(config) : "disabled";
-  return { config, fingerprint };
 }
 
 async function sameResolvedPath(left: string, right: string): Promise<boolean> {
@@ -1403,7 +1237,7 @@ async function resolveForProject(
         }
       : projectValue;
   const layers: ConfigLayer[] = [
-    { name: "default", value: defaultInternalConfig(candidates, projectRoot) },
+    { name: "default", value: defaultInternalConfig(candidates) },
     { name: "global", value: global.value ?? {} },
     { name: "project", value: projectLayer },
     { name: "environment", value: environment.value },
@@ -1413,7 +1247,6 @@ async function resolveForProject(
     (version): version is 1 | 2 => version !== undefined,
   );
   if (sourceVersions.includes(1)) value.version = 1;
-  const dprint = await resolvedDprint(value, projectRoot);
   const key = JSON.stringify([
     configurationResolutionKey(options),
     canonicalizePathSync(projectRoot),
@@ -1423,13 +1256,12 @@ async function resolveForProject(
     candidates,
     trustedRoots,
   );
-  const fingerprint = `${global.fingerprint}|${project.fingerprint}|${dprint.fingerprint}|${linked.join("\0")}`;
+  const fingerprint = `${global.fingerprint}|${project.fingerprint}|${linked.join("\0")}`;
   const cached = resolvedCache.get(key);
   if (cached?.fingerprint === fingerprint) return cached.value;
   const resolved = await applyLinkedWorktrees(
     resolvedConfiguration({
       candidates,
-      dprintConfig: dprint.config,
       environment,
       global,
       languagePacks: resolveLanguagePacks(
@@ -1476,16 +1308,7 @@ function policy(config: ResolvedConfig) {
     languagePacks = settings;
   }
   return JSON.stringify({
-    dependencies: config.dependencies,
     files: config.files,
-    formatting: {
-      ...config.formatting,
-      dprintConfig:
-        config.provenance["formatting.dprint_config"] === "default" &&
-        (!config.formatting.enabled || config.formatting.fallback !== "dprint")
-          ? null
-          : config.formatting.dprintConfig,
-    },
     languagePacks,
     mcp: config.mcp.configuration,
     safety: config.safety,
@@ -1558,14 +1381,35 @@ export function configRequestPaths(value: unknown): string[] {
 
 const activeConfig = new AsyncLocalStorage<ResolvedConfig>();
 
+// Telemetry checks this per event; stat (mtime+size) is cheaper than re-reading and re-parsing.
+const telemetryEnabledCache = new Map<
+  string,
+  { fingerprint: string; promise: Promise<boolean> }
+>();
+
 export async function globalTelemetryEnabled(
   options: ResolveConfigOptions = {},
 ): Promise<boolean> {
+  const filePath = globalConfigPath(options);
   try {
-    return (
-      (await loadLayer(globalConfigPath(options))).value?.telemetry?.enabled !==
-      false
+    const metadata = await stat(filePath).catch(
+      (error: NodeJS.ErrnoException) =>
+        error.code === "ENOENT" ? undefined : Promise.reject(error),
     );
+    const fingerprint = metadata
+      ? `${metadata.mtimeMs}:${metadata.size}`
+      : "missing";
+    const cached = telemetryEnabledCache.get(filePath);
+    if (cached?.fingerprint === fingerprint) return cached.promise;
+    const promise = (async () => {
+      try {
+        return (await loadLayer(filePath)).value?.telemetry?.enabled !== false;
+      } catch {
+        return false;
+      }
+    })();
+    telemetryEnabledCache.set(filePath, { fingerprint, promise });
+    return promise;
   } catch {
     return false;
   }
@@ -1592,7 +1436,7 @@ export async function withResolvedConfig<T>(
 
 export function clearConfigCache() {
   clearGitWorktreeCache();
-  dprintConfigCache.clear();
   layerCache.clear();
   resolvedCache.clear();
+  telemetryEnabledCache.clear();
 }

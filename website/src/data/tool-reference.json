@@ -248,16 +248,6 @@
           },
           "type": "object"
         },
-        "dependencies": {
-          "additionalProperties": false,
-          "properties": {
-            "dprint_binary": {
-              "minLength": 1,
-              "type": "string"
-            }
-          },
-          "type": "object"
-        },
         "files": {
           "additionalProperties": false,
           "properties": {
@@ -329,89 +319,6 @@
                 }
               },
               "type": "object"
-            }
-          },
-          "type": "object"
-        },
-        "formatting": {
-          "additionalProperties": false,
-          "properties": {
-            "dprint_config": {
-              "anyOf": [
-                {
-                  "minLength": 1,
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ]
-            },
-            "enabled": {
-              "type": "boolean"
-            },
-            "fallback": {
-              "enum": ["preserve", "dprint", "reject"],
-              "type": "string"
-            },
-            "formatters": {
-              "items": {
-                "additionalProperties": false,
-                "properties": {
-                  "args": {
-                    "items": {
-                      "maxLength": 4096,
-                      "type": "string"
-                    },
-                    "maxItems": 64,
-                    "type": "array"
-                  },
-                  "command": {
-                    "maxLength": 4096,
-                    "minLength": 1,
-                    "type": "string"
-                  },
-                  "enabled": {
-                    "type": "boolean"
-                  },
-                  "extensions": {
-                    "items": {
-                      "pattern": "^\\.[^./\\\\]+$",
-                      "type": "string"
-                    },
-                    "maxItems": 64,
-                    "type": "array"
-                  },
-                  "globs": {
-                    "items": {
-                      "maxLength": 4096,
-                      "minLength": 1,
-                      "type": "string"
-                    },
-                    "maxItems": 64,
-                    "type": "array"
-                  },
-                  "id": {
-                    "maxLength": 128,
-                    "minLength": 1,
-                    "type": "string"
-                  },
-                  "mode": {
-                    "default": "stdout",
-                    "enum": ["stdout", "in_place"],
-                    "type": "string"
-                  },
-                  "timeout_ms": {
-                    "exclusiveMinimum": 0,
-                    "maximum": 120000,
-                    "type": "integer"
-                  }
-                },
-                "required": ["command", "id"],
-                "type": "object"
-              },
-              "maxItems": 64,
-              "type": "array"
             }
           },
           "type": "object"
@@ -793,7 +700,7 @@
       "openWorldHint": false,
       "readOnlyHint": true
     },
-    "description": "Returns redacted effective config, provenance, generation, formatters, health metadata.",
+    "description": "Returns redacted effective config, provenance, generation, health metadata.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,

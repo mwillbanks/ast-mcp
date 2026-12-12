@@ -5,10 +5,10 @@ import path from "node:path";
 import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 
-import { currentConfig, type ResolvedConfig } from "../config";
+import { currentConfig } from "../config";
 import { configRegistry } from "../config/registry";
 import { cliSchema } from "../config/schema-common";
-import { formatterV2Schema, safetyCoreFields } from "../config/v2-schema";
+import { safetyCoreFields } from "../config/v2-schema";
 import {
   toolFailure,
   toolOutputSchema,
@@ -265,22 +265,6 @@ async function readBoundedDocument(filePath: string): Promise<Buffer> {
   }
 }
 
-function formattingStatus(config: Readonly<ResolvedConfig> | undefined) {
-  if (!config) return undefined;
-  return {
-    enabled: config.formatting.enabled,
-    fallback: config.formatting.fallback,
-    formatters: config.formatting.formatters.map((formatter) => ({
-      enabled: formatter.enabled ?? config.formatting.enabled,
-      extensions: formatter.extensions,
-      globs: formatter.globs,
-      id: formatter.id,
-      mode: formatter.mode,
-      timeoutMs: formatter.timeoutMs,
-    })),
-  };
-}
-
 async function statusClientRoots(server: McpServer): Promise<string[]> {
   if (!server.server.getClientCapabilities()?.roots) return [];
   return (await server.server.listRoots()).roots.map((root) => root.uri);
@@ -315,7 +299,6 @@ function statusPayload(
     ...base,
     cli: config.cli,
     diagnostics,
-    formatting: formattingStatus(config),
     mcp: config.mcp.configuration,
     projectRoot: config.projectRoot,
     provenance: config.provenance,
@@ -364,7 +347,7 @@ export default function registerConfigurationTools(
         readOnlyHint: true,
       },
       description:
-        "Returns redacted effective config, provenance, generation, formatters, health metadata.",
+        "Returns redacted effective config, provenance, generation, health metadata.",
       inputSchema: z
         .object({
           revision: RevisionSelectorSchema.optional(),
@@ -553,12 +536,6 @@ export default function registerConfigurationTools(
       inputSchema: z
         .object({
           cli: cliSchema.optional(),
-          dependencies: z
-            .object({
-              dprint_binary: z.string().min(1).optional(),
-            })
-            .strict()
-            .optional(),
           files: z
             .object({
               patch: z
@@ -591,15 +568,6 @@ export default function registerConfigurationTools(
                 })
                 .strict()
                 .optional(),
-            })
-            .strict()
-            .optional(),
-          formatting: z
-            .object({
-              dprint_config: z.string().min(1).nullable().optional(),
-              enabled: z.boolean().optional(),
-              fallback: z.enum(["preserve", "dprint", "reject"]).optional(),
-              formatters: z.array(formatterV2Schema).max(64).optional(),
             })
             .strict()
             .optional(),

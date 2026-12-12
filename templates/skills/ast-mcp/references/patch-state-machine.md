@@ -18,7 +18,7 @@
 6. Verify each keyed result, then inspect the changed content.
 
 `run.write: true` fails with `use_file_patch`. Never use it as a mutation escape hatch.
-Preview returns an unformatted candidate. Commit runs enabled formatters.
+Preview returns an unformatted candidate. Commit writes that candidate.
 Every result, including a receipt commit, reports `changedLines` with `added`, `removed`, and `startLine`. The counts include only changed lines.
 `changedLines.approximate` is `true` when a very large or slow diff stopped early. The counts can then include unchanged lines.
 A unified diff is returned only when the entry sets `diff: true`.
@@ -96,11 +96,9 @@ Default cancellation returns the string error code `aborted`. Incomplete rollbac
 | Capped output          | Narrow paths, patterns, ranges, or byte limits.                                            |
 | Policy denial          | Inspect `policy_check` and effective configuration. Request only authorized access.        |
 | OS permission failure  | Report the OS restriction. Unrestricted mode cannot bypass it.                             |
-| Formatter failure      | Inspect `config_status` and the installed formatter. Repair configuration before retrying. |
 | Missing file           | Confirm the path and workspace. Do not treat it as a permission error.                     |
 
-Formatting defaults to disabled. File operations never download formatters.
-Load [configuration.md](configuration.md) for formatter selection, path rules, approvals, and immutable revisions.
+Load [configuration.md](configuration.md) for path rules, approvals, and immutable revisions.
 
 ## Optional SQL candidate validation
 

@@ -11,6 +11,9 @@
 - Emit repo-relative scan, intelligence, and file-tool result paths (batch keys, `filePath` fields, `file_hash`, capabilities, rename destinations, and created/removed directory lists) when a workspace is selected, with no `../` segments, and resolved-absolute paths without one; file-tool results under a workspace also echo `workspaceId` so relative paths can be re-supplied on the next call. Available since NEXT_RELEASE.
 - The top-level `cursor` is absent when the page itself was truncated, so following it cannot skip lost items. Available since NEXT_RELEASE.
 - Note bare `ast-mcp` with piped stdin now prints a stderr hint to use `ast-mcp mcp`; stdout help is unchanged. Available since NEXT_RELEASE.
+- Breaking: remove source formatting (`[formatting]`, `[dependencies] dprint_binary`, and related environment overrides); patches and writes no longer auto-format, and configs with removed keys fail validation. V1 migration deletes removed sections with a warning. Removed since NEXT_RELEASE.
+- Remove the unused direct `sharp` dependency and override. Removed since NEXT_RELEASE.
+- Preserve comments when the installer edits commented JSONC host configs. Available since NEXT_RELEASE.
 
 ## 0.9.3
 

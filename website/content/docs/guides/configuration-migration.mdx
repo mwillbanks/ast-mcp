@@ -4,7 +4,7 @@ description: Preview, validate, and atomically migrate ast-mcp.toml without losi
 icon: Replace
 ---
 
-Version 2 replaces permissive safety booleans with explicit path policies and makes formatter input/output behavior unambiguous. Version 1 remains readable for compatibility, but ast-mcp never migrates a file automatically.
+Version 2 replaces permissive safety booleans with explicit path policies. Version 1 remains readable for compatibility, but ast-mcp never migrates a file automatically.
 
 ## Preview first
 
@@ -27,8 +27,7 @@ A write uses an adjacent temporary file and atomic replacement, preserves file m
 
 ## Compatibility mapping
 
-- Existing custom formatters gain a stable `id`, `enabled = true`, and `mode = "stdout"` because v1 consumed stdout.
-- Formatting gains `fallback = "dprint"` where needed to preserve v1 unmatched-file behavior.
+- Removed `[formatting]` and `[dependencies]` sections are deleted during migration, with a warning.
 - Workspace roots become explicit top-level `[[paths]]` rules.
 - Enabled temporary-directory access becomes an explicit OS-temp rule.
 - `allow_any_path = true` becomes an explicit catch-all rule and emits an `UNRESTRICTED` warning.
@@ -48,4 +47,4 @@ Configure `intelligence.storage.placement` before indexing when global storage i
 
 ## Rollout
 
-After migration, restart or reconnect long-lived MCP hosts once so they discover the new server/tool schemas. Subsequent configuration changes hot reload in place. Run `config_status` to verify the effective generation and formatter order, then use `policy_check` for representative read, write, delete, and external paths before the first mutation. For startup failures or missing tools, follow the [connection diagnosis guide](/docs/guides/connection-diagnosis).
+After migration, restart or reconnect long-lived MCP hosts once so they discover the new server/tool schemas. Subsequent configuration changes hot reload in place. Run `config_status` to verify the effective generation, then use `policy_check` for representative read, write, delete, and external paths before the first mutation. For startup failures or missing tools, follow the [connection diagnosis guide](/docs/guides/connection-diagnosis).

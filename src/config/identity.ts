@@ -40,9 +40,7 @@ const environmentNames = [
   "AST_MCP_ALLOW_ANY_PATH",
   "AST_MCP_ALLOW_EXTERNAL_ROOTS",
   "AST_MCP_ALLOW_TEMP_DIRECTORY",
-  "AST_MCP_DPRINT_CONFIG",
   "AST_MCP_EMBEDDING_MODEL",
-  "DPRINT_BINARY",
   "AST_MCP_HTTP_HOST",
   "PORT",
   "AST_MCP_SESSION_TIMEOUT_MS",
@@ -148,18 +146,9 @@ export function configurationResolutionKey(
     requestPaths.some((requestPath) => canonicalPathWithin(root, requestPath)),
   );
   const selected = matched.length ? matched : [selectionRoots[0] ?? cwd];
-  const relativeEnvironment = [
-    env.AST_MCP_DPRINT_CONFIG,
-    env.DPRINT_BINARY?.includes("/") || env.DPRINT_BINARY?.includes("\\")
-      ? env.DPRINT_BINARY
-      : undefined,
-  ].some((value) => value !== undefined && !path.isAbsolute(value));
   return JSON.stringify({
     clientRoots: clientRoots.map(canonicalizePathSync),
-    cwd:
-      !clientRoots.length || relativeEnvironment
-        ? canonicalizePathSync(cwd)
-        : undefined,
+    cwd: !clientRoots.length ? canonicalizePathSync(cwd) : undefined,
     explicitCwd:
       !selectionRoots.length &&
       env.CLAUDE_PROJECT_DIR &&

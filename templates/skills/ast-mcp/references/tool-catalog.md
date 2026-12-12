@@ -36,7 +36,7 @@ Do not transfer options between tools.
 | `config_status`     | `revision?`, `workspaceId?`                                                                                                                                                                                    | Inspect effective configuration.                                  |
 | `policy_check`      | `checks`, `revision?`, `workspaceId?`                                                                                                                                                                          | Check local file policy without writes.                           |
 | `document_query`    | `filePath`, `revision?`, `selectors`, `workspaceId?`                                                                                                                                                           | Read selected structured-document values.                         |
-| `config_core`       | `cli?`, `dependencies?`, `files?`, `formatting?`, `intelligence?`, `http?`, `mcp?`, `safety?`, `telemetry?`, `target?`, `workspace?`                                                                           | Edit grouped core configuration.                                  |
+| `config_core`       | `cli?`, `files?`, `intelligence?`, `http?`, `mcp?`, `safety?`, `telemetry?`, `target?`, `workspace?`                                                                           | Edit grouped core configuration.                                  |
 | `config_paths`      | `operations`, `target?`                                                                                                                                                                                        | Edit ordered path rules.                                          |
 | `file_read`         | `files`, `revision?`, `workspaceId?`                                                                                                                                                                           | Read bounded text or AST values.                                  |
 | `file_capabilities` | `filePaths`, `revision?`, `workspaceId?`                                                                                                                                                                       | Inspect supported and effective methods.                          |
@@ -230,10 +230,10 @@ Use returned cursors unchanged and inspect coverage metadata.
 `policy_check.checks` accepts 1–50 objects with `path` and `operation: "read" | "write" | "delete"`.
 `document_query.selectors` accepts 1–100 RFC 6901 pointers.
 Its structured result cannot exceed 256 KiB.
-`config_status` reports effective configuration, policies, and formatter selection.
+`config_status` reports effective configuration and policies.
 
 `config_core` edits only supplied groups. `target` accepts `project` (default) or `global`.
-Groups include `cli`, `dependencies`, `files`, `formatting`, `intelligence`, `http`, `mcp`, `safety`, `telemetry`, and `workspace`.
+Groups include `cli`, `files`, `intelligence`, `http`, `mcp`, `safety`, `telemetry`, and `workspace`.
 Load [configuration.md](configuration.md) for supported settings and approval rules.
 
 `config_paths.operations` accepts 1–50 ordered operations:

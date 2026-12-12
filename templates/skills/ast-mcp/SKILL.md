@@ -29,7 +29,7 @@ If the block is no longer visible, load this skill again.
 - Load [issue-reporting.md](references/issue-reporting.md) before drafting or submitting an unexpected-behavior report.
 - Load [patch-state-machine.md](references/patch-state-machine.md) after a rejected patch, a stale receipt, or an ambiguous match.
 - Load [installation.md](references/installation.md) for missing tools, disconnections, upgrades, stale instructions, or configuration migration.
-- Load [configuration.md](references/configuration.md) for path rules, approvals, formatting, telemetry, and CLI output.
+- Load [configuration.md](references/configuration.md) for path rules, approvals, telemetry, and CLI output.
 
 ## Diagnose unexpected behavior
 
@@ -102,14 +102,14 @@ Each checkout has an independent content generation. Reopen after changes to con
 
 `run` supports search and rewrite previews only. `write: true` fails with `use_file_patch`.
 Use narrow one-match AST rules where practical. `expectedMatches` is optional; explicit counts protect reviewed intent.
-Preview does not format. Commit applies enabled formatting, including receipt commits.
+Preview returns the unformatted candidate. Commit writes that candidate.
 Mutation batches contain at most 50 requests. Rename batches create authorized missing parents without marker files.
 Batch preflight checks all targets. Do not assume whole-batch crash atomicity.
 Inspect incomplete and truncated bulk intelligence coverage, including budget omissions. Narrow the scope before treating missing matches as evidence.
 
 ## Stop and recover
 
-Stop on stale hashes, ambiguous matches, stale receipts, capped reads, permission failures, or formatter failures.
+Stop on stale hashes, ambiguous matches, stale receipts, capped reads, permission failures.
 Reinspect the target and rebuild the operation through the supported route.
 Distinguish path policy from OS permissions. Do not broaden access without authorization.
 Change `ast-mcp.toml` through `config_core` and `config_paths`, never whole-file writers.

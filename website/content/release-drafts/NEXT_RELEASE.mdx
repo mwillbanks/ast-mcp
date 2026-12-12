@@ -28,3 +28,9 @@ Scan, intelligence, and file-tool result paths (batch keys, `filePath` fields, `
 The top-level `cursor` is absent when the page itself was truncated, so following it cannot skip lost items. Available since NEXT_RELEASE.
 
 - Note bare `ast-mcp` with piped stdin now prints a stderr hint to use `ast-mcp mcp`; stdout help is unchanged. Available since NEXT_RELEASE.
+
+## Breaking change: source formatting removed
+
+Source formatting is removed. The `[formatting]` section, `[[formatting.formatters]]` entries, `[dependencies] dprint_binary`, and the `AST_MCP_DPRINT_CONFIG` and `DPRINT_BINARY` environment overrides no longer exist. `file_patch` and `file_write` no longer run formatters; run your own formatter on changed files. Configuration files containing the removed keys now fail validation loudly. Version 1 migration deletes removed sections and warns. The unused direct `sharp` dependency and its override are also removed. Removed since NEXT_RELEASE.
+
+The installer now preserves comments in commented JSONC host configuration files it edits. Available since NEXT_RELEASE.

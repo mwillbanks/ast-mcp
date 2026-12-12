@@ -30,7 +30,7 @@ One canonical policy engine serves file tools, AST intelligence, hooks, previews
 
 ## Multiple workspaces
 
-When a client advertises multiple roots, an absolute request path selects the containing root; pathless and relative requests use the first root. Calls spanning roots fail if their effective safety, formatting, or dependency policies conflict. This prevents one project from silently weakening another project's write policy.
+When a client advertises multiple roots, an absolute request path selects the containing root; pathless and relative requests use the first root. Calls spanning roots fail if their effective safety policies conflict. This prevents one project from silently weakening another project's write policy.
 
 Prefer one repository root per server when possible. Multiple roots remain available for deliberate multi-repository work, but they increase the filesystem state exposed to the connected agent.
 

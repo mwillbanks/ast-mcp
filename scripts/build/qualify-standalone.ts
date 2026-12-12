@@ -110,8 +110,6 @@ for (const {
       `version = 2
 [telemetry]
 enabled = false
-[formatting]
-enabled = false
 [[paths]]
 id = "benchmark-workspace"
 path = "."
