@@ -60,7 +60,6 @@ test.skipIf(unsupported)(
         const baseConfig = await currentConfig();
         const config = {
           ...baseConfig,
-          formatting: { ...baseConfig.formatting, enabled: false },
           safety: {
             ...baseConfig.safety,
             mutationLock: false,
@@ -107,7 +106,7 @@ test.skipIf(unsupported)(
               await withResolvedConfig(
                 {
                   ...config,
-                  formatting: { ...config.formatting, enabled: true },
+                  safety: { ...config.safety, mutationLock: true },
                 },
                 () => tryPatchWithoutAdmission({ [file]: receipt }, undefined),
               ),

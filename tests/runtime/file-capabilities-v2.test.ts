@@ -170,8 +170,6 @@ test("version 2 filters effective methods and safe Aider matchers", async () => 
     path.join(root, "ast-mcp.toml"),
     [
       "version = 2",
-      "[formatting]",
-      "enabled = false",
       "[files.read]",
       'modes = ["text"]',
       "[files.patch]",

@@ -934,8 +934,6 @@ async function launchFixture(mode: FixtureMode): Promise<void> {
           "version = 2",
           "[telemetry]",
           "enabled = false",
-          "[formatting]",
-          "enabled = false",
           "[[paths]]",
           'id = "fixture"',
           'path = "."',

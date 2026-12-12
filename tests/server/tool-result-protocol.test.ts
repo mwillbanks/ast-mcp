@@ -20,7 +20,7 @@ async function callFileHash(protocolVersion: string, listTools = false) {
   await mkdir(path.join(root, ".git"));
   await writeFile(
     path.join(root, "ast-mcp.toml"),
-    'version = 2\n[safety]\nfilesystem = "unrestricted"\n[formatting]\nenabled = false\n',
+    'version = 2\n[safety]\nfilesystem = "unrestricted"\n',
   );
   await writeFile(path.join(root, "value.txt"), "value\n");
   const previous = {

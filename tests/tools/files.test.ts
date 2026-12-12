@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 
-import { resolveConfig, withConfig } from "../../src/config";
+import { withConfig } from "../../src/config";
 import { configRegistry } from "../../src/config/registry";
 import {
   structuredUpstreamToolResult,
@@ -253,7 +253,7 @@ test("file tool handlers execute keyed batches without transport indirection", a
   }
 });
 
-test("file patch preserves unformatted content by default and batch output", async () => {
+test("file patch preserves content verbatim by default and batch output", async () => {
   const folder = await mkdtemp(
     path.join(os.tmpdir(), "ast-mcp-file-tools-default-"),
   );
@@ -261,7 +261,6 @@ test("file patch preserves unformatted content by default and batch output", asy
     await mkdir(path.join(folder, ".git"));
     await writeFile(path.join(folder, "ast-mcp.toml"), "version = 2\n");
     const options = hermeticConfig(folder);
-    expect((await resolveConfig(options)).formatting.enabled).toBeFalse();
     const notes = path.join(folder, "notes.ts");
     await writeFile(notes, "const alpha=1;\nconst beta=2;\n");
     const registered = new Map<string, RegisteredTool>();

@@ -24,14 +24,14 @@ test("registry watches every ancestor searched for project configuration", async
 
     await writeFile(
       path.join(root, "ast-mcp.toml"),
-      'version = 2\n[formatting]\nfallback = "reject"\n',
+      "version = 2\n[telemetry]\nenabled = false\n",
     );
     await Bun.sleep(60);
 
     const reloaded = await registry.snapshot(options);
     expect(reloaded).toMatchObject({ healthy: true });
     expect(reloaded.config).toMatchObject({
-      formatting: { fallback: "reject" },
+      telemetry: { enabled: false },
       version: 2,
     });
   } finally {

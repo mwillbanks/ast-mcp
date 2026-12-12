@@ -26,7 +26,7 @@ test("public file tools execute declared read, hash, write, and patch batches", 
     args: [path.resolve(root, "src/index.ts")],
     command: "bun",
     cwd: root,
-    env: { DPRINT_CACHE_DIR: path.join(folder, "dprint-cache") },
+    env: {},
     stderr: "pipe",
   });
 

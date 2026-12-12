@@ -175,62 +175,29 @@ test("config_core updates a section while preserving paths and comments", async 
   expect(config.safety.requireHash).toBeFalse();
 });
 
-test("config_core clears an optional formatter configuration without rewriting sections", async () => {
-  const root = await project("ast-mcp-config-write-clear-");
-  const file = path.join(root, "ast-mcp.toml");
-  const source = `${v2Source()}
-[formatting]
-# keep formatter controls
-enabled = false
-dprint_config = "./old.json" # remove this entry
-fallback = "preserve"
-
-[http]
-port = 4321
-`;
-  await writeFile(file, source);
-  const options = hermeticConfig(root);
-  await withConfig(options, async () => {
-    await approveNext(() =>
-      applyConfigCore({ formatting: { dprint_config: null } }),
-    );
-    const cleared = await readFile(file, "utf8");
-    expect(cleared).toBe(
-      source.replace('dprint_config = "./old.json" # remove this entry\n', ""),
-    );
-    await approveNext(() =>
-      applyConfigCore({ formatting: { dprint_config: null } }),
-    );
-    expect(await readFile(file, "utf8")).toBe(cleared);
-    expect((await resolveConfig(options)).formatting.enabled).toBeFalse();
-  });
-});
-
-test("optional formatter removal preserves unrelated keys and multiline values", () => {
-  expect(
-    removeTomlSectionKey("version = 2\n", "formatting", "dprint_config"),
-  ).toBe("version = 2\n");
-  const absent = "[formatting]\nenabled = false\n";
-  expect(removeTomlSectionKey(absent, "formatting", "dprint_config")).toBe(
-    absent,
+test("optional key removal preserves unrelated keys and multiline values", () => {
+  expect(removeTomlSectionKey("version = 2\n", "files.patch", "sql")).toBe(
+    "version = 2\n",
   );
+  const absent = '[files.patch]\nstrategies = ["ast"]\n';
+  expect(removeTomlSectionKey(absent, "files.patch", "sql")).toBe(absent);
   const source =
-    '[formatting]\n"dprint_config" = """\nold.json\n"""\n# keep this\nenabled = false\n[http]\nport = 4321\n';
-  expect(removeTomlSectionKey(source, "formatting", "dprint_config")).toBe(
-    "[formatting]\n# keep this\nenabled = false\n[http]\nport = 4321\n",
+    '[files.patch]\n"sql" = """\nselect 1\n"""\n# keep this\nstrategies = ["ast"]\n[http]\nport = 4321\n';
+  expect(removeTomlSectionKey(source, "files.patch", "sql")).toBe(
+    '[files.patch]\n# keep this\nstrategies = ["ast"]\n[http]\nport = 4321\n',
   );
   expect(
     removeTomlSectionKey(
-      "[formatting]\n'dprint_config' = 'old.json'",
-      "formatting",
-      "dprint_config",
+      "[files.patch]\n'sql' = 'select 1'",
+      "files.patch",
+      "sql",
     ),
-  ).toBe("[formatting]\n");
+  ).toBe("[files.patch]\n");
   expect(() =>
     removeTomlSectionKey(
-      '[formatting]\ndprint_config = "unterminated',
-      "formatting",
-      "dprint_config",
+      '[files.patch]\nsql = "unterminated',
+      "files.patch",
+      "sql",
     ),
   ).toThrow();
 });
@@ -469,7 +436,7 @@ test("deep merges mcp.configuration across global and project layers", async () 
   });
 });
 
-test("config_core updates grouped workspace, files, and formatting keys", async () => {
+test("config_core updates grouped workspace, files, and safety keys", async () => {
   const root = await project("ast-mcp-config-write-grouped-");
   const file = path.join(root, "ast-mcp.toml");
   await writeFile(file, v2Source());
@@ -481,7 +448,6 @@ test("config_core updates grouped workspace, files, and formatting keys", async 
           patch: { strategies: ["ast"] },
           read: { modes: ["ast"] },
         },
-        formatting: { enabled: false, fallback: "reject" },
         safety: { hook: { enabled: false } },
         workspace: { worktrees: "request" },
       }),
@@ -491,7 +457,6 @@ test("config_core updates grouped workspace, files, and formatting keys", async 
   expect(source).toContain('worktrees = "request"');
   expect(source).toContain('strategies = ["ast"]');
   expect(source).toContain('modes = ["ast"]');
-  expect(source).toContain('fallback = "reject"');
 });
 
 test("missing configuration files and invalid writes fail closed", async () => {

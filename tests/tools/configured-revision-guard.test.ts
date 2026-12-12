@@ -40,10 +40,7 @@ async function fixture() {
   const root = await mkdtemp(path.join(os.tmpdir(), "ast-mcp-revision-guard-"));
   folders.push(root);
   await mkdir(path.join(root, ".git"));
-  await writeFile(
-    path.join(root, "ast-mcp.toml"),
-    "version = 2\n[formatting]\nenabled = false\n",
-  );
+  await writeFile(path.join(root, "ast-mcp.toml"), "version = 2\n");
   return root;
 }
 
@@ -121,8 +118,7 @@ test("one execution revalidates the selected workspace once", async () => {
   try {
     const selected = await execute(
       {
-        workspaceId:
-          workspace!.selectionWorkspaceId ?? workspace!.workspaceId,
+        workspaceId: workspace!.selectionWorkspaceId ?? workspace!.workspaceId,
       },
       async () => currentWorkspace(),
       undefined,

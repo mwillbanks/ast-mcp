@@ -83,10 +83,7 @@ async function withRepository(
   try {
     await mkdir(root);
     await git(root, ["init", "-b", "main"]);
-    await writeFile(
-      path.join(root, "ast-mcp.toml"),
-      "version = 2\n[formatting]\nenabled = false\n",
-    );
+    await writeFile(path.join(root, "ast-mcp.toml"), "version = 2\n");
     await writeFile(path.join(root, "value.txt"), "base\n");
     await git(root, ["add", "."]);
     await git(root, ["commit", "-m", "base"]);
@@ -383,12 +380,12 @@ test("workspace execution and config_status retain lexical opening configuration
       );
       await writeFile(
         path.join(realParent, "ast-mcp.toml"),
-        "version = 2\n[formatting]\nfallback = 'reject'\n",
+        "version = 2\n[telemetry]\nenabled = true\n",
       );
       const aliasSource = path.join(aliasParent, "ast-mcp.toml");
       await writeFile(
         aliasSource,
-        "version = 2\n[formatting]\nfallback = 'preserve'\n",
+        "version = 2\n[telemetry]\nenabled = false\n",
       );
       await writeFile(path.join(root, "value.txt"), "base\n");
       process.chdir(root);
@@ -511,7 +508,7 @@ test("removed and restored configuration never revives an old workspace handle",
       code: "workspace_mismatch",
     });
 
-    await writeFile(source, "version = 2\n[formatting]\nenabled = false\n");
+    await writeFile(source, "version = 2\n");
     await configRegistry.reload();
     const restored = await configRegistry.snapshot(options);
     expect(restored.healthy, restored.error).toBeTrue();
@@ -540,7 +537,7 @@ test("configuration drift invalidates an opened workspace handle", async () => {
     const opened = await execute.openWorkspace!({ directory: root });
     await writeFile(
       path.join(root, "ast-mcp.toml"),
-      "version = 2\n[formatting]\nenabled = false\n[telemetry]\nenabled = false\n",
+      "version = 2\n[telemetry]\nenabled = false\n",
     );
     await configRegistry.reconcile();
     await configRegistry.reload();
