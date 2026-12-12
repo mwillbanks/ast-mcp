@@ -207,8 +207,8 @@ async function commit(
     await revalidateWritePath(filePath);
     await rename(next, filePath);
     temporaryCreated = false;
-    await syncDirectory(path.dirname(filePath));
     committed = true;
+    await syncDirectory(path.dirname(filePath));
     return {
       chattr: committedChattr,
       createdDirectories,
