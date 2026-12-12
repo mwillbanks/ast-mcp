@@ -911,6 +911,11 @@ export function receiptServerId(server?: McpServer): string {
   return serverId(server);
 }
 
+/** Bind a request-scoped server to a stable receipt identity shared by its handler. */
+export function setReceiptServerId(server: McpServer, identity: string): void {
+  serverIdentities.set(server, identity);
+}
+
 export function receiptSessionId(
   server = activeApproval.getStore()?.server,
 ): string {

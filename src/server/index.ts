@@ -1,3 +1,5 @@
+import { randomUUID } from "node:crypto";
+
 import {
   McpServer,
   SUPPORTED_PROTOCOL_VERSIONS,
@@ -13,6 +15,7 @@ import { clearPreviewReceipts } from "../patch/engine.ts";
 import {
   clearSessionApprovals,
   recordApprovalTransportFailure,
+  setReceiptServerId,
 } from "../runtime/approval";
 import { createDeadline } from "../runtime/deadline";
 import { Telemetry, type TelemetryOptions } from "../runtime/telemetry";
@@ -30,8 +33,14 @@ export interface ServerOptions {
   diagnosticsFetch?: typeof fetch;
   intelligence?: IntelligenceToolService;
   nativeAdmission?: ReturnType<typeof createSharedNativeAdmission>;
+  receiptServerId?: string;
+  telemetry?: Telemetry;
   transport?: "stdio" | "http" | "unknown";
 }
+
+// Request-scoped (modern HTTP) servers are created per request; their preview
+// receipts bind to this stable identity instead of the ephemeral server.
+const REQUEST_SCOPED_RECEIPT_SERVER_ID = randomUUID();
 
 export function createServer(
   intelligenceOptions: IntelligenceRuntimeOptions = {},
@@ -111,7 +120,11 @@ export function createServer(
       .finally(() => cancelDeadline?.());
   }) as typeof server.server.request;
 
-  const telemetry = new Telemetry(telemetryOptions);
+  if (options.receiptServerId)
+    setReceiptServerId(server, options.receiptServerId);
+  else if (execution.requestScoped)
+    setReceiptServerId(server, REQUEST_SCOPED_RECEIPT_SERVER_ID);
+  const telemetry = options.telemetry ?? new Telemetry(telemetryOptions);
   const intelligence =
     options.intelligence ?? createIntelligenceToolService(intelligenceOptions);
   tools(server, {
@@ -133,11 +146,12 @@ export function createServer(
         await closeServer();
       } finally {
         clearSessionApprovals(undefined, server);
-        clearPreviewReceipts(server);
+        // Per-request servers must not destroy receipts owned by the stable identity.
+        if (!execution.requestScoped) clearPreviewReceipts(server);
         try {
           if (!options.intelligence) await intelligence.close?.();
         } finally {
-          await telemetry.close();
+          if (!options.telemetry) await telemetry.close();
         }
       }
     });
@@ -149,7 +163,7 @@ export function createServer(
       process.stderr.write(
         `ast-mcp connection cleanup failed: ${error instanceof Error ? error.message : String(error)}\n`,
       );
-      if (!options.intelligence) process.exitCode = 1;
+      if (!options.intelligence && !options.telemetry) process.exitCode = 1;
     });
   };
 
