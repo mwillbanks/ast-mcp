@@ -331,8 +331,11 @@ function requireVerifiableReferences(
   forceReferences: boolean | undefined,
 ): void {
   if (referenceRoot || !capable || forceReferences) return;
-  throw new Error(
-    `file_delete rejected ${inputPath}: references cannot be verified outside configured file-operation roots; set forceReferences to override`,
+  throw Object.assign(
+    new Error(
+      `file_delete rejected ${inputPath}: references cannot be verified outside configured file-operation roots; set forceReferences to override`,
+    ),
+    { code: "reference_verification_failed", retryable: false },
   );
 }
 
@@ -358,8 +361,11 @@ function requireUnreferenced(
   forceReferences: boolean | undefined,
 ): void {
   if (importers.length === 0 || forceReferences) return;
-  throw new Error(
-    `file_delete rejected ${inputPath}: referenced by ${importers.slice(0, 20).join(", ").slice(0, 4096)}${importers.length > 20 ? ` (showing 20 of ${importers.length})` : ""}; set forceReferences to override`,
+  throw Object.assign(
+    new Error(
+      `file_delete rejected ${inputPath}: referenced by ${importers.slice(0, 20).join(", ").slice(0, 4096)}${importers.length > 20 ? ` (showing 20 of ${importers.length})` : ""}; set forceReferences to override`,
+    ),
+    { code: "reference_verification_failed", retryable: false },
   );
 }
 
