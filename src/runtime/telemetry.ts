@@ -84,6 +84,7 @@ const EXPECTED_CODES = new Set([
   "patch_strategy_unavailable",
   "patch_strategy_arguments",
   "patch_strategy_required",
+  "duplicate_target",
   "ast_match_count",
   "ast_rewrite_overlap",
   "ast_preview_error",
