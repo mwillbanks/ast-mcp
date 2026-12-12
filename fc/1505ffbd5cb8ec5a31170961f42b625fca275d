@@ -1,0 +1,14 @@
+scripts/benchmark/benchmark-file-operations.ts
+  h_0d88d2d82561a7 292
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "fc1505ffbd5cb8ec5a31170961f42b625fca275d",
+  "prompts": {},
+  "humans": {
+    "h_0d88d2d82561a7": {
+      "author": "Mike Willbanks <me@mike.engineer>"
+    }
+  }
+}
