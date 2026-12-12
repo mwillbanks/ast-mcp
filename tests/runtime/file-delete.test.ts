@@ -1,4 +1,5 @@
 import { afterEach, expect, spyOn, test } from "bun:test";
+import * as fs from "node:fs";
 import * as fsPromises from "node:fs/promises";
 import {
   mkdir,
@@ -12,7 +13,10 @@ import {
 } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { PassThrough } from "node:stream";
 
+import { withConfig } from "../../src/config";
+import { ParserWorkerPool } from "../../src/intelligence/parser/index.ts";
 import { deleteFilesSafely } from "../../src/runtime/file-delete";
 import { sha256 } from "../../src/runtime/hash";
 import * as mutationLocks from "../../src/runtime/locks";
@@ -473,16 +477,30 @@ test("file_delete rechecks candidates rewritten with their mtime restored", asyn
   const source = path.join(folder, "source.ts");
   const importer = path.join(folder, "importer.ts");
   const sourceContent = "export const source = 1;\n";
+  const rewrite = 'import { source } from "./source";\nconsole.log(source);\n';
+  // Pad the scanned content to the rewrite's exact byte length, so size
+  // cannot expose the rewrite: only ctime differs once mtime is restored.
+  const scanned = `export const seen = 1; //${"x".repeat(
+    Buffer.byteLength(rewrite) -
+      Buffer.byteLength("export const seen = 1; //\n"),
+  )}\n`;
+  expect(Buffer.byteLength(scanned)).toBe(Buffer.byteLength(rewrite));
   await writeFile(source, sourceContent);
-  await writeFile(importer, "export const seen = 1;\n");
+  await writeFile(importer, scanned);
+  // Whole-second mtime round-trips exactly, so restoring it after the
+  // rewrite reproduces the scanned mtimeMs bit-for-bit.
+  const fixedTime = new Date("2020-01-01T00:00:00.000Z");
+  await utimes(importer, fixedTime, fixedTime);
   const before = await stat(importer);
+  expect(before.mtimeMs).toBe(fixedTime.getTime());
   const restore = await mutateBeforeFirstLock(async () => {
-    await writeFile(
-      importer,
-      'import { source } from "./source";\nconsole.log(source);\n',
-    );
-    // Same mtime as scanned: only ctime/size can expose the rewrite.
-    await utimes(importer, before.atime, before.mtime);
+    await writeFile(importer, rewrite);
+    // Same mtime (and size) as scanned: only ctime can expose the rewrite.
+    await utimes(importer, fixedTime, fixedTime);
+    const after = await stat(importer);
+    expect(after.size).toBe(before.size);
+    expect(after.mtimeMs).toBe(before.mtimeMs);
+    expect(after.ctimeMs).not.toBe(before.ctimeMs);
   });
   try {
     await expect(
@@ -517,4 +535,483 @@ test("file_delete rejects referenced source unless explicitly overridden", async
     [source]: { expectedSha256: sha256(content), forceReferences: true },
   });
   expect(await readFile(source, "utf8").catch(() => undefined)).toBeUndefined();
+});
+
+// A directory stream yielding more entries than the inventory limit, without
+// creating 100k files on disk.
+function oversizedDirectory(canonical: string) {
+  async function* entries() {
+    for (let index = 0; index <= 100_000; index += 1)
+      yield {
+        name: `filler-${index}.ts`,
+        parentPath: canonical,
+        isDirectory: () => false,
+        isFile: () => true,
+      };
+  }
+  return { [Symbol.asyncIterator]: () => entries() };
+}
+
+test("file_delete fails closed when the scan exceeds the inventory limit", async () => {
+  const folder = await temporaryRoot();
+  const source = path.join(folder, "source.ts");
+  const sourceContent = "export const source = 1;\n";
+  await writeFile(source, sourceContent);
+  const canonical = await realpath(folder);
+  const originalOpendir = fsPromises.opendir;
+  const opendir = spyOn(fsPromises, "opendir").mockImplementation((async (
+    directory: string,
+  ) => {
+    if (String(directory) !== canonical) return originalOpendir(directory);
+    return oversizedDirectory(canonical);
+  }) as typeof fsPromises.opendir);
+  try {
+    await expect(
+      deleteFilesSafely({
+        [source]: { expectedSha256: sha256(sourceContent) },
+      }),
+    ).rejects.toMatchObject({
+      code: "reference_verification_failed",
+      retryable: false,
+    });
+    expect(await readFile(source, "utf8")).toBe(sourceContent);
+  } finally {
+    opendir.mockRestore();
+  }
+});
+
+test("file_delete fails closed when scanned bytes grow past the per-file limit", async () => {
+  const folder = await temporaryRoot();
+  const source = path.join(folder, "source.ts");
+  const sourceContent = "export const source = 1;\n";
+  await writeFile(source, sourceContent);
+  await writeFile(path.join(folder, "importer.ts"), "export const seen = 1;\n");
+  const actual = fs.createReadStream;
+  const create = spyOn(fs, "createReadStream").mockImplementation(((
+    file: unknown,
+    options: unknown,
+  ) => {
+    if (path.basename(String(file)) !== "importer.ts")
+      return actual(file as never, options as never);
+    // The file on disk is small, but the stream yields over the 2 MiB cap.
+    const stream = new PassThrough();
+    stream.push(Buffer.alloc(2 * 1024 * 1024 + 1, "x"));
+    stream.push(null);
+    return stream;
+  }) as typeof fs.createReadStream);
+  try {
+    await expect(
+      deleteFilesSafely({
+        [source]: { expectedSha256: sha256(sourceContent) },
+      }),
+    ).rejects.toMatchObject({
+      code: "reference_verification_failed",
+      retryable: false,
+    });
+    expect(await readFile(source, "utf8")).toBe(sourceContent);
+  } finally {
+    create.mockRestore();
+  }
+});
+
+test("file_delete deletes when a scanned candidate vanishes before the recheck", async () => {
+  const folder = await temporaryRoot();
+  const source = path.join(folder, "source.ts");
+  const sourceContent = "export const source = 1;\n";
+  await writeFile(source, sourceContent);
+  const importer = path.join(folder, "importer.ts");
+  await writeFile(importer, "export const seen = 1;\n");
+  const restore = await mutateBeforeFirstLock(async () => {
+    await rm(importer);
+  });
+  try {
+    await deleteFilesSafely({
+      [source]: { expectedSha256: sha256(sourceContent) },
+    });
+    expect(await Bun.file(source).exists()).toBeFalse();
+  } finally {
+    restore();
+  }
+});
+
+test("file_delete fails closed when recheck cannot stat a scanned candidate", async () => {
+  const folder = await temporaryRoot();
+  const source = path.join(folder, "source.ts");
+  const sourceContent = "export const source = 1;\n";
+  await writeFile(source, sourceContent);
+  await writeFile(path.join(folder, "importer.ts"), "export const seen = 1;\n");
+  let armed = false;
+  const originalLstat = fsPromises.lstat;
+  const lstat = spyOn(fsPromises, "lstat").mockImplementation((async (
+    ...args: Parameters<typeof fsPromises.lstat>
+  ) => {
+    if (armed && String(args[0]).endsWith("importer.ts"))
+      throw Object.assign(new Error("permission denied"), { code: "EACCES" });
+    return originalLstat(...args);
+  }) as typeof fsPromises.lstat);
+  const restore = await mutateBeforeFirstLock(async () => {
+    armed = true;
+  });
+  try {
+    await expect(
+      deleteFilesSafely({
+        [source]: { expectedSha256: sha256(sourceContent) },
+      }),
+    ).rejects.toMatchObject({
+      code: "reference_verification_failed",
+      retryable: true,
+    });
+    expect(await readFile(source, "utf8")).toBe(sourceContent);
+  } finally {
+    restore();
+    lstat.mockRestore();
+  }
+});
+
+test("file_delete fails closed when a changed candidate becomes invalid UTF-8", async () => {
+  const folder = await temporaryRoot();
+  const source = path.join(folder, "source.ts");
+  const sourceContent = "export const source = 1;\n";
+  await writeFile(source, sourceContent);
+  const importer = path.join(folder, "importer.ts");
+  await writeFile(importer, "export const seen = 1;\n");
+  const restore = await mutateBeforeFirstLock(async () => {
+    await writeFile(importer, new Uint8Array([0xff, 0xfe, 0xfd, 0x00]));
+  });
+  try {
+    await expect(
+      deleteFilesSafely({
+        [source]: { expectedSha256: sha256(sourceContent) },
+      }),
+    ).rejects.toMatchObject({
+      code: "reference_verification_failed",
+      retryable: false,
+    });
+    expect(await readFile(source, "utf8")).toBe(sourceContent);
+  } finally {
+    restore();
+  }
+});
+
+test("file_delete fails closed when a changed candidate can no longer be read", async () => {
+  const folder = await temporaryRoot();
+  const source = path.join(folder, "source.ts");
+  const sourceContent = "export const source = 1;\n";
+  await writeFile(source, sourceContent);
+  const importer = path.join(folder, "importer.ts");
+  await writeFile(importer, "export const seen = 1;\n");
+  const restore = await mutateBeforeFirstLock(async () => {
+    // Replacing the file with a directory makes the recheck read fail with a
+    // plain (non-reference) error, which the lane wraps as retryable.
+    await rm(importer);
+    await mkdir(importer);
+  });
+  try {
+    await expect(
+      deleteFilesSafely({
+        [source]: { expectedSha256: sha256(sourceContent) },
+      }),
+    ).rejects.toMatchObject({
+      code: "reference_verification_failed",
+      retryable: true,
+    });
+    expect(await readFile(source, "utf8")).toBe(sourceContent);
+  } finally {
+    restore();
+  }
+});
+
+test("file_delete fails closed when the fresh recheck walk cannot read a directory", async () => {
+  const folder = await temporaryRoot();
+  const source = path.join(folder, "source.ts");
+  const sourceContent = "export const source = 1;\n";
+  await writeFile(source, sourceContent);
+  await writeFile(path.join(folder, "importer.ts"), "export const seen = 1;\n");
+  await mkdir(path.join(folder, "nested"));
+  await writeFile(
+    path.join(folder, "nested", "consumer.ts"),
+    "export const seen = 1;\n",
+  );
+  let armed = false;
+  const originalOpendir = fsPromises.opendir;
+  const opendir = spyOn(fsPromises, "opendir").mockImplementation((async (
+    directory: string,
+  ) => {
+    if (armed && String(directory).endsWith(`${path.sep}nested`))
+      throw Object.assign(new Error("permission denied"), { code: "EACCES" });
+    return originalOpendir(directory);
+  }) as typeof fsPromises.opendir);
+  const restore = await mutateBeforeFirstLock(async () => {
+    armed = true;
+  });
+  try {
+    await expect(
+      deleteFilesSafely({
+        [source]: { expectedSha256: sha256(sourceContent) },
+      }),
+    ).rejects.toMatchObject({
+      code: "reference_verification_failed",
+      retryable: true,
+    });
+    expect(await readFile(source, "utf8")).toBe(sourceContent);
+  } finally {
+    restore();
+    opendir.mockRestore();
+  }
+});
+
+test("file_delete fails closed when the fresh recheck walk exceeds the inventory limit", async () => {
+  const folder = await temporaryRoot();
+  const source = path.join(folder, "source.ts");
+  const sourceContent = "export const source = 1;\n";
+  await writeFile(source, sourceContent);
+  await writeFile(path.join(folder, "importer.ts"), "export const seen = 1;\n");
+  const canonical = await realpath(folder);
+  let armed = false;
+  const originalOpendir = fsPromises.opendir;
+  const opendir = spyOn(fsPromises, "opendir").mockImplementation((async (
+    directory: string,
+  ) => {
+    if (armed && String(directory) === canonical)
+      return oversizedDirectory(canonical);
+    return originalOpendir(directory);
+  }) as typeof fsPromises.opendir);
+  const restore = await mutateBeforeFirstLock(async () => {
+    armed = true;
+  });
+  try {
+    await expect(
+      deleteFilesSafely({
+        [source]: { expectedSha256: sha256(sourceContent) },
+      }),
+    ).rejects.toMatchObject({
+      code: "reference_verification_failed",
+      retryable: false,
+    });
+    expect(await readFile(source, "utf8")).toBe(sourceContent);
+  } finally {
+    restore();
+    opendir.mockRestore();
+  }
+});
+
+test("file_delete only accepts files as targets", async () => {
+  const folder = await temporaryRoot();
+  const directory = path.join(folder, "subdir");
+  await mkdir(directory, { recursive: true });
+  await expect(deleteFilesSafely({ [directory]: {} })).rejects.toThrow(
+    "file_delete accepts files only",
+  );
+});
+
+test("file_delete rejects a target that resolves twice in one batch", async () => {
+  const folder = await temporaryRoot();
+  const filePath = path.join(folder, "note.txt");
+  const content = "delete me\n";
+  await writeFile(filePath, content);
+  await expect(
+    deleteFilesSafely({
+      [filePath]: { expectedSha256: sha256(content) },
+      [`${folder}/./note.txt`]: {
+        expectedSha256: sha256(content),
+      },
+    }),
+  ).rejects.toMatchObject({ code: "duplicate_target", retryable: false });
+  expect(await readFile(filePath, "utf8")).toBe(content);
+});
+
+test("file_delete rejects verifiable files outside configured roots", async () => {
+  const folder = await temporaryRoot();
+  const outside = path.join(
+    await realpath(os.tmpdir()),
+    `${path.basename(folder)}-outside.ts`,
+  );
+  await writeFile(outside, "export const outside = 1;\n");
+  try {
+    await withConfig(
+      {
+        cwd: folder,
+        env: {
+          AST_MCP_ALLOW_ANY_PATH: "1",
+          AST_MCP_ALLOW_TEMP_DIRECTORY: "0",
+        },
+      },
+      async () => {
+        await expect(deleteFilesSafely({ [outside]: {} })).rejects.toThrow(
+          /references cannot be verified/,
+        );
+      },
+    );
+    expect(await readFile(outside, "utf8")).toBe("export const outside = 1;\n");
+  } finally {
+    await rm(outside, { force: true });
+  }
+});
+
+test("file_delete rolls back committed files when a later removal fails", async () => {
+  const folder = await temporaryRoot();
+  const a = path.join(folder, "a.txt");
+  const b = path.join(folder, "b.txt");
+  await writeFile(a, "a\n");
+  await writeFile(b, "b\n");
+  const originalRm = fsPromises.rm;
+  const remove = spyOn(fsPromises, "rm").mockImplementation((async (
+    ...args: Parameters<typeof fsPromises.rm>
+  ) => {
+    if (String(args[0]).endsWith("b.txt")) throw new Error("delete rm failed");
+    return originalRm(...args);
+  }) as typeof fsPromises.rm);
+  try {
+    await expect(
+      deleteFilesSafely({
+        [a]: { expectedSha256: sha256("a\n") },
+        [b]: { expectedSha256: sha256("b\n") },
+      }),
+    ).rejects.toThrow("delete rm failed");
+    expect(await readFile(a, "utf8")).toBe("a\n");
+    expect(await readFile(b, "utf8")).toBe("b\n");
+  } finally {
+    remove.mockRestore();
+  }
+});
+
+test("file_delete aggregates failures when rollback verification fails", async () => {
+  const folder = await temporaryRoot();
+  const a = path.join(folder, "a.txt");
+  const b = path.join(folder, "b.txt");
+  await writeFile(a, "a\n");
+  await writeFile(b, "b\n");
+  let rollbackArmed = false;
+  const originalRm = fsPromises.rm;
+  const remove = spyOn(fsPromises, "rm").mockImplementation((async (
+    ...args: Parameters<typeof fsPromises.rm>
+  ) => {
+    if (String(args[0]).endsWith("b.txt")) {
+      rollbackArmed = true;
+      throw new Error("delete rm failed");
+    }
+    return originalRm(...args);
+  }) as typeof fsPromises.rm);
+  const originalChmod = fsPromises.chmod;
+  const chmod = spyOn(fsPromises, "chmod").mockImplementation((async (
+    ...args: Parameters<typeof fsPromises.chmod>
+  ) => {
+    // Restore with the wrong mode so rollback verification must fail.
+    if (rollbackArmed && String(args[0]).endsWith("a.txt"))
+      return originalChmod(args[0], 0o777);
+    return originalChmod(...args);
+  }) as typeof fsPromises.chmod);
+  let failure: unknown;
+  try {
+    await deleteFilesSafely({
+      [a]: { expectedSha256: sha256("a\n") },
+      [b]: { expectedSha256: sha256("b\n") },
+    });
+  } catch (error) {
+    failure = error;
+  } finally {
+    remove.mockRestore();
+    chmod.mockRestore();
+  }
+  expect(failure).toBeInstanceOf(AggregateError);
+  expect(
+    (
+      failure as AggregateError & {
+        details?: { affectedPaths: string[] };
+      }
+    ).details?.affectedPaths,
+  ).toEqual([await realpath(a)]);
+  expect(await readFile(b, "utf8")).toBe("b\n");
+});
+
+test("file_delete rechecks importers created while the recheck itself parses", async () => {
+  const folder = await temporaryRoot();
+  const source = path.join(folder, "source.ts");
+  const sourceContent = "export const source = 1;\n";
+  const importer = path.join(folder, "importer.ts");
+  await writeFile(source, sourceContent);
+  await writeFile(importer, "export const seen = 1;\n");
+  const originalParse = ParserWorkerPool.prototype.parse;
+  let armed = false;
+  let created = false;
+  const parse = spyOn(ParserWorkerPool.prototype, "parse").mockImplementation(
+    async function (
+      this: ParserWorkerPool,
+      ...args: Parameters<typeof originalParse>
+    ) {
+      if (armed && !created) {
+        created = true;
+        // Created during the recheck parse: the first pass's walk already
+        // happened, so only a later pass can see this importer.
+        await writeFile(
+          path.join(folder, "brand-new.ts"),
+          'import { source } from "./source";\nconsole.log(source);\n',
+        );
+      }
+      return originalParse.apply(this, args);
+    },
+  );
+  const restore = await mutateBeforeFirstLock(async () => {
+    await writeFile(importer, "export const seen = 2;\n");
+    armed = true;
+  });
+  try {
+    await expect(
+      deleteFilesSafely({
+        [source]: { expectedSha256: sha256(sourceContent) },
+      }),
+    ).rejects.toMatchObject({
+      code: "reference_verification_failed",
+      retryable: false,
+    });
+    expect(await readFile(source, "utf8")).toBe(sourceContent);
+  } finally {
+    restore();
+    parse.mockRestore();
+  }
+});
+
+test("file_delete fails closed when the recheck inventory never stabilizes", async () => {
+  const folder = await temporaryRoot();
+  const source = path.join(folder, "source.ts");
+  const sourceContent = "export const source = 1;\n";
+  const importer = path.join(folder, "importer.ts");
+  await writeFile(source, sourceContent);
+  await writeFile(importer, "export const seen = 1;\n");
+  const originalParse = ParserWorkerPool.prototype.parse;
+  let armed = false;
+  let churn = 0;
+  const parse = spyOn(ParserWorkerPool.prototype, "parse").mockImplementation(
+    async function (
+      this: ParserWorkerPool,
+      ...args: Parameters<typeof originalParse>
+    ) {
+      if (armed) {
+        churn += 1;
+        await writeFile(
+          path.join(folder, `churn-${churn}.ts`),
+          "export const churn = 1;\n",
+        );
+      }
+      return originalParse.apply(this, args);
+    },
+  );
+  const restore = await mutateBeforeFirstLock(async () => {
+    await writeFile(importer, "export const seen = 2;\n");
+    armed = true;
+  });
+  let failure: unknown;
+  try {
+    await deleteFilesSafely({
+      [source]: { expectedSha256: sha256(sourceContent) },
+    });
+  } catch (error) {
+    failure = error;
+  } finally {
+    restore();
+    parse.mockRestore();
+  }
+  expect(failure).toMatchObject({ code: "reference_verification_failed" });
+  expect((failure as Error).message).toContain("did not stabilize");
+  expect(await readFile(source, "utf8")).toBe(sourceContent);
 });

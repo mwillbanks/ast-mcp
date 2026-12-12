@@ -289,45 +289,48 @@ test("large single-file patch previews cap diff evidence without truncating the 
   });
 });
 
-test("directory sync failure after rename is reported without failing the write", async () => {
-  await fixture(async (root) => {
-    const parent = path.join(root, "new");
-    const target = path.join(parent, "file.txt");
-    const originalOpen = fs.open;
-    const originalRename = fs.rename;
-    let committing = false;
-    const rename = spyOn(fs, "rename").mockImplementation(async (...args) => {
-      if (String(args[1]) === target) committing = true;
-      return originalRename(...args);
-    });
-    const open = spyOn(fs, "open").mockImplementation((async (
-      ...args: Parameters<typeof fs.open>
-    ) => {
-      const handle = await originalOpen(...args);
-      if (
-        committing &&
-        String(args[0]) === parent &&
-        (Number(args[1]) & constants.O_DIRECTORY) !== 0
-      ) {
-        spyOn(handle, "sync").mockRejectedValue(
-          Object.assign(new Error("directory sync unsupported"), {
-            code: "EINVAL",
-          }),
-        );
-      }
-      return handle;
-    }) as typeof fs.open);
-    try {
-      const result = await writeFilesSafely({
-        [target]: { content: "candidate" },
+test.skipIf(process.platform === "win32")(
+  "directory sync failure after rename is reported without failing the write",
+  async () => {
+    await fixture(async (root) => {
+      const parent = path.join(root, "new");
+      const target = path.join(parent, "file.txt");
+      const originalOpen = fs.open;
+      const originalRename = fs.rename;
+      let committing = false;
+      const rename = spyOn(fs, "rename").mockImplementation(async (...args) => {
+        if (String(args[1]) === target) committing = true;
+        return originalRename(...args);
       });
-      expect(Object.values(result.files as Record<string, unknown>)).toEqual([
-        expect.objectContaining({ directorySyncFailed: true }),
-      ]);
-      expect(await fs.readFile(target, "utf8")).toBe("candidate");
-    } finally {
-      open.mockRestore();
-      rename.mockRestore();
-    }
-  });
-});
+      const open = spyOn(fs, "open").mockImplementation((async (
+        ...args: Parameters<typeof fs.open>
+      ) => {
+        const handle = await originalOpen(...args);
+        if (
+          committing &&
+          String(args[0]) === parent &&
+          (Number(args[1]) & constants.O_DIRECTORY) !== 0
+        ) {
+          spyOn(handle, "sync").mockRejectedValue(
+            Object.assign(new Error("directory sync unsupported"), {
+              code: "EINVAL",
+            }),
+          );
+        }
+        return handle;
+      }) as typeof fs.open);
+      try {
+        const result = await writeFilesSafely({
+          [target]: { content: "candidate" },
+        });
+        expect(Object.values(result.files as Record<string, unknown>)).toEqual([
+          expect.objectContaining({ directorySyncFailed: true }),
+        ]);
+        expect(await fs.readFile(target, "utf8")).toBe("candidate");
+      } finally {
+        open.mockRestore();
+        rename.mockRestore();
+      }
+    });
+  },
+);
