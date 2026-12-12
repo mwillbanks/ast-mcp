@@ -23,4 +23,6 @@ Supporting scans can carry a `scan.continuation` cursor (`{cursor, remaining}`) 
 
 `workspace_open` returns a best-effort `workspace.index` summary without blocking on indexing, and kicks a background refresh when the index is stale or pending. Available since NEXT_RELEASE.
 
-Scan and intelligence result paths are repo-relative when a workspace or root is known, with no `../` segments. `file_hash` still returns resolved paths. Available since NEXT_RELEASE.
+Scan, intelligence, and file-tool result paths (batch keys, `filePath` fields, `file_hash`, capabilities, rename destinations, and created/removed directory lists) are repo-relative when a workspace is selected, with no `../` segments, and resolved-absolute without one; file-tool results under a workspace also echo `workspaceId` so the relative paths can be re-supplied on the next call. Available since NEXT_RELEASE.
+
+Supporting scans and `text_search` also promote their continuation to a top-level `cursor` field on the result data (absent when the page itself was truncated, so following it cannot skip lost items). Available since NEXT_RELEASE.

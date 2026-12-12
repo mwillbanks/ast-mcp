@@ -8,7 +8,8 @@
 - Return one settled outcome per request for `file_read`, `file_capabilities`, and `file_hash` (`{status:'fulfilled',value}` or `{status:'rejected',error:{message,code?,suggestedNextCall?}}`), so one bad file never loses sibling results. If every item rejects, the call itself errors with the first item's error. Available since NEXT_RELEASE.
 - Supporting scans can carry a `scan.continuation` cursor (`{cursor, remaining}`) when truncated or windowed, instead of re-scanning from zero. Available since NEXT_RELEASE.
 - Surface a best-effort index summary on `workspace_open` (`workspace.index`) without blocking the open, kicking a background refresh when stale or pending. Available since NEXT_RELEASE.
-- Emit repo-relative scan and intelligence result paths when a workspace or root is known, with no `../` segments. `file_hash` still returns resolved paths. Available since NEXT_RELEASE.
+- Emit repo-relative scan, intelligence, and file-tool result paths (batch keys, `filePath` fields, `file_hash`, capabilities, rename destinations, and created/removed directory lists) when a workspace is selected, with no `../` segments, and resolved-absolute paths without one; file-tool results under a workspace also echo `workspaceId` so relative paths can be re-supplied on the next call. Available since NEXT_RELEASE.
+- Promote scan and `text_search` continuations to a top-level `cursor` field on result data, absent when the page itself was truncated so following it cannot skip lost items. Available since NEXT_RELEASE.
 
 ## 0.9.3
 
