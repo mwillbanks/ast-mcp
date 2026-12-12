@@ -1,0 +1,26 @@
+CHANGELOG.md
+  s_21ecfa10cd6d61::t_357a48ca766f00 11-12
+website/content/release-drafts/NEXT_RELEASE.mdx
+  s_21ecfa10cd6d61::t_141c0a950d0e12 26-28
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "77428fd07646a35b4f6611ad274be774fa03c4ba",
+  "prompts": {},
+  "humans": {
+    "h_0d88d2d82561a7": {
+      "author": "Mike Willbanks <me@mike.engineer>"
+    }
+  },
+  "sessions": {
+    "s_21ecfa10cd6d61": {
+      "agent_id": {
+        "tool": "cursor",
+        "id": "cf6c44ff-bfb8-40b8-9f38-3e210cc716e3",
+        "model": "headless"
+      },
+      "human_author": "Mike Willbanks <me@mike.engineer>"
+    }
+  }
+}
