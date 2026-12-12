@@ -274,15 +274,20 @@ async function invokeHashTool(
     structuredContent?: {
       ok?: boolean;
       data?: {
-        files?: Array<{ sha256: string; size: number; filePath: string }>;
+        files?: Array<{
+          status: string;
+          value?: { sha256: string; size: number; filePath: string };
+        }>;
       };
     };
   };
   if (result.isError) throw new Error(JSON.stringify(result));
-  const file = result.structuredContent?.data?.files?.[0];
+  const outcome = result.structuredContent?.data?.files?.[0];
+  const file = outcome?.status === "fulfilled" ? outcome.value : undefined;
   if (
     !result.structuredContent?.ok ||
-    file?.sha256 !== expected ||
+    !file ||
+    file.sha256 !== expected ||
     file.size !== bytes ||
     file.filePath !== filePath
   )
@@ -535,7 +540,11 @@ export async function worker(
           { filePath: source, mode: "text", lines: [0, 10], maxBytes: 4096 },
         ]);
         if (outcome?.status !== "fulfilled")
-          throw new Error("read_contract_mismatch");
+          throw new Error(
+            outcome?.status === "rejected"
+              ? outcome.error.message
+              : "read_contract_mismatch",
+          );
         if (
           outcome.value.sha256 !== expected ||
           Buffer.byteLength(outcome.value.content) > 4096 ||

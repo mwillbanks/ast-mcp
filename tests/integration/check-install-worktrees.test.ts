@@ -188,7 +188,10 @@ async function readSelectedCheckout(repository: string, worktree: string) {
     expect(opened.workspace.canonicalRootAnchor).toBe(repository);
     const workspaceId = opened.workspace.workspaceId;
     const read = await tool<{
-      files: Array<{ content: string; hasMore: boolean }>;
+      files: Array<{
+        status: string;
+        value?: { content: string; hasMore: boolean };
+      }>;
     }>("file_read", {
       workspaceId,
       files: [
@@ -200,13 +203,14 @@ async function readSelectedCheckout(repository: string, worktree: string) {
         },
       ],
     });
-    expect(read.files[0]?.content).toBe("linked checkout\n");
-    expect(read.files[0]?.hasMore).toBeTrue();
-    const hashes = await tool<{ files: Array<{ sha256: string }> }>(
-      "file_hash",
-      { workspaceId, filePaths: ["value.txt"] },
-    );
-    expect(hashes.files[0]?.sha256).toBe(
+    expect(read.files[0]?.status).toBe("fulfilled");
+    expect(read.files[0]?.value?.content).toBe("linked checkout\n");
+    expect(read.files[0]?.value?.hasMore).toBeTrue();
+    const hashes = await tool<{
+      files: Array<{ status: string; value?: { sha256: string } }>;
+    }>("file_hash", { workspaceId, filePaths: ["value.txt"] });
+    expect(hashes.files[0]?.status).toBe("fulfilled");
+    expect(hashes.files[0]?.value?.sha256).toBe(
       createHash("sha256").update(selectedContent).digest("hex"),
     );
     live.process.stdin.end();
