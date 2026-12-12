@@ -1,0 +1,14 @@
+templates/skills/ast-mcp/references/tool-catalog.md
+  h_0d88d2d82561a7 10-56
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "142acec8ee09c5fd563438b7550b0c9bf7c7d8c3",
+  "prompts": {},
+  "humans": {
+    "h_0d88d2d82561a7": {
+      "author": "Mike Willbanks <me@mike.engineer>"
+    }
+  }
+}
