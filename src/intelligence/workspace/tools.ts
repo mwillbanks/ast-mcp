@@ -63,19 +63,12 @@ async function surfaceIndex(
     );
     if (!result || typeof result !== "object") return { available: false };
     const record = result as {
-      freshness?: { reason?: unknown; stale?: unknown };
+      freshness?: { stale?: unknown };
       generation?: unknown;
-      generationId?: unknown;
     };
     const generationId =
-      typeof record.generation === "string"
-        ? record.generation
-        : typeof record.generationId === "string"
-          ? record.generationId
-          : null;
-    const stale =
-      record.freshness?.stale === true ||
-      record.freshness?.reason === "index_refresh_pending";
+      typeof record.generation === "string" ? record.generation : null;
+    const stale = record.freshness?.stale === true;
     if (stale) kickRefresh();
     return {
       available: true,

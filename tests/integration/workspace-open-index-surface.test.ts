@@ -49,6 +49,7 @@ async function setup(
       operation(),
     {
       openWorkspace: async () => workspace,
+      workspaceStatus: async () => registry.status(workspace.workspaceId),
       ...(withConfiguredOpen
         ? {
             openWorkspaceConfigured: async () => ({
@@ -67,6 +68,8 @@ async function setup(
       workspace.selectionWorkspaceId ?? workspace.workspaceId,
     open: async (context: unknown = {}) =>
       handlers.get("workspace_open")!({ directory: root }, context),
+    status: async (input: Record<string, unknown> = {}) =>
+      handlers.get("workspace_status")!(input, {}),
   };
 }
 
@@ -287,4 +290,130 @@ test("workspace_open falls back to index.available:false when the status read fa
   expect(result.isError).not.toBe(true);
   expect(openedWorkspace(result).index).toEqual({ available: false });
   expect(refreshes).toEqual([]);
+});
+
+test("workspace_open still succeeds when the background refresh kick rejects", async () => {
+  let attempts = 0;
+  const service = {
+    index: async () => {
+      attempts += 1;
+      throw new Error("refresh unavailable");
+    },
+    indexStatus: async () => ({
+      freshness: { stale: true },
+      generation: GENERATION_ID,
+    }),
+  } as unknown as IntelligenceToolService;
+  const { open } = await setup(service);
+  const result = await open();
+  expect(result.isError).not.toBe(true);
+  expect(openedWorkspace(result).index).toEqual({
+    available: true,
+    generationId: GENERATION_ID,
+    stale: true,
+    status: "stale",
+  });
+  await Promise.resolve();
+  await Promise.resolve();
+  await Promise.resolve();
+  expect(attempts).toBe(1);
+});
+
+test("workspace_open still succeeds when the background refresh kick throws synchronously", async () => {
+  let attempts = 0;
+  const service = {
+    index: () => {
+      attempts += 1;
+      throw new Error("refresh unavailable");
+    },
+    indexStatus: async () => {
+      throw Object.assign(new Error("Intelligence index requires a refresh"), {
+        code: "intelligence_refresh_pending",
+        retryable: true,
+        suggestedNextCall: "index with action=refresh",
+      });
+    },
+  } as unknown as IntelligenceToolService;
+  const { open } = await setup(service);
+  const result = await open();
+  expect(result.isError).not.toBe(true);
+  expect(openedWorkspace(result).index).toEqual({
+    available: true,
+    generationId: null,
+    stale: true,
+    status: "pending",
+  });
+  await Promise.resolve();
+  await Promise.resolve();
+  await Promise.resolve();
+  expect(attempts).toBe(1);
+});
+
+test("workspace_open surfaces index.available:false for a malformed status result", async () => {
+  for (const malformed of [null, "ready", 42]) {
+    const refreshes: Array<{ input: unknown; workspace: unknown }> = [];
+    const service = fakeService(async () => malformed, refreshes);
+    const { open } = await setup(service);
+    const result = await open();
+    expect(result.isError).not.toBe(true);
+    expect(openedWorkspace(result).index).toEqual({ available: false });
+    expect(refreshes).toEqual([]);
+  }
+});
+
+test("workspace_open treats a status result without freshness or generation as empty", async () => {
+  for (const empty of [{}, { freshness: { stale: "yes" }, generation: 42 }]) {
+    const refreshes: Array<{ input: unknown; workspace: unknown }> = [];
+    const service = fakeService(async () => empty, refreshes);
+    const { open } = await setup(service);
+    const result = await open();
+    expect(result.isError).not.toBe(true);
+    expect(openedWorkspace(result).index).toEqual({
+      available: true,
+      generationId: null,
+      stale: false,
+      status: "empty",
+    });
+    await Promise.resolve();
+    expect(refreshes).toEqual([]);
+  }
+});
+
+test("workspace_status returns the selected workspace identity", async () => {
+  const { selectionWorkspaceId, status } = await setup();
+  const result = await status({ workspaceId: selectionWorkspaceId });
+  expect(result.isError).not.toBe(true);
+  const data = (
+    result.structuredContent as {
+      data: {
+        selected: { workspaceId: string } | null;
+        workspaces: Array<{ workspaceId: string }>;
+      };
+    }
+  ).data;
+  expect(data.selected?.workspaceId).toBe(selectionWorkspaceId);
+  expect(data.workspaces.map((item) => item.workspaceId)).toEqual([
+    selectionWorkspaceId,
+  ]);
+});
+
+test("workspace tools fail cleanly when the registry execution is unavailable", async () => {
+  const handlers = new Map<string, Handler>();
+  const server = {
+    registerTool: (name: string, _definition: unknown, handler: Handler) =>
+      handlers.set(name, handler),
+  } as unknown as McpServer;
+  const execute = Object.assign(
+    async <T>(_args: unknown, operation: () => Promise<T>): Promise<T> =>
+      operation(),
+    {},
+  ) as unknown as ConfiguredExecution;
+  registerWorkspaceTools(server, execute);
+  const opened = await handlers.get("workspace_open")!(
+    { directory: "/tmp" },
+    {},
+  );
+  expect(opened.isError).toBe(true);
+  const status = await handlers.get("workspace_status")!({}, {});
+  expect(status.isError).toBe(true);
 });
