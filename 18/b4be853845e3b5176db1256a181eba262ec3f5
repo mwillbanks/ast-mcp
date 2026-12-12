@@ -1,0 +1,14 @@
+src/runtime/match-pattern.ts
+  h_0d88d2d82561a7 1-182
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "18b4be853845e3b5176db1256a181eba262ec3f5",
+  "prompts": {},
+  "humans": {
+    "h_0d88d2d82561a7": {
+      "author": "Mike Willbanks <me@mike.engineer>"
+    }
+  }
+}
