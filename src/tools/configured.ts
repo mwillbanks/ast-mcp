@@ -114,13 +114,46 @@ function settledBatchFailure(result: unknown): Error | undefined {
         code?: string;
         details?: unknown;
         message: string;
+        retryable?: boolean;
         suggestedNextCall?: string;
       };
     }
   ).error;
+  const remainingErrors = (
+    result.slice(1) as Array<{
+      error: {
+        code?: string;
+        message: string;
+        retryable?: boolean;
+        suggestedNextCall?: string;
+      };
+    }>
+  ).map((item) => ({
+    message: item.error.message,
+    ...(item.error.code !== undefined ? { code: item.error.code } : {}),
+    ...(typeof item.error.retryable === "boolean"
+      ? { retryable: item.error.retryable }
+      : {}),
+    ...(item.error.suggestedNextCall !== undefined
+      ? { suggestedNextCall: item.error.suggestedNextCall }
+      : {}),
+  }));
+  let details = first.details;
+  if (remainingErrors.length > 0) {
+    details =
+      details !== null && typeof details === "object" && !Array.isArray(details)
+        ? { ...(details as Record<string, unknown>), errors: remainingErrors }
+        : {
+            ...(details !== undefined ? { cause: details } : {}),
+            errors: remainingErrors,
+          };
+  }
   return Object.assign(new Error(first.message), {
     ...(first.code !== undefined ? { code: first.code } : {}),
-    ...(first.details !== undefined ? { details: first.details } : {}),
+    ...(details !== undefined ? { details } : {}),
+    ...(typeof first.retryable === "boolean"
+      ? { retryable: first.retryable }
+      : {}),
     ...(first.suggestedNextCall !== undefined
       ? { suggestedNextCall: first.suggestedNextCall }
       : {}),
@@ -138,13 +171,19 @@ export const localExecution: ConfiguredExecution = async (
   args,
   operation,
   context,
+  tool,
 ) =>
   withWorkspaceGitContext({ signal: requestSignal(context) }, async () =>
     withResolvedConfig(
       await configRegistry.get({ requestPaths: configRequestPaths(args) }),
-      () => {
+      async () => {
         requestSignal(context)?.throwIfAborted();
-        return operation(requestSignal(context));
+        const result = await operation(requestSignal(context));
+        if (tool && SETTLED_BATCH_TOOLS.has(tool)) {
+          const failure = settledBatchFailure(result);
+          if (failure) throw failure;
+        }
+        return result;
       },
     ),
   );

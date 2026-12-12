@@ -9,6 +9,11 @@ import {
   structuredUpstreamToolResult,
   toolFailure,
 } from "../../src/helpers/mcp-schema";
+import { readFilesSafely } from "../../src/runtime/file-read";
+import {
+  configuredExecution,
+  localExecution,
+} from "../../src/tools/configured";
 import registerFileTools from "../../src/tools/files";
 import { hermeticConfig } from "../support/hermetic-config";
 import { createMockTime } from "../support/mock-time";
@@ -135,6 +140,28 @@ test("file tool handlers execute keyed batches without transport indirection", a
       }).success,
     ).toBeFalse();
     expect(
+      readSchema.safeParse({
+        files: [
+          {
+            filePath: notes,
+            match: { pattern: "alpha" },
+            mode: "ast",
+          },
+        ],
+      }).success,
+    ).toBeFalse();
+    expect(
+      readSchema.safeParse({
+        files: [
+          {
+            filePath: notes,
+            match: { pattern: "alpha" },
+            mode: "text",
+          },
+        ],
+      }).success,
+    ).toBeTrue();
+    expect(
       patchSchema.safeParse({
         files: {
           [notes]: { previewReceipt: "8dcdf7de-8954-4a1b-88c4-aa3085741c50" },
@@ -188,11 +215,14 @@ test("file tool handlers execute keyed batches without transport indirection", a
     const hashFailure = await (registered.get("file_hash") as RegisteredTool)({
       filePaths: ["/etc/hosts"],
     });
-    expect(hashFailure.isError).not.toBeTrue();
-    const hashFailureResults = JSON.parse(
+    // Single-item all-reject batches surface as a top-level error through
+    // localExecution too (parity with configuredExecution).
+    expect(hashFailure.isError).toBeTrue();
+    const hashFailureBody = JSON.parse(
       hashFailure.content[0]?.text ?? "{}",
-    ) as { files: Array<{ status: string }> };
-    expect(hashFailureResults.files[0]?.status).toBe("rejected");
+    ) as { error?: { message: string }; ok: boolean };
+    expect(hashFailureBody.ok).toBeFalse();
+    expect(typeof hashFailureBody.error?.message).toBe("string");
 
     const writeFailure = await (registered.get("file_write") as RegisteredTool)(
       {
@@ -348,3 +378,82 @@ test("file patch reuses the sha256 from the preceding file_read and rejects a st
     await rm(folder, { force: true, recursive: true });
   }
 }, 45_000);
+
+test("all-rejected file_read retains retryable and remaining errors", async () => {
+  const folder = await mkdtemp(path.join(process.cwd(), ".tmp-file-tools-"));
+  const registered = new Map<string, RegisteredTool>();
+  const server = {
+    registerTool(name: string, _definition: unknown, handler: RegisteredTool) {
+      registered.set(name, handler);
+    },
+  };
+  try {
+    registerFileTools(server as never);
+    const first = path.join(folder, "first.txt");
+    const second = path.join(folder, "second.txt");
+    await Promise.all([
+      writeFile(first, "alpha\n"),
+      writeFile(second, "beta\n"),
+    ]);
+    const failed = await (registered.get("file_read") as RegisteredTool)({
+      files: [
+        { filePath: first, mode: "ast" },
+        { filePath: second, mode: "ast" },
+      ],
+    });
+    expect(failed.isError).toBeTrue();
+    const body = JSON.parse(failed.content[0]?.text ?? "{}") as {
+      error: {
+        code: string;
+        details: {
+          capabilities: { kind: string };
+          errors: Array<{ code: string; retryable: boolean }>;
+        };
+        retryable: boolean;
+      };
+      ok: boolean;
+    };
+    expect(body.ok).toBeFalse();
+    expect(body.error).toMatchObject({
+      code: "read_mode_unavailable",
+      retryable: true,
+      suggestedNextCall: "file_capabilities",
+    });
+    expect(body.error.details.capabilities.kind).toBe("text");
+    expect(body.error.details.errors).toHaveLength(1);
+    expect(body.error.details.errors[0]).toMatchObject({
+      code: "read_mode_unavailable",
+      retryable: true,
+    });
+  } finally {
+    await configRegistry.close();
+    await rm(folder, { force: true, recursive: true });
+  }
+});
+
+test("single missing file errors at top level through local and configured execution", async () => {
+  const folder = await mkdtemp(path.join(process.cwd(), ".tmp-file-tools-"));
+  try {
+    const missing = path.join(folder, "missing.txt");
+    const requests = [{ filePath: missing, mode: "text" as const }];
+    const operation = (signal?: AbortSignal) =>
+      readFilesSafely(requests, { signal });
+    const mockServer = {
+      server: {
+        getClientCapabilities: () => ({}),
+        setNotificationHandler: () => {},
+      },
+    };
+    for (const execute of [
+      localExecution,
+      configuredExecution(mockServer as never),
+    ]) {
+      await expect(
+        execute({}, operation, undefined, "file_read"),
+      ).rejects.toThrowError(/missing\.txt/);
+    }
+  } finally {
+    await configRegistry.close();
+    await rm(folder, { force: true, recursive: true });
+  }
+});

@@ -87,6 +87,10 @@ export default function registerFileTools(
       (value) => !(value.match && (value.selectors || value.symbols)),
       "match-lines reads cannot be combined with selectors or symbols",
     )
+    .refine(
+      (value) => !(value.match && value.mode === "ast"),
+      "match-lines reads are text reads; omit mode or use mode:'text'",
+    )
     .transform(({ range, ...value }) => ({
       ...value,
       lines:
@@ -122,7 +126,7 @@ export default function registerFileTools(
         openWorldHint: false,
         readOnlyHint: true,
       },
-      description: `Reads files using an agent-selected auto, ast, or text mode. AST mode returns a source map/requested symbols or RFC 6901-selected structured-document values; text mode returns a bounded slice. Each result includes a streaming whole-file SHA-256; capabilities are included only when includeCapabilities is true. Text slices default to lines [0, 100] and are capped at ${FILE_READ_MAX_LINES} lines and ${FILE_READ_MAX_BYTES} bytes. Returns one settled outcome per request in request order ({status:'fulfilled',value} or {status:'rejected',error:{message,code?,suggestedNextCall?}}): one bad file never loses sibling reads, while abort rejects the whole call.`,
+      description: `Reads files using an agent-selected auto, ast, or text mode. AST mode returns a source map/requested symbols or RFC 6901-selected structured-document values; text mode returns a bounded slice. With match, returns matching lines and each hit's line/column; match reads are text reads, so omit mode or use mode:'text'. Each result includes a streaming whole-file SHA-256; capabilities are included only when includeCapabilities is true. Text slices default to lines [0, 100] and are capped at ${FILE_READ_MAX_LINES} lines and ${FILE_READ_MAX_BYTES} bytes. Returns one settled outcome per request in request order ({status:'fulfilled',value} or {status:'rejected',error:{message,code?,retryable?,details?,suggestedNextCall?}}): one bad file never loses sibling reads. If every item rejects, the call itself errors with the first item's error. Abort rejects the whole call.`,
       inputSchema: z
         .object({
           files: z.array(readTarget).min(1).max(FILE_READ_MAX_BATCH),
@@ -158,7 +162,7 @@ export default function registerFileTools(
         readOnlyHint: true,
       },
       description:
-        "Reports the intrinsic and effective AST/text read, AST/Aider patch, and AST search capabilities for each file. Returns one settled outcome per path in request order; a missing or unreadable path rejects only its own entry.",
+        "Reports the intrinsic and effective AST/text read, AST/Aider patch, and AST search capabilities for each file. Returns one settled outcome per path in request order; a missing or unreadable path rejects only its own entry. If every item rejects, the call itself errors with the first item's error.",
       inputSchema: z
         .object({
           filePaths: z.array(z.string()).min(1).max(FILE_READ_MAX_BATCH),
@@ -194,7 +198,7 @@ export default function registerFileTools(
         openWorldHint: false,
         readOnlyHint: true,
       },
-      description: `Batches streaming whole-file SHA-256 calculations without loading file contents into memory. Use this for fresh patch hashes, including AST-capable files. Accepts up to ${FILE_READ_MAX_BATCH} paths. Returns one settled outcome per path in request order; a missing or unreadable path rejects only its own entry.`,
+      description: `Batches streaming whole-file SHA-256 calculations without loading file contents into memory. Use this for fresh patch hashes, including AST-capable files. Accepts up to ${FILE_READ_MAX_BATCH} paths. Returns one settled outcome per path in request order; a missing or unreadable path rejects only its own entry. If every item rejects, the call itself errors with the first item's error.`,
       inputSchema: z
         .object({
           filePaths: z.array(z.string()).min(1).max(FILE_READ_MAX_BATCH),
