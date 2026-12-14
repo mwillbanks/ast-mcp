@@ -17,3 +17,5 @@ tsconfig.tsbuildinfo
 .github/skills/
 .mcp.json
 .grok/
+/docs/plans/
+docs/superpowers/
