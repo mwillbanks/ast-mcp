@@ -1245,12 +1245,13 @@ describe("release workflow contracts", () => {
     expect(producer.filter((s) => s.run?.includes("bun pm pack")).length).toBe(
       1,
     );
-    expect(producer.some((s) => s.uses?.startsWith("jdx/hk-action@"))).toBe(
-      true,
-    );
+    const hkStep = producer.find((s) => s.uses?.startsWith("jdx/hk-action@"));
+    expect(hkStep?.with?.command).toBe("check");
+    expect(hkStep?.with?.files).toBe("all");
+    expect(hkStep?.with?.["fail-on-error"]).toBe(true);
     expect(
       await Bun.file(new URL("../../hk.pkl", import.meta.url)).text(),
-    ).toContain("AST_MCP_SKIP_PACKAGE_SMOKE");
+    ).toContain("AST_MCP_SKIP_PACKAGE_SMOKE=1");
     expect(
       producer.find((s) => s.uses?.startsWith("actions/upload-artifact@"))?.with
         ?.name,
