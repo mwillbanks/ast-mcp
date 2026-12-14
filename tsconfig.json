@@ -20,8 +20,6 @@
     "src/**/*",
     "bin/**/*",
     "tests/**/*",
-    "scripts/validation/check-prose.ts",
-    "scripts/validation/check-prose-cli.ts",
     "scripts/validation/check-template-drift.ts",
     "scripts/validation/check-runtime-imports.ts",
     "scripts/validation/check-unit-timing.ts",

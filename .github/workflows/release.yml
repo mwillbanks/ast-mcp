@@ -156,12 +156,24 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun ci
-      - name: Validate tagged source
+      - name: hk checks (full release qualification)
+        if: ${{ hashFiles('hk.pkl') != '' && hashFiles('mise.toml') != '' }}
+        uses: jdx/hk-action@010c88ef0d95f8abe028a35e999333363df0ac00 # v0.1.0
+        with:
+          install: false
+          mise: true
+          command: check
+          files: all
+          github-annotations: true
+          fail-on-error: true
+      - name: Validate tagged source (legacy, pre-hk candidate)
+        if: ${{ hashFiles('hk.pkl') == '' || hashFiles('mise.toml') == '' }}
         env:
           AST_MCP_SKIP_PACKAGE_SMOKE: "1"
-        run: bun run check
-      - run: bun run skill:check
-      - run: bun run evals:check
+        run: |
+          bun run check
+          bun run skill:check
+          bun run evals:check
       - name: Restore the published package archive
         if: needs.release.outputs.published_recovery == 'true'
         env:

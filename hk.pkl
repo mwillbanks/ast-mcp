@@ -1,0 +1,126 @@
+amends "hk:/Config.pkl"
+import "hk:/Builtins.pkl"
+
+local bunTestGlob = List("**/*.ts", "**/*.tsx", "**/*.js", "**/*.jsx")
+local bunTestExclude = List("node_modules/**", "website/**", "dist/**")
+// Git hooks leak GIT_DIR/GIT_INDEX_FILE into steps, which breaks nested
+// test repos. Packed-consumer smoke is covered by its own CI job.
+local bunTestEnv = "env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE AST_MCP_SKIP_PACKAGE_SMOKE=1"
+// Pre-commit: affected tests vs the push/PR base when ranged, else bun's
+// bare --changed (staged/worktree vs HEAD).
+local bunTestChanged = new Step {
+  glob = bunTestGlob
+  exclude = bunTestExclude
+    check = "sh -c 'if [ -n \"$HK_FROM_REF\" ]; then \(bunTestEnv) bun test --changed=\"$HK_FROM_REF\" --dots --bail --max-concurrency=1 --timeout=30000; else \(bunTestEnv) bun test --changed --dots --bail --max-concurrency=1 --timeout=30000; fi'"
+}
+// Check hook: affected when ranged (PR), full suite when unranged.
+local bunTest = new Step {
+  glob = bunTestGlob
+  exclude = bunTestExclude
+    check = "sh -c 'if [ -n \"$HK_FROM_REF\" ]; then \(bunTestEnv) bun test --changed=\"$HK_FROM_REF\" --dots --bail --max-concurrency=1 --timeout=30000; else \(bunTestEnv) bun test --dots --bail --max-concurrency=1 --timeout=30000; fi'"
+}
+
+local preCommitBase = new Mapping<String, Step> {
+  ["bun-fmt"] = (Builtins.bun_fmt) {
+    glob = List("**/*.js", "**/*.mjs", "**/*.cjs", "**/*.ts", "**/*.mts", "**/*.cts", "**/*.jsx", "**/*.tsx", "**/*.mdx", "**/*.vue", "**/*.svelte", "**/*.json", "**/*.jsonc", "**/*.json5", "**/*.yaml", "**/*.yml", "**/*.toml", "**/*.md", "**/*.markdown", "**/*.html", "**/*.htm", "**/*.css", "**/*.scss", "**/*.less", "**/*.graphql", "**/*.gql", "**/*.handlebars", "**/*.hbs")
+    exclude = List("node_modules/**", "website/node_modules/**", "dist/**", "website/.output/**")
+  }
+  ["bun-check"] = (Builtins.bun_check) {
+    glob = List("**/*.ts", "**/*.tsx", "**/*.mts", "**/*.cts", "tsconfig.json", "package.json")
+    exclude = List("node_modules/**", "website/**", "dist/**")
+  }
+  ["vale"] = (Builtins.vale) {
+    glob = List("**/*.md", "**/*.mdx")
+    exclude = List("node_modules/**", "website/node_modules/**", "website/.output/**", "dist/**")
+  }
+  ["vale-config"] = new Step {
+    glob = List(".vale.ini", ".vale/**")
+    check = "vale ls-config >/dev/null"
+  }
+  ["check-portable-filenames"] = Builtins.check_portable_filenames
+}
+
+local preCommit = new Mapping<String, Step> {
+  ...preCommitBase
+  ["bun-test"] = bunTestChanged
+}
+
+local prePush = new Mapping<String, Step> {
+  ["check-merge-conflict"] = Builtins.check_merge_conflict
+  ["fallow"] = new Step {
+    glob = List("**/*.ts", "**/*.tsx", "**/*.js", "**/*.jsx", "package.json", "fallow.toml")
+    exclude = List("node_modules/**", "website/**", "dist/**")
+    // Audit vs the range base on PR/push; full run when unranged. --skip health
+    // mirrors the prior `bun run fallow` gate.
+    check = "sh -c 'if [ -n \"$HK_FROM_REF\" ]; then bunx fallow audit --skip health --changed-since=\"$HK_FROM_REF\"; else bun run fallow; fi'"
+  }
+  ["tools-check"] = new Step {
+    glob = List("package.json", "bun.lock", "scripts/validation/**", "tsconfig.json", "bunfig.toml", ".oxfmtrc.json", "hk.pkl", "mise.toml", "src/tools/**")
+    check = "bun run tools:check"
+  }
+  ["templates-check"] = new Step {
+    glob = List("templates/**", "src/hooks/**", "src/runtime/release.ts", "src/runtime/binary-resolution.ts")
+    check = "bun run templates:check"
+  }
+  ["runtime-boundaries"] = new Step {
+    glob = List("src/**", "bin/**", "scripts/validation/check-runtime-imports.ts")
+    check = "bun run boundaries:check"
+  }
+  ["unit-timing"] = new Step {
+    glob = List("tests/**", "scripts/validation/check-unit-timing.ts")
+    check = "bun run tests:timing:check"
+  }
+  ["skill-validate"] = new Step {
+    glob = List("templates/skills/**")
+    check = "bun run skill:check && bun run evals:check"
+  }
+  ["skill-evaluator"] = new Step {
+    glob = List("templates/skills/**")
+    // CLI Tier 1 checks (no LLM) on ranged runs (pre-push/PR); full and
+    // release runs rely on skill-validate above plus the NVIDIA workflow.
+    check = "sh -c 'if [ -z \"$HK_FROM_REF\" ]; then exit 0; fi; if command -v skillevaluator >/dev/null 2>&1; then skillevaluator tier1 templates/skills/ast-mcp --skip security --no-llm -r cli; elif command -v uvx >/dev/null 2>&1; then uvx skillevaluator tier1 templates/skills/ast-mcp --skip security --no-llm -r cli; else echo \"skillevaluator not installed; skipping locally (NVIDIA workflow runs Tier 1)\"; fi'"
+  }
+}
+
+local checkSteps = new Mapping<String, Step> {
+  ...preCommitBase
+  ["bun-test"] = bunTest
+  ...prePush
+}
+
+// Full qualification: every check step, with the coverage suite (full tests
+// plus the per-file gate) and lean measurement instead of the plain bun-test.
+local coverageSteps = new Mapping<String, Step> {
+  ...preCommitBase
+  ...prePush
+  ["coverage"] = new Step {
+    glob = List("src/**", "tests/**", "scripts/**", "package.json", "bunfig.toml", "tsconfig.json")
+    check = "bun run test:coverage && bun run lean:measure"
+  }
+}
+
+hooks {
+  ["pre-commit"] {
+    fix = true
+    stash = "git"
+    steps = preCommit
+  }
+  ["commit-msg"] {
+    steps {
+      ["check-conventional-commit"] = Builtins.check_conventional_commit
+    }
+  }
+  ["pre-push"] {
+    steps = prePush
+  }
+  ["check"] {
+    steps = checkSteps
+  }
+  ["fix"] {
+    fix = true
+    steps = checkSteps
+  }
+  ["coverage"] {
+    steps = coverageSteps
+  }
+}

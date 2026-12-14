@@ -106,6 +106,12 @@ jobs:
               - 'templates/**'
               - 'tests/**'
               - 'tsconfig.json'
+              - 'hk.pkl'
+              - 'mise.toml'
+              - '.vale.ini'
+              - '.vale/**'
+              - '.github/workflows/skill-checks.yml'
+              - '.github/workflows/comment-skill-checks.yml'
               - '.github/workflows/ci.yml'
               - '.github/workflows/release.yml'
               - '.github/workflows/package-consumers.yml'
@@ -148,6 +154,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           ref: ${{ github.event.pull_request.head.sha || inputs.expected_sha || github.sha }}
+          fetch-depth: 0
           persist-credentials: false
       - uses: oven-sh/setup-bun@v2
         with:
@@ -164,16 +171,6 @@ jobs:
         with:
           path: ~/.bun/install/cache
           key: bun-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('package.json', 'bun.lock') }}-v1
-      - run: bun run tools:check
-      - run: bun run templates:check
-      - run: bun run prose:check
-      - run: bun run lint
-      - name: Validate skill
-        if: ${{ needs.changes.outputs.templates == 'true' }}
-        run: bun run skill:check
-      - name: Validate evaluation fixtures
-        if: ${{ needs.changes.outputs.templates == 'true' }}
-        run: bun run evals:check
       - uses: actions/cache/restore@v6
         id: website_bun_cache
         with:
@@ -186,8 +183,15 @@ jobs:
         with:
           path: ~/.bun/install/cache
           key: website-bun-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('package.json', 'website/package.json', 'website/bun.lock') }}-v1
-      - name: Check dead code
-        run: bun run fallow
+      - name: hk checks (changed on PR, full on main/release)
+        uses: jdx/hk-action@010c88ef0d95f8abe028a35e999333363df0ac00 # v0.1.0
+        with:
+          install: false
+          mise: true
+          command: check
+          files: ${{ github.event_name == 'pull_request' && 'changed' || 'all' }}
+          github-annotations: true
+          fail-on-error: true
       - name: Build one package archive
         shell: bash
         run: |
@@ -221,6 +225,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           ref: ${{ github.event.pull_request.head.sha || inputs.expected_sha || github.sha }}
+          fetch-depth: 0
           persist-credentials: false
       - uses: oven-sh/setup-bun@v2
         with:
@@ -287,8 +292,6 @@ jobs:
         with:
           path: ~/.bun/install/cache
           key: bun-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('package.json', 'bun.lock') }}-v1
-      - name: Warm formatter plugins
-        run: bun run tools:check
       - name: Test package shard
         env:
           AST_MCP_SKIP_PACKAGE_SMOKE: "1"

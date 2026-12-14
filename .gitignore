@@ -19,3 +19,4 @@ tsconfig.tsbuildinfo
 .grok/
 /docs/plans/
 docs/superpowers/
+reports/

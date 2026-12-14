@@ -102,6 +102,9 @@ ignoreExports = [
   ] },
 ]
 
+# Scripts invoke mise (a system tool) to run the pinned hk; no package provides it.
+ignoreBinaries = ["mise"]
+
 [duplicates]
 # Surface every duplicated pair so architectural consolidation is comprehensive.
 minOccurrences = 2

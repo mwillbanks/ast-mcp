@@ -1,0 +1,8 @@
+[tools]
+rust = "stable"
+vale = "3.26.0"
+"cargo:jdx/hk" = "rev:5310ee6da3518a790d5c0645947139fbe6fb37c3"
+
+[env]
+# rustup proxies need an explicit toolchain when no default is configured.
+RUSTUP_TOOLCHAIN = "stable"

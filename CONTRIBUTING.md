@@ -5,12 +5,14 @@ Thanks for helping improve ast-mcp. Changes should preserve its core promise: re
 ## Prerequisites
 
 - Bun 1.4.5, as specified in `package.json`
+- mise, which installs the pinned Rust toolchain and hk from `mise.toml`
 - native intelligence dependencies installed by `bun install`
 - a checkout with no unrelated changes in files you plan to edit
 
 Install dependencies:
 
 ```bash
+mise install
 bun install
 bun install --cwd website
 ```
@@ -33,7 +35,7 @@ Tests mirror source domains beneath `tests/`; use `tests/integration/` for cross
 
 Validate locally before committing or pushing for CI. Treat CI as independent confirmation, not the primary debugging loop.
 
-When a check exposes a defect, inspect the related domain for the same failure class. Add a reproducer, review sibling paths, and request an independent review before pushing again. After affected checks and review pass, freeze source and run `bun run check:coverage`; a passing test suite alone does not satisfy the per-file coverage gate. Do not mutate source during validation. Restart affected and downstream gates after an edit.
+When a check exposes a defect, inspect the related domain for the same failure class. Add a reproducer, review sibling paths, and request an independent review before pushing again. After affected checks pass, freeze source and run `mise exec -- hk check --from-ref origin/main` before pushing. The full suite and per-file coverage gate run on main after merge. Do not mutate source during validation. Restart affected and downstream gates after an edit.
 
 Keep unit tests deterministic. Real sleeps, timer promises, current-time reads, polling waits, and elapsed-time assertions are forbidden in unit tests and their helpers. Use `tests/support/mock-time.ts` for a fixed clock, timer adapters, virtual sleeps, and deferred phase gates. Advance virtual time explicitly after the operation reaches the relevant phase. Close owned resources before clock disposal; disposal rejects pending timers and always restores globals. The suite preload registers cleanup for every test file. Captured production timer functions must accept the fixture adapter or resolve the current scheduler dynamically.
 
@@ -46,13 +48,8 @@ Keep boundary contracts executable. Use explicit phase handshakes or injected cl
 Before opening a pull request, run:
 
 ```bash
-bun run format
-bun run tools:check
-bun run lint
-bun run test
-bun run skill:check
-bun run evals:check
-bun run fallow
+mise exec -- hk install --mise
+mise exec -- hk check --from-ref origin/main
 bun run build
 bun run --cwd website lint
 bun run --cwd website test
@@ -61,13 +58,15 @@ bun run --cwd website test:browser
 bun pm pack --dry-run
 ```
 
-The repository's `bun run format` command runs `bun fmt`; `bun run format:check` runs `bun fmt --check`. The `lint` script combines formatting checks, Bun typechecking, and runtime import-boundary validation. Use `bun check --no-script` to invoke Bun's native checker without the repository's aggregate `check` script. General Oxlint diagnostics beyond these gates are no longer enabled.
+`hk` is pinned in `mise.toml` and owns hooks and lint/check steps (format, typecheck, tests, Vale prose, fallow, skill checks). Pre-commit and PR checks run on changed files (`bun test --changed=<base>` and `fallow audit --changed-since=<base>` use the same base ref). Main/release runs the full suite.
 
-Keep external GitHub Actions on `@vN` tags. Before merging an Action security update, verify that its major tag includes the fix.
+The repository's `bun run format` command runs `bun fmt`; `bun run format:check` runs `bun fmt --check`. Use `bun check --no-script` to invoke Bun's native checker without the repository's aggregate `check` script. General Oxlint diagnostics beyond these gates are no longer enabled.
+
+Keep external GitHub Actions on `@vN` tags; full-SHA pins and NVIDIA's documented `@stable` SkillEvaluator entry points are the reviewed exceptions. Before merging an Action security update, verify that its major tag includes the fix.
 
 ### Optional live host smoke checks
 
-Live model-host checks are disabled by default. `bun run smoke:hosts` does not spawn Codex, Claude, Copilot, or any other host unless an environment variable named `AST_MCP_HOST_SMOKE_<NAME>` is present. These checks are deliberately separate from `bun run check`, CI, and release workflows.
+Live model-host checks are disabled by default. `bun run smoke:hosts` does not spawn Codex, Claude, Copilot, or any other host unless an environment variable named `AST_MCP_HOST_SMOKE_<NAME>` is present. These checks are deliberately separate from `hk check`, CI, and release workflows.
 
 The variable value is a JSON object with a shell-free `command` argument array, optional `expect` marker or marker array, and optional `timeoutMs`. The suffix is arbitrary, so every host uses the same opt-in contract without ast-mcp assuming a particular CLI is installed or authenticated. Independent enabled checks run concurrently.
 

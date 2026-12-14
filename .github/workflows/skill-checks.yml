@@ -1,0 +1,27 @@
+# After any edit to this file, refresh trusted-caller-blobs in
+# .github/workflows/comment-skill-checks.yml:
+#   git hash-object .github/workflows/skill-checks.yml
+name: Skill checks
+
+on:
+  pull_request:
+    paths:
+      - "templates/skills/**"
+      - ".github/workflows/skill-checks.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  skill-scan:
+    permissions:
+      contents: read
+      id-token: write
+    uses: NVIDIA/SkillEvaluator/.github/workflows/skill-checks-stable.yml@stable
+    with:
+      paths: |-
+        templates/skills
+      min-score: 70
+      scan-mode: auto
+      enforcement-mode: advisory
+      llm: false
