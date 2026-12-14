@@ -1228,7 +1228,7 @@ describe("release workflow contracts", () => {
       expect(job(source, name).with?.ref).toBeUndefined();
     }
   });
-  test("publishing uses the qualified archive without rebuilding", () => {
+  test("publishing uses the qualified archive without rebuilding", async () => {
     const matrix = job(release, "validate").strategy?.matrix;
     if (!matrix || typeof matrix === "string")
       throw new Error(
@@ -1245,13 +1245,12 @@ describe("release workflow contracts", () => {
     expect(producer.filter((s) => s.run?.includes("bun pm pack")).length).toBe(
       1,
     );
+    expect(producer.some((s) => s.uses?.startsWith("jdx/hk-action@"))).toBe(
+      true,
+    );
     expect(
-      producer.some(
-        (s) =>
-          s.env?.AST_MCP_SKIP_PACKAGE_SMOKE === "1" &&
-          s.run === "bun run check",
-      ),
-    ).toBe(true);
+      await Bun.file(new URL("../../hk.pkl", import.meta.url)).text(),
+    ).toContain("AST_MCP_SKIP_PACKAGE_SMOKE");
     expect(
       producer.find((s) => s.uses?.startsWith("actions/upload-artifact@"))?.with
         ?.name,
@@ -1318,8 +1317,18 @@ describe("release workflow contracts", () => {
           );
           continue;
         }
+        // NVIDIA documents @stable on its *-stable.yml entry points as the
+        // reviewed-release channel; the inner workflow and image are pinned
+        // by digest upstream, so the moving ref cannot drift unreviewed.
+        if (
+          uses ===
+            "NVIDIA/SkillEvaluator/.github/workflows/skill-checks-stable.yml@stable" ||
+          uses ===
+            "NVIDIA/SkillEvaluator/.github/workflows/comment-skill-checks-stable.yml@stable"
+        )
+          continue;
         expect(uses, file).toMatch(
-          /^[\w.-]+\/[\w.-]+(?:\/[\w.-]+)*@v(?:0|[1-9]\d*)$/u,
+          /^[\w.-]+\/[\w.-]+(?:\/[\w.-]+)*(?:@v(?:0|[1-9]\d*)|@[0-9a-f]{40})$/u,
         );
       }
     }
