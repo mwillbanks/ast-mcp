@@ -1,0 +1,41 @@
+.github/workflows/comment-skill-checks.yml
+  s_a48d6e7a873fa6::t_60db6ad0464fd5 1-32
+.vale/styles/Repo/PassiveVoice.yml
+  s_6c45520082eacf::t_787cfaa11c513a 1-7
+.vale/styles/Repo/SentenceLength.yml
+  s_6c45520082eacf::t_53e914d69bff55 1-6
+fallow.toml
+  s_82c265fd260dc9::t_3af3f7ad3c53a2 105-107
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "f26b8fe6055b6a10879b2fc3502881fb2897eeae",
+  "prompts": {},
+  "sessions": {
+    "s_6c45520082eacf": {
+      "agent_id": {
+        "tool": "cursor",
+        "id": "ea8dabdc-6862-496e-8cbd-c524d0d1a3c2",
+        "model": "headless"
+      },
+      "human_author": "Mike Willbanks <me@mike.engineer>"
+    },
+    "s_82c265fd260dc9": {
+      "agent_id": {
+        "tool": "cursor",
+        "id": "b8a087cb-37e9-4a5d-9996-27765b6d9e49",
+        "model": "headless"
+      },
+      "human_author": "Mike Willbanks <me@mike.engineer>"
+    },
+    "s_a48d6e7a873fa6": {
+      "agent_id": {
+        "tool": "cursor",
+        "id": "94c9f820-1e21-4639-9a83-bd3b470f6670",
+        "model": "headless"
+      },
+      "human_author": "Mike Willbanks <me@mike.engineer>"
+    }
+  }
+}
