@@ -1,0 +1,15 @@
+.gitignore
+  h_0d88d2d82561a7 20
+  h_0d88d2d82561a7 21
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "6b4697d239debf4035fa57e6d2425f372644b804",
+  "prompts": {},
+  "humans": {
+    "h_0d88d2d82561a7": {
+      "author": "Mike Willbanks <me@mike.engineer>"
+    }
+  }
+}
