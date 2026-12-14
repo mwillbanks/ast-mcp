@@ -1,0 +1,14 @@
+tests/tooling/release-workflows.test.ts
+  h_0d88d2d82561a7 1248-1251,1254
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "2be1d2b803ab519b97b1632adba1bc9fd995057d",
+  "prompts": {},
+  "humans": {
+    "h_0d88d2d82561a7": {
+      "author": "Mike Willbanks <me@mike.engineer>"
+    }
+  }
+}
