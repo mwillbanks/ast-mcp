@@ -17,6 +17,7 @@ import {
   withWorkspaceContext,
   type WorkspaceHandle,
 } from "../../src/intelligence/workspace/context.ts";
+import { displayPath } from "../../src/runtime/display-path.ts";
 import { deleteFilesSafely } from "../../src/runtime/file-delete.ts";
 import {
   hashFilesSafely,
@@ -274,17 +275,27 @@ async function invokeHashTool(
     structuredContent?: {
       ok?: boolean;
       data?: {
-        files?: Array<{ sha256: string; size: number; filePath: string }>;
+        files?: Array<{
+          status: string;
+          value?: { sha256: string; size: number; filePath: string };
+        }>;
       };
     };
   };
   if (result.isError) throw new Error(JSON.stringify(result));
-  const file = result.structuredContent?.data?.files?.[0];
+  const outcome = result.structuredContent?.data?.files?.[0];
+  const file = outcome?.status === "fulfilled" ? outcome.value : undefined;
+  // Under a selected workspace, filePath fields emit displayPath; without
+  // one they keep the resolved absolute path.
+  const expectedFilePath = workspace
+    ? displayPath(workspace.checkoutRoot, filePath, workspace.checkoutRoot)
+    : filePath;
   if (
     !result.structuredContent?.ok ||
-    file?.sha256 !== expected ||
+    !file ||
+    file.sha256 !== expected ||
     file.size !== bytes ||
-    file.filePath !== filePath
+    file.filePath !== expectedFilePath
   )
     throw new Error("tool_hash_contract_mismatch");
   JSON.parse(JSON.stringify(result));
@@ -517,8 +528,9 @@ export async function worker(
     let retention: RetentionPoint[] | undefined;
     if (operation === "hash")
       run = async () => {
-        const result = await hashFilesSafely([source]);
-        if (result[0]?.sha256 !== expected) throw new Error("hash_mismatch");
+        const [outcome] = await hashFilesSafely([source]);
+        if (outcome?.status !== "fulfilled") throw new Error("hash_mismatch");
+        if (outcome.value.sha256 !== expected) throw new Error("hash_mismatch");
       };
     else if (operation === "hash-tool" || operation === "hash-configured")
       run = () =>
@@ -530,13 +542,19 @@ export async function worker(
         );
     else if (operation === "read")
       run = async () => {
-        const result = await readFilesSafely([
+        const [outcome] = await readFilesSafely([
           { filePath: source, mode: "text", lines: [0, 10], maxBytes: 4096 },
         ]);
+        if (outcome?.status !== "fulfilled")
+          throw new Error(
+            outcome?.status === "rejected"
+              ? outcome.error.message
+              : "read_contract_mismatch",
+          );
         if (
-          result[0]?.sha256 !== expected ||
-          Buffer.byteLength(result[0].content) > 4096 ||
-          result[0].content !== expectedReadPrefix?.toString("utf8")
+          outcome.value.sha256 !== expected ||
+          Buffer.byteLength(outcome.value.content) > 4096 ||
+          outcome.value.content !== expectedReadPrefix?.toString("utf8")
         )
           throw new Error("read_contract_mismatch");
       };

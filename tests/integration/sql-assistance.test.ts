@@ -103,8 +103,6 @@ async function project(
       `version = 2
 [mcp.configuration]
 require_approval = false
-[formatting]
-enabled = false
 ${defaults}
 [[paths]]
 id = "workspace"

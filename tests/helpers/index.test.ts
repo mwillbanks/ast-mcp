@@ -25,17 +25,13 @@ describe("shared helpers", () => {
     ).toBe(true);
   });
 
-  test("normalizes dependency commands relative to the configuration file", () => {
+  test("normalizes workspace roots relative to the configuration file", () => {
     const configDirectory = path.resolve("/workspace", "config");
     const configPath = path.join(configDirectory, "ast-mcp.toml");
     expect(
-      normalizeConfigLayer(
-        { dependencies: { dprint_binary: "./bin/dprint" } },
-        configPath,
-      ).dependencies,
-    ).toEqual({
-      dprint_binary: path.join(configDirectory, "bin/dprint"),
-    });
+      normalizeConfigLayer({ workspace: { roots: ["./nested"] } }, configPath)
+        .workspace?.roots,
+    ).toEqual([path.join(configDirectory, "nested")]);
   });
 
   test("parses installer aliases and rejects unknown options before values", () => {

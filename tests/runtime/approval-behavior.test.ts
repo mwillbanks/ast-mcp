@@ -7,8 +7,10 @@ import {
   authorizeRequestedDecision,
   clearSessionApprovals,
   InputRequiredSignal,
+  receiptServerId,
   recordApprovalTransportFailure,
   runApprovalProbe,
+  setReceiptServerId,
   supportsApprovalForm,
   withApprovalContext,
 } from "../../src/runtime/approval";
@@ -299,6 +301,47 @@ test("session grants reject replay across server, session, generation and expire
   clearSessionApprovals("same", instance);
   await expect(
     authorize(instance, context("same", accept)),
+  ).rejects.toBeInstanceOf(InputRequiredSignal);
+});
+
+test("shared receipt identity does not share approval identity across servers", async () => {
+  const first = server();
+  const second = server();
+  const sharedReceiptId = "shared-receipt-identity";
+  setReceiptServerId(first, sharedReceiptId);
+  setReceiptServerId(second, sharedReceiptId);
+  expect(receiptServerId(first)).toBe(sharedReceiptId);
+  expect(receiptServerId(second)).toBe(sharedReceiptId);
+
+  const pending = await challenge(second);
+  expect(
+    await authorize(
+      second,
+      context("same", {
+        [pending.key]: {
+          action: "accept",
+          content: { decision: "allow_session" },
+        },
+      }),
+    ),
+  ).toBeTrue();
+
+  // Closing the first per-request server clears only its own approvals.
+  clearSessionApprovals(undefined, first);
+  expect(await authorize(second)).toBeTrue();
+  expect(
+    approvalDiagnostics(second, context(), 1).sessionGrantPresent,
+  ).toBeTrue();
+  await expect(
+    authorize(
+      first,
+      context("same", {
+        [pending.key]: {
+          action: "accept",
+          content: { decision: "allow_session" },
+        },
+      }),
+    ),
   ).rejects.toBeInstanceOf(InputRequiredSignal);
 });
 

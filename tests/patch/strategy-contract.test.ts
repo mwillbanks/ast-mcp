@@ -71,8 +71,6 @@ test("strategy adapters reject missing operations and disabled strategies", asyn
     path.join(folder, "ast-mcp.toml"),
     [
       "version = 2",
-      "[formatting]",
-      "enabled = false",
       "[files.patch]",
       'strategies = ["ast"]',
       "[[paths]]",

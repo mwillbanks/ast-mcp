@@ -24,6 +24,31 @@ import { GenerationCitationSchema } from "../intelligence/generation/types.ts";
 import { RetrievalScopeSchema } from "../intelligence/retrieval/types.ts";
 
 const NonNegativeIntegerSchema = z.number().int().nonnegative();
+export const ScanOmissionsSchema = z.union([
+  z.literal(0),
+  z
+    .object({
+      parsedFacts: NonNegativeIntegerSchema,
+      scanLimit: NonNegativeIntegerSchema,
+      sourceBytes: NonNegativeIntegerSchema,
+      sourceSize: NonNegativeIntegerSchema,
+      unreadable: NonNegativeIntegerSchema,
+      unsupported: NonNegativeIntegerSchema,
+    })
+    .strict(),
+]);
+export const ScanCoverageSchema = z
+  .object({
+    candidates: NonNegativeIntegerSchema,
+    eligible: NonNegativeIntegerSchema,
+    exhaustive: z.boolean(),
+    omitted: ScanOmissionsSchema,
+    parsed: NonNegativeIntegerSchema,
+    paths: z.record(z.string(), z.array(z.string())).optional(),
+    pathsTruncated: z.boolean().optional(),
+    truncated: z.boolean(),
+  })
+  .strict();
 const CommonIntelligenceDataSchema = z
   .object({
     freshness: z
@@ -37,7 +62,9 @@ const CommonIntelligenceDataSchema = z
     generation: GenerationIdSchema.nullable(),
     repository: RepositoryIdSchema,
     revision: RevisionIdSchema,
+    scan: ScanCoverageSchema.optional(),
     storage: StorageDomainSchema,
+    suggestedNextCall: z.string().min(1).optional(),
     workspace: WorkspaceIdSchema,
   })
   .strict();
@@ -345,6 +372,32 @@ const IndexDataSchema = z.union([
   }),
 ]);
 
+const TextSearchItemSchema = z
+  .object({
+    column: z.number().int().positive(),
+    line: z.number().int().positive(),
+    path: z.string().min(1),
+    text: z.string(),
+  })
+  .strict();
+
+export const TextSearchDataSchema = z
+  .object({
+    cursor: z.string().min(1).optional(),
+    exhaustive: z.boolean(),
+    generation: GenerationIdSchema.nullable(),
+    indexRefreshPending: z.literal(true).optional(),
+    items: z.array(TextSearchItemSchema),
+    repository: RepositoryIdSchema.nullable(),
+    revision: RevisionIdSchema.nullable(),
+    scan: ScanCoverageSchema,
+    suggestedNextCall: z.string().min(1).optional(),
+    total: NonNegativeIntegerSchema,
+    truncated: z.boolean(),
+    workspace: WorkspaceIdSchema.nullable(),
+  })
+  .strict();
+
 function intelligenceOutput(data: z.ZodType) {
   return toolOutputSchema.extend({ data: data.optional() });
 }
@@ -358,4 +411,5 @@ export const IntelligenceOutputSchemas = Object.freeze({
   index: intelligenceOutput(IndexDataSchema),
   indexStatus: intelligenceOutput(StatusDataSchema),
   retrieve: intelligenceOutput(RetrieveDataSchema),
+  textSearch: intelligenceOutput(TextSearchDataSchema),
 });

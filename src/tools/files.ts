@@ -18,6 +18,7 @@ import {
   tryPatchWithoutAdmission,
   writeFilesSafely,
 } from "../patch/engine";
+import { workspaceIdForResult } from "../runtime/display-path";
 import {
   FILE_READ_MAX_BATCH,
   FILE_READ_MAX_BYTES,
@@ -40,12 +41,28 @@ export default function registerFileTools(
 ) {
   const lineRange = z
     .tuple([z.number().int().nonnegative(), z.number().int().positive()])
-    .describe("Zero-based, end-exclusive [start, end] line range");
+    .describe("Zero-based [start,end) lines");
   const readTarget = z
     .object({
       filePath: z.string(),
+      includeCapabilities: z.boolean().optional(),
       language: z.string().min(1).optional(),
       lines: lineRange.optional(),
+      match: z
+        .object({
+          pattern: z.string().min(1),
+          regex: z.boolean().optional(),
+          caseSensitive: z.boolean().optional(),
+          contextLines: z
+            .number()
+            .int()
+            .nonnegative()
+            .max(FILE_READ_MAX_LINES)
+            .optional(),
+          maxMatches: z.number().int().positive().optional(),
+        })
+        .strict()
+        .optional(),
       maxBytes: z.number().int().positive().max(FILE_READ_MAX_BYTES).optional(),
       mode: z.enum(["auto", "ast", "text"]).optional(),
       range: z
@@ -66,6 +83,14 @@ export default function registerFileTools(
     .refine(
       (value) => !(value.selectors && value.symbols),
       "Use selectors for structured documents or symbols for source files, not both",
+    )
+    .refine(
+      (value) => !(value.match && (value.selectors || value.symbols)),
+      "match-lines reads cannot be combined with selectors or symbols",
+    )
+    .refine(
+      (value) => !(value.match && value.mode === "ast"),
+      "match-lines reads are text reads; omit mode or use mode:'text'",
     )
     .transform(({ range, ...value }) => ({
       ...value,
@@ -102,7 +127,8 @@ export default function registerFileTools(
         openWorldHint: false,
         readOnlyHint: true,
       },
-      description: `Reads files using an agent-selected auto, ast, or text mode. AST mode returns a source map/requested symbols or RFC 6901-selected structured-document values; text mode returns a bounded slice. Each result includes capabilities and a streaming whole-file SHA-256. Text slices default to lines [0, 100] and are capped at ${FILE_READ_MAX_LINES} lines and ${FILE_READ_MAX_BYTES} bytes.`,
+      description:
+        "Reads auto/ast/text files; settled outcomes in request order w/ whole-file SHA-256; all-rejected errors. match=matching lines (text read; omit mode or mode:'text'). Default [0,100).",
       inputSchema: z
         .object({
           files: z.array(readTarget).min(1).max(FILE_READ_MAX_BATCH),
@@ -114,13 +140,19 @@ export default function registerFileTools(
     },
     async ({ files, revision, workspaceId }, context) => {
       try {
+        let echoedWorkspaceId: string | undefined;
+        const results = await execute(
+          { files, revision, workspaceId },
+          async (signal) => {
+            echoedWorkspaceId = workspaceIdForResult();
+            return readFilesSafely(files, { signal });
+          },
+          context,
+          "file_read",
+        );
         return toolSuccess({
-          files: await execute(
-            { files, revision, workspaceId },
-            (signal) => readFilesSafely(files, { signal }),
-            context,
-            "file_read",
-          ),
+          files: results,
+          ...(echoedWorkspaceId ? { workspaceId: echoedWorkspaceId } : {}),
         });
       } catch (error) {
         return failure(error);
@@ -138,7 +170,7 @@ export default function registerFileTools(
         readOnlyHint: true,
       },
       description:
-        "Reports the intrinsic and effective AST/text read, AST/Aider patch, and AST search capabilities for each file.",
+        "Reports effective read/patch/search capabilities per file; settled outcomes in request order; all-rejected errors.",
       inputSchema: z
         .object({
           filePaths: z.array(z.string()).min(1).max(FILE_READ_MAX_BATCH),
@@ -150,14 +182,21 @@ export default function registerFileTools(
     },
     async ({ filePaths, revision, workspaceId }, context) => {
       try {
+        let echoedWorkspaceId: string | undefined;
+        const results = await execute(
+          { filePaths, revision, workspaceId },
+          async (signal) => {
+            echoedWorkspaceId = workspaceIdForResult();
+            return inspectWorkspaceFileCapabilitiesSafely(filePaths, {
+              signal,
+            });
+          },
+          context,
+          "file_capabilities",
+        );
         return toolSuccess({
-          files: await execute(
-            { filePaths, revision, workspaceId },
-            (signal) =>
-              inspectWorkspaceFileCapabilitiesSafely(filePaths, { signal }),
-            context,
-            "file_capabilities",
-          ),
+          files: results,
+          ...(echoedWorkspaceId ? { workspaceId: echoedWorkspaceId } : {}),
         });
       } catch (error) {
         return failure(error);
@@ -174,7 +213,8 @@ export default function registerFileTools(
         openWorldHint: false,
         readOnlyHint: true,
       },
-      description: `Batches streaming whole-file SHA-256 calculations without loading file contents into memory. Use this for fresh patch hashes, including AST-capable files. Accepts up to ${FILE_READ_MAX_BATCH} paths.`,
+      description:
+        "Streams whole-file SHA-256 per path; settled outcomes in request order; all-rejected errors.",
       inputSchema: z
         .object({
           filePaths: z.array(z.string()).min(1).max(FILE_READ_MAX_BATCH),
@@ -186,13 +226,19 @@ export default function registerFileTools(
     },
     async ({ filePaths, revision, workspaceId }, context) => {
       try {
+        let echoedWorkspaceId: string | undefined;
+        const results = await execute(
+          { filePaths, revision, workspaceId },
+          async (signal) => {
+            echoedWorkspaceId = workspaceIdForResult();
+            return hashFilesSafely(filePaths, { signal });
+          },
+          context,
+          "file_hash",
+        );
         return toolSuccess({
-          files: await execute(
-            { filePaths, revision, workspaceId },
-            (signal) => hashFilesSafely(filePaths, { signal }),
-            context,
-            "file_hash",
-          ),
+          files: results,
+          ...(echoedWorkspaceId ? { workspaceId: echoedWorkspaceId } : {}),
         });
       } catch (error) {
         return failure(error);
@@ -210,7 +256,7 @@ export default function registerFileTools(
         readOnlyHint: false,
       },
       description:
-        "Creates or replaces 1–50 files and creates authorized missing parents without marker files. Existing files require a fresh expectedSha256 by default; safety.require_hash=false makes it optional, but any supplied hash is still verified.",
+        "Creates/replaces 1-50 files, creating parents. expectedSha256 required unless safety.require_hash=false; supplied hash always verified. Approval errors top-level.",
       inputSchema: boundedFileBatch(
         writeTarget,
         "file_write requires between 1 and 50 files",
@@ -222,7 +268,13 @@ export default function registerFileTools(
       executeFileMutation(
         execute,
         { files, revision, workspaceId },
-        (signal) => writeFilesSafely(files, { signal }),
+        async (signal) => {
+          const echoedWorkspaceId = workspaceIdForResult();
+          const result = await writeFilesSafely(files, { signal });
+          return echoedWorkspaceId
+            ? { ...result, workspaceId: echoedWorkspaceId }
+            : result;
+        },
         context,
         "file_write",
       ),
@@ -238,7 +290,7 @@ export default function registerFileTools(
         readOnlyHint: false,
       },
       description:
-        "Patches multiple files in one declared files batch. Each value contains a patchStrategy, ordered aiderBlocks or astRules, and optional preview mode. Every result, including a receipt commit, reports changedLines counts; set diff=true to also return a unified diff. A fresh expectedSha256 is required by default; safety.require_hash=false makes it optional, but supplied hashes remain enforced. Preview applies the strategy without formatting or committing; formatting runs only at commit, including previewReceipt commit. Receipts are reserved across the batch and consumed after mutation completion; confirmed no-change or verified rollback permits retry until expiry, while changed source or uncertain recovery requires a new preview.",
+        "Patches 1-50 files (ast/aider_block); changedLines, diff=true adds diff. expectedSha256 required unless safety.require_hash=false; supplied enforced. Preview: no commit. Receipts reserved: retry after no-change/rollback confirmed, else re-preview. Approval top-level.",
       inputSchema: boundedFileBatch(
         z
           .object({
@@ -286,19 +338,24 @@ export default function registerFileTools(
         (file) => file.preview === true,
       );
       try {
+        let echoedWorkspaceId: string | undefined;
+        const result = await execute(
+          { files, revision, workspaceId },
+          async (signal) => {
+            echoedWorkspaceId = workspaceIdForResult();
+            const patch = () => patchFiles(files, { signal });
+            return (
+              (await tryPatchWithoutAdmission(files, signal, patch)) ??
+              withLanceMutationLifecycle(patch, { signal, preview })
+            );
+          },
+          context,
+          "file_patch",
+        );
         return toolSuccess(
-          await execute(
-            { files, revision, workspaceId },
-            async (signal) => {
-              const patch = () => patchFiles(files, { signal });
-              return (
-                (await tryPatchWithoutAdmission(files, signal, patch)) ??
-                withLanceMutationLifecycle(patch, { signal, preview })
-              );
-            },
-            context,
-            "file_patch",
-          ),
+          echoedWorkspaceId
+            ? { ...result, workspaceId: echoedWorkspaceId }
+            : result,
         );
       } catch (error) {
         return failure(error);

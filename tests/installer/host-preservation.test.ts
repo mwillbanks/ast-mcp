@@ -88,6 +88,85 @@ test("JSON host refresh and uninstall preserve user server settings across trans
   }
 });
 
+test("commented JSONC host configs keep comments across install, update, and uninstall", async () => {
+  const options = await fixture();
+  const file = path.join(options.root, ".mcp.json");
+  await writeFile(
+    file,
+    [
+      "// user top comment",
+      "{",
+      '  "mcpServers": {',
+      "    /* keep other servers */",
+      '    "other": { "command": "keep", "note": "https://example.invalid//not-a-comment" },',
+      '    "ast-mcp": { "env": { "CUSTOM": "1" } }, // trailing comment',
+      "  }",
+      "}",
+      "",
+    ].join("\n"),
+  );
+  await install({ ...options, targets: ["claude"] });
+  let text = await readFile(file, "utf8");
+  expect(text).toContain("// user top comment");
+  expect(text).toContain("/* keep other servers */");
+  expect(text).toContain("// trailing comment");
+  let parsed = Bun.JSONC.parse(text) as Record<string, any>;
+  expect(parsed.mcpServers.other.command).toBe("keep");
+  expect(parsed.mcpServers["ast-mcp"].env).toEqual({ CUSTOM: "1" });
+  expect(parsed.mcpServers["ast-mcp"].command).toBeDefined();
+
+  await update({ ...options, targets: ["claude"], transport: "http" });
+  text = await readFile(file, "utf8");
+  expect(text).toContain("// user top comment");
+  expect(text).toContain("/* keep other servers */");
+  parsed = Bun.JSONC.parse(text) as Record<string, any>;
+  expect(parsed.mcpServers["ast-mcp"].url).toBeDefined();
+  expect(parsed.mcpServers["ast-mcp"].env).toEqual({ CUSTOM: "1" });
+
+  await uninstall({ ...options, targets: ["claude"] });
+  text = await readFile(file, "utf8");
+  expect(text).toContain("// user top comment");
+  expect(text).toContain("/* keep other servers */");
+  parsed = Bun.JSONC.parse(text) as Record<string, any>;
+  expect(parsed.mcpServers.other.command).toBe("keep");
+});
+
+test("commented JSONC config without an existing section gains the managed entry", async () => {
+  const options = await fixture();
+  const file = path.join(options.root, ".mcp.json");
+  await writeFile(
+    file,
+    ["// only a comment", "{", "  // inline", "}", ""].join("\n"),
+  );
+  await install({ ...options, targets: ["claude"] });
+  const text = await readFile(file, "utf8");
+  expect(text).toContain("// only a comment");
+  const parsed = Bun.JSONC.parse(text) as Record<string, any>;
+  expect(parsed.mcpServers["ast-mcp"].command).toBeDefined();
+});
+
+test("commented JSONC with a trailing comment before the closing brace installs cleanly", async () => {
+  const options = await fixture();
+  const file = path.join(options.root, ".mcp.json");
+  await writeFile(
+    file,
+    [
+      "{",
+      '  "mcpServers": {',
+      '    "other": { "command": "keep" } // trailing comment',
+      "  }",
+      "}",
+      "",
+    ].join("\n"),
+  );
+  await install({ ...options, targets: ["claude"] });
+  const text = await readFile(file, "utf8");
+  expect(text).toContain("// trailing comment");
+  const parsed = Bun.JSONC.parse(text) as Record<string, any>;
+  expect(parsed.mcpServers.other.command).toBe("keep");
+  expect(parsed.mcpServers["ast-mcp"].command).toBeDefined();
+});
+
 test("custom legacy hook scripts survive refresh, uninstall and malformed settings", async () => {
   for (const target of ["codex", "claude", "copilot"] as const) {
     const options = await fixture();
@@ -611,4 +690,313 @@ test("VS Code sidecar collision is rejected before Copilot configuration changes
   expect(await readFile(vscode + ".ast-mcp.json", "utf8")).toBe(
     '{"user":"keep"}\n',
   );
+});
+
+test("commented JSONC shapes install cleanly: trailing comma, block-only, and empty objects", async () => {
+  const shapes = [
+    {
+      name: "trailing comma with escaped string and primitive members",
+      content: [
+        "{",
+        '  "version": 1, // primitive member',
+        '  "mcpServers": {',
+        '    "other": { "command": "keep", "timeout": 45000, "note": "esc \\" // not a comment" }, // trailing comment',
+        "  }",
+        "}",
+        "",
+      ].join("\n"),
+      kept: "// trailing comment",
+      other: true,
+    },
+    {
+      name: "block-comment-only object",
+      content: ["{", '  "mcpServers": { /* only a comment */ }', "}", ""].join(
+        "\n",
+      ),
+      kept: "/* only a comment */",
+      other: false,
+    },
+    {
+      name: "empty commented object",
+      content: [
+        "// top",
+        "{",
+        '  "mcpServers": {',
+        "    // nothing yet",
+        "  }",
+        "}",
+        "",
+      ].join("\n"),
+      kept: "// nothing yet",
+      other: false,
+    },
+  ];
+  for (const shape of shapes) {
+    const options = await fixture();
+    const file = path.join(options.root, ".mcp.json");
+    await writeFile(file, shape.content);
+    await install({ ...options, targets: ["claude"] });
+    const text = await readFile(file, "utf8");
+    expect(text).toContain(shape.kept);
+    const parsed = Bun.JSONC.parse(text) as Record<string, any>;
+    if (shape.other) {
+      expect(parsed.mcpServers.other.command).toBe("keep");
+      expect(parsed.mcpServers.other.timeout).toBe(45000);
+      expect(parsed.version).toBe(1);
+    }
+    expect(parsed.mcpServers["ast-mcp"].command).toBeDefined();
+  }
+});
+
+test("commented JSONC the patcher cannot restructure is refused and left unchanged", async () => {
+  const options = await fixture();
+  const file = path.join(options.root, ".mcp.json");
+  // Valid JSONC, but mcpServers is not an object: the text patch throws and
+  // commentedPatch refuses rather than writing a corrupt config.
+  const original = ["{", '  "mcpServers": 42 // not an object', "}", ""].join(
+    "\n",
+  );
+  await writeFile(file, original);
+  await expect(install({ ...options, targets: ["claude"] })).rejects.toThrow(
+    "Refusing to rewrite commented JSONC config",
+  );
+  expect(await readFile(file, "utf8")).toBe(original);
+});
+
+test("commented VS Code servers config gains the managed entry and keeps comments", async () => {
+  const options = await fixture();
+  const file = path.join(options.root, ".vscode/mcp.json");
+  await mkdir(path.dirname(file), { recursive: true });
+  await writeFile(
+    file,
+    [
+      "// vscode comment",
+      "{",
+      '  "servers": {',
+      '    "other": { "command": "keep" } // other comment',
+      "  }",
+      "}",
+      "",
+    ].join("\n"),
+  );
+  await install({ ...options, targets: ["copilot"] });
+  const text = await readFile(file, "utf8");
+  expect(text).toContain("// vscode comment");
+  expect(text).toContain("// other comment");
+  const parsed = Bun.JSONC.parse(text) as Record<string, any>;
+  expect(parsed.servers.other.command).toBe("keep");
+  expect(parsed.servers["ast-mcp"].command).toBeDefined();
+});
+
+test("commented Copilot hooks gain version and managed hook across install and update", async () => {
+  const options = await fixture();
+  const file = path.join(options.root, ".github/hooks/ast-mcp.json");
+  await mkdir(path.dirname(file), { recursive: true });
+  await writeFile(
+    file,
+    [
+      "// hooks comment",
+      "{",
+      '  "hooks": {',
+      '    "preToolUse": [{ "type": "command", "command": "custom-cmd", "matcher": "bash" }]',
+      "  }",
+      "}",
+      "",
+    ].join("\n"),
+  );
+  const installation = { ...options, targets: ["copilot"] as ["copilot"] };
+  await install(installation);
+  let text = await readFile(file, "utf8");
+  expect(text).toContain("// hooks comment");
+  let parsed = Bun.JSONC.parse(text) as Record<string, any>;
+  expect(parsed.version).toBe(1);
+  expect(parsed.hooks.preToolUse).toHaveLength(2);
+  await update(installation);
+  text = await readFile(file, "utf8");
+  expect(text).toContain("// hooks comment");
+  parsed = Bun.JSONC.parse(text) as Record<string, any>;
+  expect(parsed.version).toBe(1);
+  expect(parsed.hooks.preToolUse).toHaveLength(2);
+  expect(parsed.hooks.preToolUse[0].command).toBe("custom-cmd");
+});
+
+test("commented JSONC uninstall deletes or retains entries across member positions", async () => {
+  const variants = [
+    {
+      name: "ast-mcp after other",
+      astFirst: false,
+      only: false,
+      customize: false,
+      hookCustom: false,
+    },
+    {
+      name: "ast-mcp before other",
+      astFirst: true,
+      only: false,
+      customize: false,
+      hookCustom: true,
+    },
+    {
+      name: "ast-mcp alone and customized",
+      astFirst: false,
+      only: true,
+      customize: true,
+      hookCustom: false,
+    },
+    {
+      name: "ast-mcp alone deletes the section",
+      astFirst: false,
+      only: true,
+      customize: false,
+      hookCustom: false,
+    },
+  ] as const;
+  for (const variant of variants) {
+    const options = await fixture();
+    const file = path.join(options.root, ".mcp.json");
+    const installation = { ...options, targets: ["claude"] as ["claude"] };
+    await install(installation);
+    const installed = JSON.parse(await readFile(file, "utf8"));
+    const managed = variant.customize
+      ? { ...installed.mcpServers["ast-mcp"], custom: "keep-me" }
+      : installed.mcpServers["ast-mcp"];
+    const members = [
+      ['"ast-mcp"', JSON.stringify(managed)],
+      ['"other"', JSON.stringify({ command: "keep" })],
+    ];
+    const ordered = variant.only
+      ? members.slice(0, 1)
+      : variant.astFirst
+        ? members
+        : members.toReversed();
+    await writeFile(
+      file,
+      [
+        "// user comment",
+        "{",
+        '  "mcpServers": {',
+        ...ordered.map(([key, value]) => `    ${key}: ${value}, // entry`),
+        "  }",
+        "}",
+        "",
+      ].join("\n"),
+    );
+    const settings = path.join(options.root, ".claude/settings.json");
+    const hooks = JSON.parse(await readFile(settings, "utf8"));
+    if (variant.hookCustom)
+      hooks.hooks.PreToolUse.push({
+        matcher: "custom",
+        hooks: [{ type: "command", command: "echo custom" }],
+      });
+    await writeFile(settings, `// hooks comment\n${JSON.stringify(hooks)}`);
+
+    await uninstall(installation);
+
+    const text = await readFile(file, "utf8");
+    expect(text).toContain("// user comment");
+    const parsed = Bun.JSONC.parse(text) as Record<string, any>;
+    if (variant.customize) {
+      expect(parsed.mcpServers["ast-mcp"].custom).toBe("keep-me");
+      expect(parsed.mcpServers["ast-mcp"].command).toBeDefined();
+    } else if (variant.only) {
+      expect(parsed.mcpServers).toBeUndefined();
+    } else {
+      expect(parsed.mcpServers["ast-mcp"]).toBeUndefined();
+      expect(parsed.mcpServers.other.command).toBe("keep");
+    }
+    const hooksText = await readFile(settings, "utf8");
+    expect(hooksText).toContain("// hooks comment");
+    const parsedHooks = Bun.JSONC.parse(hooksText) as Record<string, any>;
+    if (variant.hookCustom)
+      expect(parsedHooks.hooks.PreToolUse).toEqual([
+        {
+          matcher: "custom",
+          hooks: [{ type: "command", command: "echo custom" }],
+        },
+      ]);
+    else expect(parsedHooks.hooks).toBeUndefined();
+  }
+});
+
+test("installer rejects invalid transport, service on stdio, and mixed existing transports", async () => {
+  const options = await fixture();
+  await expect(
+    install({
+      ...options,
+      targets: ["claude"],
+      transport: "bogus" as never,
+    }),
+  ).rejects.toThrow('Invalid transport "bogus"');
+  await expect(
+    install({
+      ...options,
+      targets: ["claude"],
+      transport: "stdio",
+      service: true,
+    }),
+  ).rejects.toThrow("--service requires --transport http");
+
+  await install({ ...options, targets: ["claude"], transport: "http" });
+  await install({ ...options, targets: ["copilot"], transport: "stdio" });
+  await expect(
+    update({ ...options, targets: ["claude", "copilot"] }),
+  ).rejects.toThrow("mixed transports");
+});
+
+test("global Copilot uninstall without installed files succeeds", async () => {
+  const options = await fixture();
+  const bin = path.join(options.home, "bin");
+  await mkdir(bin, { recursive: true });
+  const executable = path.join(
+    bin,
+    process.platform === "win32" ? "ast-mcp.cmd" : "ast-mcp",
+  );
+  await writeFile(executable, "");
+  await chmod(executable, 0o755);
+  await uninstall({
+    ...options,
+    scope: "global",
+    targets: ["copilot"],
+    globalBinDirectories: [bin],
+  });
+});
+
+test("a directory at the launch receipt path blocks install without changes", async () => {
+  const options = await fixture();
+  const file = path.join(options.root, ".mcp.json");
+  const original = '{ "mcpServers": { "other": { "command": "keep" } } }\n';
+  await writeFile(file, original);
+  await mkdir(file + ".ast-mcp.json");
+  await expect(install({ ...options, targets: ["claude"] })).rejects.toThrow(
+    "not owned by ast-mcp",
+  );
+  expect(await readFile(file, "utf8")).toBe(original);
+});
+
+test("Windows global entry resolution honors the configured bin directory", async () => {
+  const options = await fixture();
+  const bin = path.join(options.home, "bin");
+  await mkdir(bin, { recursive: true });
+  const executable = path.join(bin, "ast-mcp.exe");
+  await writeFile(executable, "");
+  await chmod(executable, 0o755);
+  const base = {
+    ...options,
+    scope: "global" as const,
+    targets: ["codex"] as ["codex"],
+    platform: "win32" as NodeJS.Platform,
+    globalBinDirectories: [bin],
+  };
+  await install({ ...base, cliEntry: executable });
+  // A cliEntry outside every configured bin directory is not preferred; with
+  // no alias in the directory either, resolution fails closed.
+  const emptyBin = path.join(options.home, "empty-bin");
+  await mkdir(emptyBin, { recursive: true });
+  await expect(
+    install({
+      ...base,
+      globalBinDirectories: [emptyBin],
+      cliEntry: executable,
+    }),
+  ).rejects.toThrow("No executable global ast-mcp");
 });

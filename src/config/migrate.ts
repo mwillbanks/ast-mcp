@@ -31,28 +31,22 @@ function insertIntoSection(
   return `${source.slice(0, index)}\n${line}${source.slice(index)}`;
 }
 
-function formatterDefaults(source: string): string {
-  const headers = [
-    ...source.matchAll(
-      /^[\t ]*\[\[formatting\.formatters\]\][\t ]*(?:#.*)?$/gm,
-    ),
-  ];
-  let migrated = source;
-  for (let index = headers.length - 1; index >= 0; index -= 1) {
-    const header = headers[index] as RegExpMatchArray;
-    const start = (header.index ?? 0) + header[0].length;
-    const next = migrated.slice(start).search(/^[\t ]*\[/m);
-    const end = next < 0 ? migrated.length : start + next;
-    const body = migrated.slice(start, end);
-    const additions = [
-      /^[\t ]*id\s*=/m.test(body) ? undefined : `id = "legacy-${index + 1}"`,
-      /^[\t ]*enabled\s*=/m.test(body) ? undefined : "enabled = true",
-      /^[\t ]*mode\s*=/m.test(body) ? undefined : 'mode = "stdout"',
-    ].filter((item): item is string => Boolean(item));
-    if (additions.length)
-      migrated = `${migrated.slice(0, start)}\n${additions.join("\n")}${migrated.slice(start)}`;
-  }
-  return migrated;
+function stripRemovedFormatting(source: string): string {
+  const lines = source.split("\n");
+  let skip = false;
+  return lines
+    .filter((line) => {
+      if (
+        /^[\t ]*\[\[formatting\.formatters\]\][\t ]*(?:#.*)?$/.test(line) ||
+        /^[\t ]*\[(?:formatting|dependencies)\][\t ]*(?:#.*)?$/.test(line)
+      ) {
+        skip = true;
+        return false;
+      }
+      if (/^[\t ]*\[/.test(line)) skip = false;
+      return !skip;
+    })
+    .join("\n");
 }
 
 function stripLegacySafety(source: string): string {
@@ -152,20 +146,12 @@ function migrateLegacyText(
         (_match, prefix: string, suffix: string) => `${prefix}2${suffix}`,
       )
     : `version = 2\n\n${migrated}`;
-  const formatting = (parsed.formatting ?? {}) as Record<string, unknown>;
-  if (formatting.enabled === undefined) {
-    migrated = insertIntoSection(migrated, "formatting", "enabled = false");
+  if (parsed.formatting !== undefined || parsed.dependencies !== undefined) {
+    migrated = stripRemovedFormatting(migrated);
     warnings.push(
-      "Formatting now defaults to disabled; set formatting.enabled=true to enable configured formatters.",
+      "Removed formatting configuration; ast-mcp no longer formats source files.",
     );
   }
-  if (formatting.fallback === undefined)
-    migrated = insertIntoSection(
-      migrated,
-      "formatting",
-      'fallback = "preserve"',
-    );
-  migrated = formatterDefaults(migrated);
   migrated = insertIntoSection(
     migrated,
     "files.patch",

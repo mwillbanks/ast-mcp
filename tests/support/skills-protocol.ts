@@ -140,7 +140,9 @@ export async function exerciseModernWorkspaceHttp(
     workspaceId,
     filePaths: ["modern.txt"],
   });
-  const sha = hashed.structuredContent.data.files[0].sha256;
+  const hashedOutcome = hashed.structuredContent.data.files[0];
+  expect(hashedOutcome.status).toBe("fulfilled");
+  const sha = hashedOutcome.value.sha256;
   const file = (expectedSha256: string) => ({
     "modern.txt": {
       expectedSha256,
@@ -158,7 +160,8 @@ export async function exerciseModernWorkspaceHttp(
     workspaceId,
     filePaths: ["modern.txt"],
   });
-  expect(recovered.structuredContent.data.files[0].sha256).toBe(sha);
+  expect(recovered.structuredContent.data.files[0].status).toBe("fulfilled");
+  expect(recovered.structuredContent.data.files[0].value.sha256).toBe(sha);
   const patched = await call(first, "file_patch", {
     workspaceId,
     files: file(sha),

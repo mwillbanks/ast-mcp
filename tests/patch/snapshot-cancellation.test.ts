@@ -16,7 +16,7 @@ test.skipIf(process.platform === "win32")(
     await mkdir(path.join(root, ".git"));
     await writeFile(
       path.join(root, "ast-mcp.toml"),
-      'version = 2\n[formatting]\nenabled = false\n[[paths]]\nid = "workspace"\npath = "."\npolicies = { read = "allow", write = "allow", delete = "allow" }\n',
+      'version = 2\n[[paths]]\nid = "workspace"\npath = "."\npolicies = { read = "allow", write = "allow", delete = "allow" }\n',
     );
     const created = Bun.spawn(["mkfifo", target], {
       stdout: "ignore",

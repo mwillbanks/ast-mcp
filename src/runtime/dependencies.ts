@@ -2,7 +2,6 @@ import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 
-import { currentConfig } from "../config";
 import {
   directoryBinaryCandidates,
   executableCandidate,
@@ -93,14 +92,5 @@ export function resolveDependencyBinary(
   return executableCandidate(
     directoryBinaryCandidates(pathDirectories, names),
     platform,
-  );
-}
-
-export async function configuredDprintBinary(): Promise<string> {
-  return (
-    (await currentConfig()).dependencies.dprintBinary ??
-    process.env.DPRINT_BINARY ??
-    resolveDependencyBinary("dprint", "dprint") ??
-    "dprint"
   );
 }

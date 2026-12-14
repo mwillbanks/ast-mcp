@@ -20,7 +20,7 @@ async function callFileHash(protocolVersion: string, listTools = false) {
   await mkdir(path.join(root, ".git"));
   await writeFile(
     path.join(root, "ast-mcp.toml"),
-    'version = 2\n[safety]\nfilesystem = "unrestricted"\n[formatting]\nenabled = false\n',
+    'version = 2\n[safety]\nfilesystem = "unrestricted"\n',
   );
   await writeFile(path.join(root, "value.txt"), "value\n");
   const previous = {
@@ -85,7 +85,7 @@ test("structured-content clients receive one structured payload", async () => {
   const result = await callFileHash("2025-11-25");
   expect(result.content).toEqual([]);
   expect(result.structuredContent).toMatchObject({
-    data: { files: [{ size: 6 }] },
+    data: { files: [{ status: "fulfilled", value: { size: 6 } }] },
     ok: true,
   });
 });
@@ -95,7 +95,7 @@ test("pre-structured-content clients receive one text payload", async () => {
   expect(result.structuredContent).toBeUndefined();
   expect(result.content).toHaveLength(1);
   expect(JSON.parse(result.content[0].text)).toMatchObject({
-    files: [{ size: 6 }],
+    files: [{ status: "fulfilled", value: { size: 6 } }],
   });
 });
 

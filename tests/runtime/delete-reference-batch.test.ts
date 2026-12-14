@@ -32,7 +32,7 @@ function request() {
   return { expectedSha256: sha256(source) };
 }
 
-test("delete batch inventories its root once and parses each external candidate once", async () => {
+test("delete batch inventories its root once per phase and parses each external candidate once", async () => {
   const directory = await root();
   const a = path.join(directory, "a.ts");
   const b = path.join(directory, "b.ts");
@@ -44,8 +44,17 @@ test("delete batch inventories its root once and parses each external candidate 
   const parse = spyOn(ParserWorkerPool.prototype, "parse");
   try {
     await deleteFilesSafely({ [a]: request(), [b]: request() });
+    // Once for the scan, plus collect and inventory relist for the
+    // under-lock recheck stability check.
     expect(inventory.mock.calls.map(([directory]) => directory).sort()).toEqual(
-      [directory, path.join(directory, "nested")].sort(),
+      [
+        directory,
+        directory,
+        directory,
+        path.join(directory, "nested"),
+        path.join(directory, "nested"),
+        path.join(directory, "nested"),
+      ].sort(),
     );
     expect(parse).toHaveBeenCalledTimes(1);
   } finally {
@@ -99,7 +108,7 @@ test("delete batch excludes internal importers and bypasses advisory parsing exp
   }
 });
 
-test("delete batch inventories each configured root once", async () => {
+test("delete batch inventories each configured root once per phase", async () => {
   const first = await root();
   const second = await root();
   const a = path.join(first, "a.ts");
@@ -113,7 +122,7 @@ test("delete batch inventories each configured root once", async () => {
   try {
     await deleteFilesSafely({ [a]: request(), [b]: request() });
     expect(inventory.mock.calls.map(([directory]) => directory).sort()).toEqual(
-      [first, second].sort(),
+      [first, first, first, second, second, second].sort(),
     );
     expect(parse).toHaveBeenCalledTimes(2);
   } finally {

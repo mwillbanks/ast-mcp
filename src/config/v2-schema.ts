@@ -4,9 +4,7 @@ import { sqlAssistanceOptionsSchema } from "../runtime/sql-options-schema";
 import { languagePacksSchema } from "./language-packs";
 import {
   cliSchema,
-  createFormatterSchema,
   createHookSchema,
-  dependenciesSchema,
   httpSchema,
   workspaceSchema,
 } from "./schema-common";
@@ -97,12 +95,6 @@ const intelligenceSchema = z
   })
   .strict();
 
-export const formatterV2Schema = createFormatterSchema({
-  enabled: z.boolean().optional(),
-  id: z.string().min(1).max(128),
-  mode: z.enum(["stdout", "in_place"]).default("stdout"),
-});
-
 const pathRuleV2Schema = z
   .object({
     excludes: z.array(z.string().min(1).max(4096)).max(256).optional(),
@@ -123,7 +115,6 @@ const pathRuleV2Schema = z
 export const fileV2Schema = z
   .object({
     cli: cliSchema.optional(),
-    dependencies: dependenciesSchema.optional(),
     files: z
       .object({
         patch: z
@@ -156,15 +147,6 @@ export const fileV2Schema = z
           })
           .strict()
           .optional(),
-      })
-      .strict()
-      .optional(),
-    formatting: z
-      .object({
-        dprint_config: z.string().min(1).optional(),
-        enabled: z.boolean().optional(),
-        fallback: z.enum(["preserve", "dprint", "reject"]).optional(),
-        formatters: z.array(formatterV2Schema).max(64).optional(),
       })
       .strict()
       .optional(),

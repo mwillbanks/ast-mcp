@@ -68,9 +68,6 @@ function v2Config(worktrees: "include" | "request" | "ignore") {
 roots = ["."]
 worktrees = "${worktrees}"
 
-[formatting]
-enabled = false
-
 [safety]
 require_hash = false
 

@@ -32,7 +32,7 @@ test("managed bootstrap stays small and routes complete instructions to the acti
     "exact resource URI",
     "web or connector tools for remote content without local-file approval",
     "Apply local file policy when you save remote content locally",
-    "`file_hash` immediately before mutation",
+    "`file_hash` only when there was no prior read",
     "`expectedSha256`",
     "`astRules` or `aiderBlocks`",
     "`file_rename`",

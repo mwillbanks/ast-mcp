@@ -33,7 +33,7 @@ export default function registerDiagnosticTools(
         readOnlyHint: true,
       },
       description:
-        "Reports sanitized runtime, approval, capability and configuration state before filesystem approval. Always checks the public npm latest release with a five-second deadline.",
+        "Reports sanitized runtime/approval/capability/config state pre-approval; checks npm latest (5s).",
       inputSchema: z.object({}).strict(),
       outputSchema: toolOutputSchema,
       title: "Diagnose AST MCP",
@@ -58,7 +58,7 @@ export default function registerDiagnosticTools(
         readOnlyHint: true,
       },
       description:
-        "Explicitly tests a bounded approval form and checks the latest release. Acceptance grants no filesystem permission and persists no configuration.",
+        "Tests bounded approval form; checks latest release. Grants no filesystem permission, persists nothing.",
       inputSchema: z.object({}).strict(),
       outputSchema: toolOutputSchema,
       title: "Probe Approval Transport",

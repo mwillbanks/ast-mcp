@@ -17,6 +17,7 @@ export type CpuJob =
       languageId: ParserLanguageId;
       source: string;
       maxReplyBytes?: number;
+      partialOnBudget?: boolean;
     }
   | {
       kind: "compute";
@@ -37,6 +38,38 @@ const scope = globalThis as unknown as {
 type NativeCpuJob = CpuJob & { packs?: NativeGrammarSet };
 let grammarIdentity: string | undefined;
 
+type ParseJob = Extract<CpuJob, { kind: "parse" }>;
+
+// A single exact file must degrade to partial facts instead of losing the
+// whole reply: first drop the node/reference arrays the compute jobs never
+// read, then slice the symbols/calls arrays (plain data, no re-parse) until
+// the serialized reply fits.
+export function parseWithinBudget(data: ParseJob) {
+  const maxBytes = data.maxReplyBytes ?? 16 * 1024 * 1024;
+  let value = parseSource({
+    languageId: data.languageId,
+    source: data.source,
+    maxNodes: 100_000,
+  });
+  let bytes = Buffer.byteLength(JSON.stringify(value));
+  if (bytes <= maxBytes || !data.partialOnBudget) return { bytes, value };
+  value = { ...value, nodes: [], references: [] };
+  bytes = Buffer.byteLength(JSON.stringify(value));
+  while (
+    bytes > maxBytes &&
+    (value.symbols.length > 0 || value.calls.length > 0)
+  ) {
+    value = {
+      ...value,
+      partial: true,
+      symbols: value.symbols.slice(0, Math.floor(value.symbols.length / 2)),
+      calls: value.calls.slice(0, Math.floor(value.calls.length / 2)),
+    };
+    bytes = Buffer.byteLength(JSON.stringify(value));
+  }
+  return { bytes, value };
+}
+
 async function execute(data: NativeCpuJob, reply: (value: CpuReply) => void) {
   try {
     if (data.packs && grammarIdentity === undefined) {
@@ -45,15 +78,12 @@ async function execute(data: NativeCpuJob, reply: (value: CpuReply) => void) {
     }
     if (data.packs?.identity !== grammarIdentity)
       throw new TypeError("Native code intelligence grammar set changed");
+    const parsed = data.kind === "parse" ? parseWithinBudget(data) : undefined;
     const value =
       data.kind === "compiler-config"
         ? Bun.JSONC.parse(data.source)
         : data.kind === "parse"
-          ? parseSource({
-              languageId: data.languageId,
-              source: data.source,
-              maxNodes: 100_000,
-            })
+          ? parsed?.value
           : await computeNative(
               data.name,
               data.input,
@@ -63,7 +93,7 @@ async function execute(data: NativeCpuJob, reply: (value: CpuReply) => void) {
               undefined,
               data.scanExhaustive,
             );
-    const bytes = Buffer.byteLength(JSON.stringify(value));
+    const bytes = parsed?.bytes ?? Buffer.byteLength(JSON.stringify(value));
     const maxBytes =
       data.kind === "parse"
         ? (data.maxReplyBytes ?? 16 * 1024 * 1024)

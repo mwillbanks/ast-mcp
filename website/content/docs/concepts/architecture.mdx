@@ -1,6 +1,6 @@
 ---
 title: Architecture
-description: How transports, tools, policy, formatting, locks, and atomic filesystem work fit together.
+description: How transports, tools, policy, locks, and atomic filesystem work fit together.
 icon: Network
 ---
 
@@ -48,4 +48,4 @@ The npm package exposes `ast-mcp` through the platform executable or the fallbac
 - `ast-mcp install` reconciles host configuration, hooks, and managed instructions; `update` and `uninstall` manage them afterward
 - `ast-mcp skills export <destination>` exports the canonical MCP skill for clients without Skills support
 
-The installed CLI resolves native intelligence dependencies from the package's stable dependency tree. Formatting uses only external commands that users install and configure. The server serves canonical skill content over MCP; export is explicit and preserves existing files.
+The installed CLI resolves native intelligence dependencies from the package's stable dependency tree. The server serves canonical skill content over MCP; export is explicit and preserves existing files.

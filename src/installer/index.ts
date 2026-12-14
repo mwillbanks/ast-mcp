@@ -319,6 +319,259 @@ async function save(file: string, value: unknown) {
   await mkdir(path.dirname(file), { recursive: true });
   await writeInstallerFile(file, `${JSON.stringify(value, null, 2)}\n`);
 }
+
+// Commented JSONC host configs are edited as text so user comments survive. Plain JSON keeps the save() path above.
+function hasJsoncComments(source: string): boolean {
+  for (let index = 0; index < source.length; index += 1) {
+    if (source[index] === '"') {
+      index += 1;
+      while (index < source.length && source[index] !== '"') {
+        if (source[index] === "\\") index += 1;
+        index += 1;
+      }
+      continue;
+    }
+    if (
+      source[index] === "/" &&
+      (source[index + 1] === "/" || source[index + 1] === "*")
+    )
+      return true;
+  }
+  return false;
+}
+
+function skipJsoncTrivia(source: string, start: number): number {
+  let cursor = start;
+  while (cursor < source.length) {
+    if (/\s/.test(source[cursor] ?? "")) {
+      cursor += 1;
+      continue;
+    }
+    if (source.startsWith("//", cursor)) {
+      const newline = source.indexOf("\n", cursor + 2);
+      cursor = newline < 0 ? source.length : newline + 1;
+      continue;
+    }
+    if (source.startsWith("/*", cursor)) {
+      const close = source.indexOf("*/", cursor + 2);
+      if (close < 0) throw new Error("unterminated JSONC comment");
+      cursor = close + 2;
+      continue;
+    }
+    break;
+  }
+  return cursor;
+}
+
+function scanJsoncString(
+  source: string,
+  start: number,
+): { end: number; value: string } {
+  let cursor = start + 1;
+  while (cursor < source.length) {
+    if (source[cursor] === "\\") {
+      cursor += 2;
+      continue;
+    }
+    if (source[cursor] === '"')
+      return {
+        end: cursor + 1,
+        value: JSON.parse(source.slice(start, cursor + 1)) as string,
+      };
+    cursor += 1;
+  }
+  throw new Error("unterminated JSONC string");
+}
+
+function skipJsoncValue(source: string, start: number): number {
+  const cursor = skipJsoncTrivia(source, start);
+  if (source[cursor] === '"') return scanJsoncString(source, cursor).end;
+  if (source[cursor] === "{") {
+    const object = parseJsoncObject(source, cursor);
+    return object.end;
+  }
+  if (source[cursor] === "[") {
+    let index = skipJsoncTrivia(source, cursor + 1);
+    if (source[index] === "]") return index + 1;
+    while (index < source.length) {
+      index = skipJsoncTrivia(source, skipJsoncValue(source, index));
+      if (source[index] === ",") {
+        index = skipJsoncTrivia(source, index + 1);
+        if (source[index] === "]") return index + 1;
+        continue;
+      }
+      if (source[index] === "]") return index + 1;
+      throw new Error("unexpected JSONC array separator");
+    }
+    throw new Error("unterminated JSONC array");
+  }
+  let end = cursor;
+  while (end < source.length && !/[\s,}\]:]/.test(source[end] ?? "")) end += 1;
+  if (end === cursor) throw new Error("unexpected JSONC value");
+  return end;
+}
+
+interface JsoncMember {
+  commaAfter?: number;
+  commaBefore?: number;
+  key: string;
+  keyStart: number;
+  valueEnd: number;
+  valueStart: number;
+}
+
+function parseJsoncObject(
+  source: string,
+  start: number,
+): { closeStart: number; end: number; members: JsoncMember[] } {
+  let cursor = skipJsoncTrivia(source, start);
+  if (source[cursor] !== "{") throw new Error("JSONC object expected");
+  cursor = skipJsoncTrivia(source, cursor + 1);
+  const members: JsoncMember[] = [];
+  if (source[cursor] === "}")
+    return { closeStart: cursor, end: cursor + 1, members };
+  let commaBefore: number | undefined;
+  while (cursor < source.length) {
+    const keyStart = cursor;
+    const key = scanJsoncString(source, cursor);
+    cursor = skipJsoncTrivia(source, key.end);
+    if (source[cursor] !== ":") throw new Error("JSONC colon expected");
+    const valueStart = skipJsoncTrivia(source, cursor + 1);
+    const valueEnd = skipJsoncValue(source, valueStart);
+    const member: JsoncMember = {
+      commaBefore,
+      key: key.value,
+      keyStart,
+      valueEnd,
+      valueStart,
+    };
+    members.push(member);
+    cursor = skipJsoncTrivia(source, valueEnd);
+    if (source[cursor] === ",") {
+      member.commaAfter = cursor;
+      commaBefore = cursor;
+      cursor = skipJsoncTrivia(source, cursor + 1);
+      if (source[cursor] === "}")
+        return { closeStart: cursor, end: cursor + 1, members };
+      continue;
+    }
+    if (source[cursor] === "}")
+      return { closeStart: cursor, end: cursor + 1, members };
+    throw new Error("unexpected JSONC object separator");
+  }
+  throw new Error("unterminated JSONC object");
+}
+
+function lineIndent(source: string, position: number): string {
+  const newline = source.lastIndexOf("\n", position - 1);
+  const segment = source.slice(newline + 1, position);
+  return /^[ \t\r]*$/.test(segment) ? segment.replaceAll("\r", "") : "";
+}
+
+function formatJsoncValue(value: unknown, indent: string): string {
+  const lines = JSON.stringify(value, null, 2).split("\n");
+  return lines
+    .map((line, index) => (index === 0 ? line : indent + line))
+    .join("\n");
+}
+
+function findJsoncMember(
+  source: string,
+  segments: string[],
+): { member: JsoncMember; objectClose: number } | undefined {
+  let objectStart = skipJsoncTrivia(source, 0);
+  let found: { member: JsoncMember; objectClose: number } | undefined;
+  for (const segment of segments) {
+    const object = parseJsoncObject(source, objectStart);
+    const member = object.members.find((item) => item.key === segment);
+    if (!member) return undefined;
+    found = { member, objectClose: object.closeStart };
+    objectStart = member.valueStart;
+  }
+  return found;
+}
+
+function setJsoncValue(
+  source: string,
+  segments: string[],
+  value: unknown,
+): string {
+  const existing = findJsoncMember(source, segments);
+  if (existing) {
+    const indent = lineIndent(source, existing.member.keyStart);
+    return `${source.slice(0, existing.member.valueStart)}${formatJsoncValue(value, indent)}${source.slice(existing.member.valueEnd)}`;
+  }
+  let objectStart = skipJsoncTrivia(source, 0);
+  let insertKey: string;
+  let insertValue: unknown = value;
+  let consumed = 0;
+  for (let index = 0; index < segments.length - 1; index += 1) {
+    const object = parseJsoncObject(source, objectStart);
+    const member = object.members.find((item) => item.key === segments[index]);
+    if (!member) break;
+    objectStart = member.valueStart;
+    consumed = index + 1;
+  }
+  insertKey = segments[consumed] as string;
+  for (let index = segments.length - 1; index > consumed; index -= 1)
+    insertValue = { [segments[index] as string]: insertValue };
+  const object = parseJsoncObject(source, objectStart);
+  const closingIndent = lineIndent(source, object.closeStart);
+  const memberIndent = object.members.length
+    ? lineIndent(source, object.members[0]!.keyStart) || `${closingIndent}  `
+    : `${closingIndent}  `;
+  const entry = `${JSON.stringify(insertKey)}: ${formatJsoncValue(insertValue, memberIndent)}`;
+  const last = object.members.at(-1);
+  if (last) {
+    // Insert at the last member's value end so trailing trivia (including a
+    // line comment's terminating newline) stays intact after the new entry.
+    return `${source.slice(0, last.valueEnd)},\n${memberIndent}${entry}${source.slice(last.valueEnd, object.closeStart)}${source.slice(object.closeStart)}`;
+  }
+  const head = source.slice(0, object.closeStart).replace(/\s+$/u, "");
+  return `${head}\n${memberIndent}${entry}\n${closingIndent}${source.slice(object.closeStart)}`;
+}
+
+function deleteJsoncValue(source: string, segments: string[]): string {
+  const existing = findJsoncMember(source, segments);
+  if (!existing) return source;
+  const { member } = existing;
+  let start: number;
+  let end: number;
+  if (member.commaBefore !== undefined) {
+    start = member.commaBefore;
+    end = member.valueEnd;
+  } else if (member.commaAfter !== undefined) {
+    start = member.keyStart;
+    end = member.commaAfter + 1;
+  } else {
+    start = member.keyStart;
+    end = member.valueEnd;
+  }
+  return `${source.slice(0, start)}${source.slice(end)}`;
+}
+
+function commentedPatch(
+  file: string,
+  source: string,
+  patch: (text: string) => string,
+): string {
+  try {
+    const patched = patch(source);
+    Bun.JSONC.parse(patched);
+    return patched.endsWith("\n") ? patched : `${patched}\n`;
+  } catch (error) {
+    throw new Error(
+      `Refusing to rewrite commented JSONC config ${file} (${error instanceof Error ? error.message : String(error)}); edit it manually or remove its comments first`,
+    );
+  }
+}
+
+async function optionalJsoncText(file: string): Promise<string> {
+  return readInstallerText(file).catch((error) => {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return "";
+    throw error;
+  });
+}
 async function readLaunchReceipt(file: string, strict = false) {
   const info = await lstat(file).catch((error) => {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
@@ -480,26 +733,34 @@ async function jsonMcp(
   const original = value.mcpServers?.["ast-mcp"] ?? {};
   const tools = copilot ? managedToolSelection(original, previous) : {};
   const entry = definition(root, home, transport, endpoint);
+  const managed = {
+    ...retainedMcpSettings(value.mcpServers?.["ast-mcp"], copilot),
+    ...(copilot
+      ? transport === "stdio"
+        ? {
+            type: "local",
+            ...entry,
+            ...tools,
+          }
+        : { ...entry, ...tools }
+      : entry),
+  };
   value.mcpServers = {
     ...(value.mcpServers ?? {}),
-    "ast-mcp": {
-      ...retainedMcpSettings(value.mcpServers?.["ast-mcp"], copilot),
-      ...(copilot
-        ? transport === "stdio"
-          ? {
-              type: "local",
-              ...entry,
-              ...tools,
-            }
-          : { ...entry, ...tools }
-        : entry),
-    },
+    "ast-mcp": managed,
   };
+  const source = await optionalJsoncText(file);
+  const patched = hasJsoncComments(source)
+    ? commentedPatch(file, source, (text) =>
+        setJsoncValue(text, ["mcpServers", "ast-mcp"], managed),
+      )
+    : undefined;
   await saveLaunchReceipt(
     file + ".ast-mcp.json",
     launchReceipt(original, value.mcpServers["ast-mcp"], previous, copilot),
   );
-  await save(file, value);
+  if (patched !== undefined) await writeInstallerFile(file, patched);
+  else await save(file, value);
 }
 async function vscodeMcp(
   file: string,
@@ -510,13 +771,20 @@ async function vscodeMcp(
 ) {
   const value = await json(file);
   const entry = definition(root, home, transport, endpoint);
+  const managed = {
+    ...retainedMcpSettings(value.servers?.["ast-mcp"]),
+    ...(transport === "stdio" ? { type: "stdio", ...entry } : entry),
+  };
   value.servers = {
     ...(value.servers ?? {}),
-    "ast-mcp": {
-      ...retainedMcpSettings(value.servers?.["ast-mcp"]),
-      ...(transport === "stdio" ? { type: "stdio", ...entry } : entry),
-    },
+    "ast-mcp": managed,
   };
+  const source = await optionalJsoncText(file);
+  const patched = hasJsoncComments(source)
+    ? commentedPatch(file, source, (text) =>
+        setJsoncValue(text, ["servers", "ast-mcp"], managed),
+      )
+    : undefined;
   await saveLaunchReceipt(
     file + ".ast-mcp.json",
     launchReceipt(
@@ -525,7 +793,8 @@ async function vscodeMcp(
       await readLaunchReceipt(file + ".ast-mcp.json", true),
     ),
   );
-  await save(file, value);
+  if (patched !== undefined) await writeInstallerFile(file, patched);
+  else await save(file, value);
 }
 
 function factoryHook(
@@ -652,11 +921,23 @@ async function hook(
   commandPath: string,
 ) {
   const value = await json(file);
+  const needsVersion = event === "preToolUse" && value.version === undefined;
   if (event === "preToolUse") value.version ??= 1;
   value.hooks ??= {};
   const prior = Array.isArray(value.hooks[event]) ? value.hooks[event] : [];
   const command = hookCommand(commandPath);
   value.hooks[event] = refreshManagedHooks(prior, event, command);
+  const source = await optionalJsoncText(file);
+  if (hasJsoncComments(source)) {
+    const patched = commentedPatch(file, source, (text) => {
+      const withVersion = needsVersion
+        ? setJsoncValue(text, ["version"], 1)
+        : text;
+      return setJsoncValue(withVersion, ["hooks", event], value.hooks[event]);
+    });
+    await writeInstallerFile(file, patched);
+    return;
+  }
   await save(file, value);
 }
 const instructionsBegin = "<!-- ast-mcp:begin -->";
@@ -712,8 +993,20 @@ async function removeJsonMcp(file: string, section = "mcpServers") {
   const retained = removeManagedEntry(entries["ast-mcp"], receipt);
   if (retained) entries["ast-mcp"] = retained;
   else delete entries["ast-mcp"];
-  if (Object.keys(entries).length === 0) delete value[section];
-  await saveRemainingJson(file, value);
+  const sectionEmpty = Object.keys(entries).length === 0;
+  if (sectionEmpty) delete value[section];
+  const source = await optionalJsoncText(file);
+  if (hasJsoncComments(source)) {
+    const patched = commentedPatch(file, source, (text) => {
+      const withoutEntry = retained
+        ? setJsoncValue(text, [section, "ast-mcp"], retained)
+        : deleteJsoncValue(text, [section, "ast-mcp"]);
+      return sectionEmpty && !retained
+        ? deleteJsoncValue(withoutEntry, [section])
+        : withoutEntry;
+    });
+    await writeInstallerFile(file, patched);
+  } else await saveRemainingJson(file, value);
   await removeInstallerFile(file + ".ast-mcp.json");
 }
 
@@ -737,8 +1030,24 @@ async function removeHook(
     `${JSON.stringify(cliAlias)} hook`,
   ];
   hooks[event] = retainUnmanagedHooks(hooks[event], event, commands);
-  if (hooks[event].length === 0) delete hooks[event];
-  if (Object.keys(hooks).length === 0) delete value.hooks;
+  const retainedHooks = hooks[event] as unknown[];
+  const eventEmpty = retainedHooks.length === 0;
+  if (eventEmpty) delete hooks[event];
+  const hooksEmpty = Object.keys(hooks).length === 0;
+  if (hooksEmpty) delete value.hooks;
+  const source = await optionalJsoncText(file);
+  if (hasJsoncComments(source)) {
+    const patched = commentedPatch(file, source, (text) => {
+      const withoutEvent = eventEmpty
+        ? deleteJsoncValue(text, ["hooks", event])
+        : setJsoncValue(text, ["hooks", event], retainedHooks);
+      return hooksEmpty && eventEmpty
+        ? deleteJsoncValue(withoutEvent, ["hooks"])
+        : withoutEvent;
+    });
+    await writeInstallerFile(file, patched);
+    return;
+  }
   await saveRemainingJson(file, value);
 }
 
@@ -1097,10 +1406,6 @@ function installerConfigSeed(local: boolean) {
     "[files.patch]",
     'strategies = ["ast", "aider_block"]',
     'aider_matchers = ["exact", "whitespace", "relative-indentation", "diff-match-patch"]',
-    "",
-    "[formatting]",
-    "enabled = false",
-    'fallback = "preserve"',
     "",
     "[safety]",
     "require_hash = true",

@@ -94,7 +94,7 @@ test("file access defaults allow temp paths while preserving workspace protectio
 
   const unrestrictedRoot = await project(
     "ast-mcp-safety-unrestricted-",
-    "version = 1\n[formatting]\nenabled = false\n[safety]\nrequire_hash = false\n",
+    "version = 1\n[safety]\nrequire_hash = false\n",
   );
   const unrestrictedAstPath = path.join(
     await realpath(os.tmpdir()),
@@ -140,7 +140,7 @@ test("file access defaults allow temp paths while preserving workspace protectio
 test("hash enforcement can be disabled while supplied stale hashes still fail", async () => {
   const root = await project(
     "ast-mcp-safety-hash-",
-    "version = 1\n[formatting]\nenabled = false\n[safety]\nrequire_hash = false\n",
+    "version = 1\n[safety]\nrequire_hash = false\n",
   );
   const writePath = path.join(root, "write.txt");
   const patchPath = path.join(root, "patch.txt");
@@ -184,10 +184,7 @@ test("hash enforcement can be disabled while supplied stale hashes still fail", 
 test.skipIf(process.platform === "win32")(
   "symlink following is opt-in and remains root bounded",
   async () => {
-    const root = await project(
-      "ast-mcp-safety-symlink-",
-      "version = 1\n[formatting]\nenabled = false\n",
-    );
+    const root = await project("ast-mcp-safety-symlink-", "version = 1\n");
     const target = path.join(root, "target.txt");
     const link = path.join(root, "link.txt");
     await writeFile(target, "target");
@@ -198,7 +195,7 @@ test.skipIf(process.platform === "win32")(
 
     await writeFile(
       path.join(root, "ast-mcp.toml"),
-      "version = 1\n[formatting]\nenabled = false\n[safety]\nallow_temp_directory = false\nfollow_symlinks = true\nrequire_hash = false\n",
+      "version = 1\n[safety]\nallow_temp_directory = false\nfollow_symlinks = true\nrequire_hash = false\n",
     );
     clearConfigCache();
     await withConfig({ cwd: root, env: {} }, async () => {
@@ -297,20 +294,12 @@ test("deep merges nested hook settings across global and project layers", async 
   });
 });
 
-test("invalid safety and formatter policies produce actionable validation errors", async () => {
+test("invalid safety policies produce actionable validation errors", async () => {
   const overlap = await project(
     "ast-mcp-safety-overlap-",
     'version = 1\n[safety.hook]\nallow_tools = ["write"]\nblock_tools = ["WRITE"]\n',
   );
   await expect(resolveConfig({ cwd: overlap, env: {} })).rejects.toThrow(
     /cannot be both allowed and blocked/i,
-  );
-
-  const formatter = await project(
-    "ast-mcp-safety-formatter-",
-    'version = 1\n[[formatting.formatters]]\ncommand = "formatter"\ntimeout_ms = 120001\n',
-  );
-  await expect(resolveConfig({ cwd: formatter, env: {} })).rejects.toThrow(
-    /timeout_ms.*120000/i,
   );
 });

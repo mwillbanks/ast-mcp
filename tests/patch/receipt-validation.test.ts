@@ -1,5 +1,5 @@
 import { expect, spyOn, test } from "bun:test";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 
@@ -9,8 +9,8 @@ import { sha256 } from "../../src/runtime/hash";
 import { hermeticConfig } from "../support/hermetic-config";
 
 test("preview receipts reject a different file and elapsed validity without writes", async () => {
-  const root = await mkdtemp(
-    path.join(os.tmpdir(), "ast-mcp-receipt-validation-"),
+  const root = await realpath(
+    await mkdtemp(path.join(os.tmpdir(), "ast-mcp-receipt-validation-")),
   );
   const first = path.join(root, "first.ts");
   const second = path.join(root, "second.ts");

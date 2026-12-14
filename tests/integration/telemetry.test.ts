@@ -23,7 +23,6 @@ import {
   applyConfigCore,
   applyConfigPaths,
 } from "../../src/runtime/config-write";
-import { FormatterError } from "../../src/runtime/format";
 import { verifyExpectedHash } from "../../src/runtime/policy";
 import {
   installProcessFailureHandlers,
@@ -170,16 +169,11 @@ test("config_core persists opt-out while preserving adjacent sections and global
   expect((await resolveConfig(options)).telemetry.enabled).toBe(false);
 });
 
-test("actual approval, formatter, stale hash, Aider, and workspace conflicts remain operational", async () => {
+test("actual approval, stale hash, Aider, and workspace conflicts remain operational", async () => {
   const errors: unknown[] = [
-    new FormatterError("formatter_unavailable", "/private/executable"),
-    new FormatterError("formatter_rejected", "source content"),
-    new FormatterError("formatter_cleanup_failed", "private stage"),
     new WorkspaceError("workspace_read_only", "private revision"),
     new InputRequiredSignal(inputRequired({ requestState: "approval" })),
   ];
-  expect((errors[0] as FormatterError).retryable).toBe(false);
-  expect((errors[0] as FormatterError).suggestedNextCall).toBe("config_status");
   try {
     verifyExpectedHash("private", "actual");
   } catch (error) {
@@ -192,7 +186,7 @@ test("actual approval, formatter, stale hash, Aider, and workspace conflicts rem
   }
   for (const error of errors)
     expect(telemetryFailure(error).outcome).toBe("operational_error");
-  expect(errors).toHaveLength(7);
+  expect(errors).toHaveLength(4);
   for (const code of [
     "workspace_required",
     "intelligence_budget_exceeded",

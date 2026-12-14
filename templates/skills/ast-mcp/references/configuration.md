@@ -22,9 +22,7 @@ Explicit invalidation advances the generation even when configuration is unchang
 | Group          | Fields                                                                                                                               |
 | -------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
 | `cli`          | `output.interactive`, `output.non_interactive`.                                                                                      |
-| `dependencies` | `dprint_binary` for explicit external compatibility.                                                                                 |
 | `files`        | `read.modes`, `patch.strategies`, `patch.aider_matchers`, `patch.sql`.                                                               |
-| `formatting`   | `enabled`, `fallback`, `dprint_config`, `formatters`.                                                                                |
 | `intelligence` | `federation.enabled`, `generation.enabled`, `generation.provider`, `retrieval.semantic`, `retrieval.embedding`, `storage.placement`. |
 | `http`         | `host`, `port`, `session_sweep_interval_ms`, `session_timeout_ms`.                                                                   |
 | `mcp`          | `configuration.enabled`, `configuration.require_approval`.                                                                           |
@@ -32,7 +30,7 @@ Explicit invalidation advances the generation even when configuration is unchang
 | `telemetry`    | `enabled`.                                                                                                                           |
 | `workspace`    | `roots`, `worktrees`.                                                                                                                |
 
-Use the discovered schema for nested provider, embedding, storage, and formatter fields.
+Use the discovered schema for nested provider, embedding, and storage fields.
 Do not invent settings or transfer fields from tool requests into configuration.
 Load [installation.md](installation.md) for migration and invalid-configuration recovery.
 
@@ -77,7 +75,7 @@ Approved external rules remain separate from intelligence roots.
 It preserves OS permissions, hashes, atomic operations, and immutable revisions.
 Trusted global unrestricted authority survives a repeated project setting.
 
-`safety.mutation_lock` defaults to `true`. Only global `false` can skip the queue for a patch to one existing file without formatting or indexing. The internal publication fence and other write guards remain active. Project `true` can restore queuing. Project `false` is ignored. Read `config_status.safety.mutationLock` to check the effective value.
+`safety.mutation_lock` defaults to `true`. Only global `false` can skip the queue for a patch to one existing file without indexing. The internal publication fence and other write guards remain active. Project `true` can restore queuing. Project `false` is ignored. Read `config_status.safety.mutationLock` to check the effective value.
 Without that authority, evaluate scoped rules before requesting broad activation.
 Scoped allows, denies, and requests retain their normal behavior.
 Only unmatched baseline denial can request whole-filesystem activation.
@@ -92,43 +90,3 @@ Requested approvals fail closed with `approval_required`; model arguments cannot
 Linked worktrees follow `workspace.worktrees: "include" | "request" | "ignore"`.
 The default is `include`.
 Use absolute paths and preserve the selected checkout identity.
-
-## Formatting
-
-Formatting defaults to disabled.
-`[formatting] enabled = false` is the master switch.
-Enable formatting only when authorized.
-Configure an installed external formatter, selected extensions, and `stdout` or `in_place` mode.
-Supported executables include dprint, Prettier, oxfmt, Biome, and other configured commands.
-File operations never download formatters.
-
-Each formatter requires `id` and `command`, plus at least one `extensions` or `globs` selector.
-Optional fields are `args`, `enabled`, `mode`, and `timeout_ms`.
-Extensions start with a dot. Selector and argument arrays accept at most 64 entries.
-Timeouts accept 1–120,000 milliseconds.
-Respect project configuration discovery and formatter arguments.
-A `preserve` fallback keeps unmatched or failed formatter content unchanged.
-A `reject` fallback stops the guarded commit on formatter failure.
-A `dprint` fallback tries dprint after a matching formatter fails.
-Staging cleanup failures always stop the guarded commit.
-Preview does not format; normal commits and receipt commits do.
-
-## Telemetry
-
-Telemetry defaults to enabled.
-Set `[telemetry] enabled = false` globally to prevent initialization and network activity.
-Set it in a project to suppress project events.
-
-Collection includes tool names, durations, outcomes, error codes, versions, build identifiers, anonymous session IDs, and sanitized package stacks.
-Collection excludes source, filesystem paths, arguments, responses, agent intent, and identifying client metadata.
-Do not send these excluded fields through custom diagnostics.
-
-## CLI output
-
-`[cli.output]` supports `interactive` and `non_interactive`.
-Interactive stdout defaults to `human`; redirected stdout defaults to `json`.
-Both settings accept `human`, `json`, `yaml`, and `toml`.
-User-facing commands accept `--output <format>` or `--output=<format>`.
-The flag overrides configuration.
-MCP and hook protocol commands reject this flag and preserve protocol output.
-TOML omits absent object fields; unsupported array values produce an actionable error.

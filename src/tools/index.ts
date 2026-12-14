@@ -13,6 +13,7 @@ import registerIntelligenceTools, {
   type IntelligenceToolService,
 } from "./intelligence";
 import registerLifecycleTools from "./lifecycle";
+import registerTextSearchTools from "./text-search";
 
 export default function (
   server: McpServer,
@@ -37,12 +38,13 @@ export default function (
     services.telemetry?.register(args[0]);
     return registerTool(...args);
   }) as McpServer["registerTool"];
-  registerWorkspaceTools(server, execute);
+  registerWorkspaceTools(server, execute, services.intelligence);
   registerNativeCodeIntelligenceTools(
     server,
     execute,
     services.nativeAdmission,
   );
+  registerTextSearchTools(server, execute);
   registerConfigurationTools(server, execute);
   registerDiagnosticTools(server, {
     ...services.diagnostics,

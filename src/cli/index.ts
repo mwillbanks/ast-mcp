@@ -10,6 +10,7 @@ export interface CliHandlers {
   mcp(args: string[]): Promise<void>;
   pm?(args: string[]): Promise<number | undefined>;
   stderr?(text: string): void;
+  stdinIsTTY?: boolean;
   stdout?(text: string): void;
 }
 
@@ -156,6 +157,11 @@ export async function runCli(
     );
   if (!command || command === "--help" || command === "-h") {
     writeHelp(handlers);
+    if (!command && (handlers.stdinIsTTY ?? process.stdin.isTTY) !== true) {
+      const hint = 'hint: run "ast-mcp mcp" to start the MCP server\n';
+      if (handlers.stderr) handlers.stderr(hint);
+      else process.stderr.write(hint);
+    }
     return 0;
   }
   if (command === "--version") {

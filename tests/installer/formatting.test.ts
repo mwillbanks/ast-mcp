@@ -14,10 +14,10 @@ import { globalConfigPath, resolveConfig } from "../../src/config";
 import { install, update } from "../../src/installer";
 
 test.each(["local", "global"] as const)(
-  "new %s installs disable formatting and updates preserve explicit opt-in",
+  "new %s installs omit formatting config and updates preserve user edits",
   async (scope) => {
     const root = await mkdtemp(
-      path.join(os.tmpdir(), "ast-mcp-installer-formatting-"),
+      path.join(os.tmpdir(), "ast-mcp-installer-config-"),
     );
     const home = path.join(root, "home");
     await mkdir(path.join(root, ".git"));
@@ -50,22 +50,17 @@ test.each(["local", "global"] as const)(
     try {
       await install({ ...options, targets: [...options.targets] });
       const source = await readFile(configPath, "utf8");
-      expect(
-        (Bun.TOML.parse(source) as { formatting: { enabled: boolean } })
-          .formatting.enabled,
-      ).toBeFalse();
+      expect(source).not.toContain("[formatting]");
       const config = await resolveConfig({
         cwd: scope === "local" ? root : home,
         home,
         env: {},
       });
-      expect(config.formatting).toMatchObject({
-        enabled: false,
-        fallback: "preserve",
-      });
+      expect("formatting" in config).toBeFalse();
+      expect(config.safety.requireHash).toBeTrue();
       const explicit = source.replace(
-        "[formatting]\nenabled = false",
-        "[formatting]\nenabled = true",
+        "require_hash = true",
+        "require_hash = false",
       );
       await writeFile(configPath, explicit);
       await update({ ...options, targets: [...options.targets] });
@@ -77,8 +72,8 @@ test.each(["local", "global"] as const)(
             home,
             env: {},
           })
-        ).formatting.enabled,
-      ).toBeTrue();
+        ).safety.requireHash,
+      ).toBeFalse();
     } finally {
       await rm(root, { recursive: true, force: true });
     }

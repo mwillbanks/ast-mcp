@@ -1,6 +1,6 @@
 # Contributing to ast-mcp
 
-Thanks for helping improve ast-mcp. Changes should preserve its core promise: repository access stays bounded, source inspection stays structural, and every write is deterministic, guarded, and reviewable. Formatting is optional at runtime.
+Thanks for helping improve ast-mcp. Changes should preserve its core promise: repository access stays bounded, source inspection stays structural, and every write is deterministic, guarded, and reviewable.
 
 ## Prerequisites
 
@@ -61,7 +61,7 @@ bun run --cwd website test:browser
 bun pm pack --dry-run
 ```
 
-The repository's `bun run format` command runs `bun fmt`; `bun run format:check` runs `bun fmt --check`. This development formatter is separate from ast-mcp's optional runtime formatting. Runtime formatting defaults to disabled and never downloads formatter binaries. See the [formatting guide](https://mwillbanks.github.io/ast-mcp/docs/guides/formatting/) for external formatter configuration. The `lint` script combines formatting checks, Bun typechecking, and runtime import-boundary validation. Use `bun check --no-script` to invoke Bun's native checker without the repository's aggregate `check` script. General Oxlint diagnostics beyond these gates are no longer enabled.
+The repository's `bun run format` command runs `bun fmt`; `bun run format:check` runs `bun fmt --check`. The `lint` script combines formatting checks, Bun typechecking, and runtime import-boundary validation. Use `bun check --no-script` to invoke Bun's native checker without the repository's aggregate `check` script. General Oxlint diagnostics beyond these gates are no longer enabled.
 
 Keep external GitHub Actions on `@vN` tags. Before merging an Action security update, verify that its major tag includes the fix.
 
@@ -81,7 +81,7 @@ The default timeout is 60 seconds. Set `AST_MCP_HOST_SMOKE_TIMEOUT_MS` to change
 
 Use a local Windows VM when one is available. If storage prevents that, create one temporary, isolated Windows debug workflow and connect to its runner before changing Windows code. The key-only OpenSSH and Bore workflow used for PR #18 is recorded at commit `f39a5d1` (`.github/workflows/windows-debug.yml`). Restrict it to the intended PR and actor. Fetch only that actor's registered GitHub SSH keys, disable password authentication, validate `sshd_config`, and restart `sshd` before exposing port 2222. Verify the pinned Bore ZIP SHA-256 before starting the tunnel. Delete the temporary workflow after native proof; do not make shell access a release gate.
 
-Windows Actions runners can expose the profile through an 8.3 alias. The caller's path spelling must remain native for config values and formatter arguments. Resolve aliases separately when checking authorization, containment, and locks. Use this command prompt recipe in the PR checkout with Bun 1.4.5 and dependencies installed:
+Windows Actions runners can expose the profile through an 8.3 alias. The caller's path spelling must remain native for config values. Resolve aliases separately when checking authorization, containment, and locks. Use this command prompt recipe in the PR checkout with Bun 1.4.5 and dependencies installed:
 
 ```cmd
 set "PATH=%USERPROFILE%\.bun\bin;%PATH%"
@@ -89,7 +89,7 @@ for %I in ("%USERPROFILE%") do @set "TEMP=%~sI\AppData\Local\Temp"
 set "TMP=%TEMP%"
 bun --version
 set AST_MCP_SKIP_PACKAGE_SMOKE=1
-bun test --max-concurrency=1 --timeout=30000 tests/config/index.test.ts tests/cli/config.test.ts tests/runtime/format-config.test.ts tests/runtime/git-worktrees.test.ts tests/intelligence/workspace/concurrency.test.ts
+bun test --max-concurrency=1 --timeout=30000 tests/config/index.test.ts tests/cli/config.test.ts tests/runtime/git-worktrees.test.ts tests/intelligence/workspace/concurrency.test.ts
 bun scripts/testing/test-shard.ts --shard 0 --shards 3
 bun scripts/testing/test-shard.ts --shard 1 --shards 3
 bun scripts/testing/test-shard.ts --shard 2 --shards 3

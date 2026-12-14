@@ -52,10 +52,7 @@ test("file_write cannot replace an AST-capable existing file", async () => {
 
 test("external roots require opt-in and explicit path selection", async () => {
   folder = await mkdtemp(path.join(os.tmpdir(), "ast-mcp-external-root-"));
-  await writeFile(
-    path.join(folder, "ast-mcp.toml"),
-    "version = 1\n[formatting]\nenabled = false\n",
-  );
+  await writeFile(path.join(folder, "ast-mcp.toml"), "version = 1\n");
   process.env.AST_MCP_ROOTS = folder;
   delete process.env.AST_MCP_ALLOW_EXTERNAL_ROOTS;
   await expect(readFileSafely({ filePath: "missing.md" })).rejects.toThrow(

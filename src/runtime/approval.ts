@@ -41,6 +41,7 @@ interface ApprovalScope {
 const activeApproval = new AsyncLocalStorage<ApprovalScope>();
 const sessionGrants = new Set<string>();
 const serverIdentities = new WeakMap<McpServer, string>();
+const receiptIdentities = new WeakMap<McpServer, string>();
 interface ApprovalChallenge {
   createdAt: number;
   expiresAt: number;
@@ -908,13 +909,24 @@ export function approvalSessionId(): string {
 }
 
 export function receiptServerId(server?: McpServer): string {
-  return serverId(server);
+  if (!server) return "local";
+  let identity = receiptIdentities.get(server);
+  if (!identity) {
+    identity = randomUUID();
+    receiptIdentities.set(server, identity);
+  }
+  return identity;
+}
+
+/** Bind a request-scoped server to a stable receipt identity shared by its handler. */
+export function setReceiptServerId(server: McpServer, identity: string): void {
+  receiptIdentities.set(server, identity);
 }
 
 export function receiptSessionId(
   server = activeApproval.getStore()?.server,
 ): string {
-  return JSON.stringify([serverId(server), approvalSessionId()]);
+  return JSON.stringify([receiptServerId(server), approvalSessionId()]);
 }
 
 export function clearSessionApprovals(

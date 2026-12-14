@@ -48,39 +48,6 @@ export function createHookSchema(maxTools: number) {
 
 const positiveInteger = z.number().int().positive();
 
-const formatterFields = {
-  args: z.array(z.string().max(4096)).max(64).optional(),
-  command: z.string().min(1).max(4096),
-  extensions: z
-    .array(z.string().regex(/^\.[^./\\]+$/, "extensions must begin with a dot"))
-    .max(64)
-    .optional(),
-  globs: z.array(z.string().min(1).max(4096)).max(64).optional(),
-  timeout_ms: positiveInteger.max(120_000).optional(),
-};
-
-export function createFormatterSchema<T extends z.ZodRawShape>(extra: T) {
-  return z
-    .object({ ...formatterFields, ...extra })
-    .strict()
-    .refine((value) => {
-      const candidate = value as {
-        extensions?: string[];
-        globs?: string[];
-      };
-      return (
-        Boolean(candidate.extensions?.length) ||
-        Boolean(candidate.globs?.length)
-      );
-    }, "formatter requires at least one extension or glob");
-}
-
-export const dependenciesSchema = z
-  .object({
-    dprint_binary: z.string().min(1).optional(),
-  })
-  .strict();
-
 export const httpSchema = z
   .object({
     host: z.string().min(1).optional(),

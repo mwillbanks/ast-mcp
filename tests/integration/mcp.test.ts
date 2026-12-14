@@ -62,6 +62,7 @@ function expectedToolNames() {
     "index_status",
     "policy_check",
     "retrieve",
+    "text_search",
     "workspace_open",
     "workspace_status",
   ].sort();

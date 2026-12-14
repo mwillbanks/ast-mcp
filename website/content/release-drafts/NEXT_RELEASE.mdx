@@ -1,0 +1,36 @@
+---
+title: NEXT_RELEASE
+description: Search literal text in one call, read lean by default, and page truncated scans instead of re-scanning.
+---
+
+## Text search
+
+The new `text_search` tool finds literal text line by line without AST parsing, returning 1-based `path:line:column` matches with scan coverage. Set `regex: true` for a regular expression; matching is case-sensitive by default. Oversized and binary files are reported under scan omitted paths by reason instead of failing the call. Available since NEXT_RELEASE.
+
+## Lean reads, match lines, and per-item batch outcomes
+
+`file_read` is lean by default: results carry content, the streaming whole-file SHA-256, size, and slice coverage, and include capabilities only when the request sets `includeCapabilities: true`. Available since NEXT_RELEASE.
+
+For large files, a `match` request returns only the matching lines (with optional `contextLines`) plus a `matches` array instead of a blind slice; zero matches returns empty `matches`, not an error. Available since NEXT_RELEASE.
+
+`file_read`, `file_capabilities`, and `file_hash` return one settled outcome per request in request order (`{status:'fulfilled',value}` or `{status:'rejected',error:{message,code?,suggestedNextCall?}}`), so one bad file never loses sibling results. If every item rejects, the call itself errors with the first item's error. Abort still rejects the whole call. Available since NEXT_RELEASE.
+
+Reuse the `sha256` returned by `file_read` directly as `expectedSha256` when patching; `file_hash` remains for standalone hashing. Available since NEXT_RELEASE.
+
+## Continuation paging and index surfacing
+
+Supporting scans carry only a top-level `cursor` when truncated or windowed, so callers can page the remainder instead of re-scanning from zero. Available since NEXT_RELEASE.
+
+`workspace_open` returns a best-effort `workspace.index` summary without blocking on indexing, and kicks a background refresh when the index is stale or pending. Available since NEXT_RELEASE.
+
+Scan, intelligence, and file-tool result paths (batch keys, `filePath` fields, `file_hash`, capabilities, rename destinations, and created/removed directory lists) are repo-relative when a workspace is selected, with no `../` segments, and resolved-absolute without one; file-tool results under a workspace also echo `workspaceId` so the relative paths can be re-supplied on the next call. Available since NEXT_RELEASE.
+
+The top-level `cursor` is absent when the page itself was truncated, so following it cannot skip lost items. Available since NEXT_RELEASE.
+
+- Note bare `ast-mcp` with piped stdin now prints a stderr hint to use `ast-mcp mcp`; stdout help is unchanged. Available since NEXT_RELEASE.
+
+## Breaking change: source formatting removed
+
+Source formatting is removed. The `[formatting]` section, `[[formatting.formatters]]` entries, `[dependencies] dprint_binary`, and the `AST_MCP_DPRINT_CONFIG` and `DPRINT_BINARY` environment overrides no longer exist. `file_patch` and `file_write` no longer run formatters; run your own formatter on changed files. Removed keys are silently stripped at load; migration deletes them with a warning. The unused direct `sharp` dependency and its override are also removed. Removed since NEXT_RELEASE.
+
+The installer now preserves comments in commented JSONC host configuration files it edits. Available since NEXT_RELEASE.

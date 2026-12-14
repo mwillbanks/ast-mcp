@@ -13,6 +13,7 @@ import {
   recordMutationRollback,
 } from "../intelligence/mutation/index.ts";
 import { currentWorkspace } from "../intelligence/workspace/context.ts";
+import { resultPathFor } from "./display-path";
 import { sha256File } from "./hash";
 import { withFileLocks } from "./locks";
 import {
@@ -27,7 +28,11 @@ import {
 } from "./parent-directories";
 import { pathsShareRoot, resolveWritablePath } from "./paths";
 import { requireExpectedHash, verifyExpectedHash } from "./policy";
-import { stageFileSnapshot, FileSnapshotCollection } from "./snapshot-blob";
+import {
+  ignoreFailure,
+  stageFileSnapshot,
+  FileSnapshotCollection,
+} from "./snapshot-blob";
 
 export interface FileRenameRequest {
   destination: string;
@@ -41,12 +46,6 @@ type RenameEntry = {
   filePath: string;
   request: FileRenameRequest;
 };
-
-async function ignoreFailure(operation: Promise<unknown>): Promise<void> {
-  try {
-    await operation;
-  } catch {}
-}
 
 function sourceHashFor(hashes: ReadonlyMap<string, string>, filePath: string) {
   const value = hashes.get(filePath);
@@ -221,8 +220,8 @@ async function moveFilesWithRollback(
         throw error;
       }
       moved.push(entry);
-      files[entry.filePath] = {
-        destinationPath: entry.destinationPath,
+      files[resultPathFor(entry.filePath)] = {
+        destinationPath: resultPathFor(entry.destinationPath),
         renamed: true,
       };
     }

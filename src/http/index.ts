@@ -8,11 +8,13 @@ import { serve } from "bun";
 import { type ResolvedConfig, resolveConfig } from "../config";
 import { WorkspaceRegistry } from "../intelligence/workspace/index.ts";
 import { clearSessionApprovals } from "../runtime/approval";
+import { Telemetry } from "../runtime/telemetry";
 import {
   createServer,
   installProcessFailureHandlers,
   installProcessSignalHandlers,
 } from "../server/lifecycle";
+import { createIntelligenceToolService } from "../tools/intelligence.ts";
 
 const configuration = resolveConfig;
 
@@ -168,16 +170,38 @@ function sessionRuntime(config: ResolvedConfig) {
 
   function modernHttpHandler() {
     const workspaceRegistry = new WorkspaceRegistry();
-    return createMcpHandler(
+    // One intelligence service, telemetry client, and receipt identity serve
+    // every per-request server; they close only when this handler closes.
+    const intelligence = createIntelligenceToolService({});
+    const telemetry = new Telemetry({});
+    const receiptServerId = crypto.randomUUID();
+    const handler = createMcpHandler(
       () =>
         createServer(
           {},
           {},
           { workspaceRegistry, requestScoped: true },
-          { transport: "http" },
+          { transport: "http", intelligence, telemetry, receiptServerId },
         ),
       { legacy: "reject", responseMode: "sse" },
     );
+    const closeHandler = handler.close.bind(handler);
+    let closePromise: Promise<void> | undefined;
+    handler.close = () => {
+      closePromise ??= (async () => {
+        try {
+          await closeHandler();
+        } finally {
+          try {
+            await intelligence.close?.();
+          } finally {
+            await telemetry.close();
+          }
+        }
+      })();
+      return closePromise;
+    };
+    return handler;
   }
 
   async function handleMcpRequest(

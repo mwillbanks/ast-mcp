@@ -32,7 +32,6 @@
         "libpg-query": "~18.3.0",
         "onnxruntime-common": "~1.31.1",
         "parse5": "~8.1.1",
-        "sharp": "~0.35.6",
         "tree-sitter-systemverilog": "~0.5.0",
         "tree-sitter-wasm": "~2.0.4",
         "typescript-strada": "npm:@typescript/typescript6@~6.0.2",
@@ -70,7 +69,6 @@
     "@opentelemetry/api": "1.9.0",
     "cross-spawn": "~7.1.2",
     "onnxruntime-node": "~1.31.1",
-    "sharp": "~0.35.6",
   },
   "packages": {
     "@ast-grep/lang-bash": ["@ast-grep/lang-bash@0.0.8", "", { "dependencies": { "@ast-grep/setup-lang": "0.0.6" }, "peerDependencies": { "tree-sitter-cli": "0.25.8" }, "optionalPeers": ["tree-sitter-cli"] }, "sha512-qFykSsOdBv35I1rtt2PstJ4luzV9J1YCiFZBgySI8UPOh+TFnmpdlq9CrryNOj0Q7f6zZhc1OIau+/mUSs6HAg=="],

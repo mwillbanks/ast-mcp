@@ -31,7 +31,7 @@ const highlights = [
   },
   {
     description:
-      "Fresh hashes, exact-match rewrites, deterministic locks, formatting, and atomic replacement make writes reviewable.",
+      "Fresh hashes, exact-match rewrites, deterministic locks, and atomic replacement make writes reviewable.",
     icon: LockKeyhole,
     title: "Guarded mutation",
   },

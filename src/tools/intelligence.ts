@@ -72,9 +72,7 @@ const IndexReadInputSchema = WorkspaceRequestSchema.extend({
   strictRead: z
     .boolean()
     .optional()
-    .describe(
-      "Wait within the request budget for scheduled refresh. Defaults to false and permits a stale result from the last complete generation.",
-    ),
+    .describe("Wait for refresh; false (default) permits stale."),
 });
 
 export const GraphBudgetInputSchema = z
@@ -984,13 +982,20 @@ export function createIntelligenceToolService(
             snapshot.scope.generationId,
             snapshot.scope.workspaceId,
           );
+          const stale =
+            before.pending ||
+            after.pending ||
+            before.epoch !== after.epoch ||
+            (workspace.selectedRevision.selector.kind === "working" &&
+              (snapshot.scope.revisionId !==
+                workspace.selectedRevision.revisionId ||
+                dirtyOverlayId !== workspace.dirtyOverlayId));
           return {
             ...result,
             snapshot,
-            freshness:
-              before.pending || after.pending || before.epoch !== after.epoch
-                ? { ...result.freshness, stale: true }
-                : result.freshness,
+            freshness: stale
+              ? { ...result.freshness, stale: true }
+              : result.freshness,
           };
         });
       const [
@@ -1503,7 +1508,7 @@ export default function registerIntelligenceTools(
     service,
     "graph_query",
     "Query Intelligence Graph",
-    "Traverses, expands impact, or finds components in the selected workspace generation.",
+    "Traverses/impacts/components in selected generation. May serve stale; strictRead waits for refresh.",
     GraphQueryInputSchema,
     IntelligenceOutputSchemas.graphQuery,
     service.graphQuery.bind(service),
@@ -1515,7 +1520,7 @@ export default function registerIntelligenceTools(
     service,
     "graph_path",
     "Find Intelligence Graph Path",
-    "Finds a bounded shortest path with evidence-backed relationships.",
+    "Bounded shortest path w/ evidence. May serve stale; strictRead waits for refresh.",
     GraphPathInputSchema,
     IntelligenceOutputSchemas.graphPath,
     service.graphPath.bind(service),
@@ -1527,7 +1532,7 @@ export default function registerIntelligenceTools(
     service,
     "graph_explain",
     "Explain Intelligence Graph Node",
-    "Returns one graph node with paginated relationships and source evidence.",
+    "One graph node + paginated relationships/evidence. May serve stale; strictRead waits.",
     GraphExplainInputSchema,
     IntelligenceOutputSchemas.graphExplain,
     service.graphExplain.bind(service),
@@ -1543,7 +1548,7 @@ export default function registerIntelligenceTools(
         readOnlyHint: true,
       },
       description:
-        "Compares two explicitly selected workspace generations and requires federation for cross-repository requests.",
+        "Compares two selected generations; cross-repo needs federation.",
       inputSchema: GraphDiffInputSchema,
       outputSchema: IntelligenceOutputSchemas.graphDiff,
       title: "Diff Intelligence Graphs",
@@ -1590,7 +1595,7 @@ export default function registerIntelligenceTools(
     service,
     "retrieve",
     "Retrieve Intelligence Context",
-    "Ranks revision-scoped exact, lexical, semantic, and graph evidence within explicit budgets.",
+    "Ranks exact/lexical/semantic/graph evidence in budgets. May serve stale; strictRead waits.",
     RetrieveInputSchema,
     IntelligenceOutputSchemas.retrieve,
     service.retrieve.bind(service),
@@ -1606,7 +1611,7 @@ export default function registerIntelligenceTools(
         readOnlyHint: true,
       },
       description:
-        "Optionally generates a cited answer from explicitly supplied, revision-scoped evidence.",
+        "Cited answer from supplied revision-scoped evidence. May serve stale; strictRead waits.",
       inputSchema: GenerateInputSchema,
       outputSchema: IntelligenceOutputSchemas.generate,
       title: "Generate Cited Intelligence Answer",
@@ -1638,7 +1643,7 @@ export default function registerIntelligenceTools(
     service,
     "index",
     "Manage Intelligence Index",
-    "Builds, refreshes, verifies, collects, or inspects the LanceDB intelligence index.",
+    "Builds/refreshes/verifies/collects/inspects LanceDB index.",
     IndexInputSchema,
     IntelligenceOutputSchemas.index,
     service.index.bind(service),
@@ -1650,7 +1655,7 @@ export default function registerIntelligenceTools(
     service,
     "index_status",
     "Inspect Intelligence Index",
-    "Returns freshness, coverage, storage, and generation status for one workspace.",
+    "Index freshness/coverage/storage/generation for workspace. May serve stale; strictRead waits.",
     IndexStatusInputSchema,
     IntelligenceOutputSchemas.indexStatus,
     (input, workspace, signal) => service.indexStatus(workspace, input, signal),

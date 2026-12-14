@@ -30,7 +30,6 @@ import {
   withApprovalContext,
 } from "../../src/runtime/approval";
 import { renameFilesSafely } from "../../src/runtime/file-rename";
-import { formatContent } from "../../src/runtime/format";
 import { sha256, sha256File } from "../../src/runtime/hash";
 import {
   assertPolicy,
@@ -146,7 +145,7 @@ test("mixed configuration layers retain v1 compatibility without v2 temp access"
   await mkdir(path.join(v2GlobalHome, "ast-mcp"), { recursive: true });
   await writeFile(
     path.join(v2GlobalHome, "ast-mcp/ast-mcp.toml"),
-    'version = 2\n[formatting]\nfallback = "preserve"\n',
+    "version = 2\n",
   );
   const mixedProject = await resolveConfig({
     cwd: v1Project,
@@ -181,10 +180,7 @@ test("mixed configuration layers retain v1 compatibility without v2 temp access"
   expect(mixedGlobal.safety.allowAnyPath).toBeTrue();
   expect(mixedGlobal.paths).toHaveLength(1);
 
-  const pureV2 = await project(
-    "ast-mcp-v2-no-temp-",
-    'version = 2\n[formatting]\nfallback = "preserve"\n',
-  );
+  const pureV2 = await project("ast-mcp-v2-no-temp-", "version = 2\n");
   const v2 = await resolveConfig({
     cwd: pureV2,
     env: {
@@ -409,10 +405,7 @@ test("approval flow fails closed and supports once, session, and persistent gran
 });
 
 test("preview receipts bind session, current mode, and bounded candidates", async () => {
-  const root = await project(
-    "ast-mcp-v2-receipt-",
-    'version = 2\n[formatting]\nenabled = false\nfallback = "preserve"\n',
-  );
+  const root = await project("ast-mcp-v2-receipt-", "version = 2\n");
   const file = path.join(root, "value.txt");
   await writeFile(file, "before");
   const options = {
@@ -498,10 +491,7 @@ test("preview receipts bind session, current mode, and bounded candidates", asyn
   });
   const identityFile = path.join(root, "identity.txt");
   await writeFile(identityFile, "before");
-  await writeFile(
-    path.join(root, "ast-mcp.toml"),
-    'version = 2\n[formatting]\nenabled = false\nfallback = "preserve"\n',
-  );
+  await writeFile(path.join(root, "ast-mcp.toml"), "version = 2\n");
   clearConfigCache();
   const identityPreview = await withConfig(options, () =>
     withApprovalContext(scope("identity-session"), async () =>
@@ -520,7 +510,7 @@ test("preview receipts bind session, current mode, and bounded candidates", asyn
   )[0].previewReceipt;
   await writeFile(
     path.join(root, "ast-mcp.toml"),
-    'version = 2\n[formatting]\nenabled = false\nfallback = "reject"\n',
+    "version = 2\n[safety]\nrequire_hash = false\n",
   );
   clearConfigCache();
   await expect(
@@ -539,10 +529,7 @@ test("preview receipts bind session, current mode, and bounded candidates", asyn
 });
 
 test("aider failures return structured recovery evidence", async () => {
-  const root = await project(
-    "ast-mcp-v2-aider-error-",
-    'version = 2\n[formatting]\nenabled = false\nfallback = "preserve"\n',
-  );
+  const root = await project("ast-mcp-v2-aider-error-", "version = 2\n");
   const file = path.join(root, "value.txt");
   await writeFile(file, "alpha");
   await withConfig(
@@ -575,7 +562,7 @@ test("aider failures return structured recovery evidence", async () => {
 test("config migrate CLI previews, checks, writes, and validates options", async () => {
   const root = await project("ast-mcp-v2-cli-");
   const file = path.join(root, "ast-mcp.toml");
-  await writeFile(file, "[formatting]\nenabled = false\n");
+  await writeFile(file, "[safety]\nrequire_hash = false\n");
   const output: string[] = [];
   expect(
     await runConfigCli(["migrate", `--root=${root}`], (text) =>
@@ -645,9 +632,11 @@ test("migrates v1 source without discarding comments or legacy behavior", async 
     toVersion: 2,
   });
   expect(preview.source).toContain("# keep this comment\r\n");
-  expect(preview.source).toContain('fallback = "preserve"');
-  expect(preview.source).toContain('mode = "stdout"');
-  expect(preview.source).toContain('id = "legacy-1"');
+  expect(preview.source).not.toContain("[formatting]");
+  expect(preview.source).not.toContain("legacy-1");
+  expect(preview.warnings.join(" ")).toContain(
+    "Removed formatting configuration",
+  );
   expect(preview.source).toContain('id = "legacy-unrestricted"');
   expect(preview.source).not.toContain("allow_any_path");
   expect(preview.warnings.join(" ")).toContain("UNRESTRICTED");
@@ -673,11 +662,8 @@ test("migrates v1 source without discarding comments or legacy behavior", async 
 test("migration preserves inline comments on versions and table headers", () => {
   const source = [
     "version = 1 # version note",
-    "[formatting] # formatting note",
-    "enabled = true",
-    "[[formatting.formatters]] # formatter note",
-    'command = "formatter"',
-    'extensions = [".ts"]',
+    "[safety] # safety note",
+    "require_hash = false",
     "",
   ].join("\n");
   const migrated = migrateConfigSource(
@@ -685,13 +671,8 @@ test("migration preserves inline comments on versions and table headers", () => 
     "/tmp/project/ast-mcp.toml",
   ).source;
   expect(migrated).toContain("version = 2 # version note");
-  expect(migrated).toContain("[formatting] # formatting note");
-  expect(migrated).toContain("[[formatting.formatters]] # formatter note");
-  expect(migrated.match(/^\[formatting\]/gm)).toHaveLength(1);
-  expect(migrated).toContain('fallback = "preserve"');
-  expect(migrated).toContain('id = "legacy-1"');
-  expect(migrated).toContain("enabled = true");
-  expect(migrated).toContain('mode = "stdout"');
+  expect(migrated).toContain("[safety] # safety note");
+  expect(migrated).toContain("require_hash = false");
 });
 
 test.skipIf(process.platform === "win32")(
@@ -699,7 +680,7 @@ test.skipIf(process.platform === "win32")(
   async () => {
     const root = await project("ast-mcp-v2-migrate-mode-");
     const file = path.join(root, "ast-mcp.toml");
-    const source = "[formatting]\nenabled = false\n";
+    const source = "[safety]\nrequire_hash = false\n";
     await writeFile(file, source);
     await chmod(file, 0o666);
     const migrated = migrateConfigSource(source, file);
@@ -743,86 +724,6 @@ test("migrated external roots reach the v2 policy engine", async () => {
   await expect(
     withConfig(options, () => resolveWorkspacePath(externalFile)),
   ).rejects.toMatchObject({ code: "approval_required" });
-});
-
-test("v2 formatting supports selective stdout and adjacent in-place staging", async () => {
-  const root = await project("ast-mcp-v2-format-");
-  const configFile = path.join(root, "ast-mcp.toml");
-  const bun = process.execPath.replaceAll("\\", "\\\\");
-  const stdoutScript =
-    "process.stdout.write((await Bun.stdin.text()).toUpperCase())";
-  const inPlaceScript =
-    "const file=process.argv[1]; await Bun.write(file,(await Bun.file(file).text())+'!')";
-  await writeFile(
-    configFile,
-    [
-      "version = 2",
-      "[formatting]",
-      "enabled = true",
-      'fallback = "preserve"',
-      "[[formatting.formatters]]",
-      'id = "upper"',
-      "enabled = true",
-      'extensions = [".txt"]',
-      `command = "${bun}"`,
-      `args = ["-e", ${JSON.stringify(stdoutScript)}]`,
-      'mode = "stdout"',
-      "[[formatting.formatters]]",
-      'id = "staged"',
-      "enabled = true",
-      'extensions = [".md"]',
-      `command = "${bun}"`,
-      `args = ["-e", ${JSON.stringify(inPlaceScript)}, "{file}"]`,
-      'mode = "in_place"',
-      "[[formatting.formatters]]",
-      'id = "failing-stage"',
-      "enabled = true",
-      'extensions = [".fail"]',
-      `command = "${bun}"`,
-      `args = ["-e", "process.exit(7)", "{file}"]`,
-      'mode = "in_place"',
-      "",
-    ].join("\n"),
-  );
-  const options = {
-    cwd: root,
-    env: {
-      APPDATA: path.join(root, "xdg"),
-      XDG_CONFIG_HOME: path.join(root, "xdg"),
-    },
-  };
-  expect(
-    await withConfig(options, () =>
-      formatContent(path.join(root, "a.txt"), "hello"),
-    ),
-  ).toBe("HELLO");
-  expect(
-    await withConfig(options, () =>
-      formatContent(path.join(root, "a.md"), "hello"),
-    ),
-  ).toBe("hello!");
-  expect(
-    await withConfig(options, () =>
-      formatContent(path.join(root, "a.yaml"), "hello"),
-    ),
-  ).toBe("hello");
-
-  const nested = path.join(root, "nested/missing/value.md");
-  await withConfig(options, () =>
-    writeFileSafely({ content: "hello", filePath: nested }),
-  );
-  expect(await readFile(nested, "utf8")).toBe("hello!");
-
-  const fallbackParent = path.join(root, "failed/missing");
-  const fallbackTarget = path.join(fallbackParent, "value.fail");
-  await withConfig(options, () =>
-    writeFileSafely({ content: "hello", filePath: fallbackTarget }),
-  );
-  expect(await readFile(fallbackTarget, "utf8")).toBe("hello");
-  const stagingFiles = (await readdir(root, { recursive: true })).filter(
-    (entry) => path.basename(entry).startsWith(".ast-mcp-format-"),
-  );
-  expect(stagingFiles).toEqual([]);
 });
 
 test("v2 policy resolves specificity, deny ties, exclusions, and protected config", async () => {
@@ -1063,7 +964,7 @@ test("resident registry reloads create, invalid change, recovery, and deletion",
     expect(anotherTarget).toBe(initial);
 
     const file = path.join(root, "ast-mcp.toml");
-    await writeFile(file, 'version = 2\n[formatting]\nfallback = "preserve"\n');
+    await writeFile(file, "version = 2\n[safety]\nrequire_hash = false\n");
     await Bun.sleep(60);
     const createdSnapshot = await registry.snapshot(options);
     expect(createdSnapshot.healthy).toBeTrue();
@@ -1082,9 +983,9 @@ test("resident registry reloads create, invalid change, recovery, and deletion",
     expect(afterReconcile.error).toBe(unhealthy.error);
     await expect(registry.get(options)).rejects.toThrow("Unrecognized key");
 
-    await writeFile(file, 'version = 2\n[formatting]\nfallback = "reject"\n');
+    await writeFile(file, "version = 2\n[safety]\nrequire_hash = true\n");
     await Bun.sleep(60);
-    expect((await registry.get(options)).formatting.fallback).toBe("reject");
+    expect((await registry.get(options)).safety.requireHash).toBeTrue();
 
     await rm(file);
     await Bun.sleep(60);

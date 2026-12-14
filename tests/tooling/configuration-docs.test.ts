@@ -48,7 +48,6 @@ test("website reference inventories every accepted version 2 configuration field
 test("website configuration and formatter TOML examples pass the current schema", async () => {
   for (const file of [
     "website/content/docs/reference/configuration.mdx",
-    "website/content/docs/guides/formatting.mdx",
     "website/content/docs/guides/filesystem-access.mdx",
   ]) {
     const source = await readFile(file, "utf8");

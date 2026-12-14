@@ -59,7 +59,7 @@ ast-mcp update --scope global --target all
 ast-mcp uninstall --scope global --target all
 ```
 
-Yarn 2+ should use a project-local installation because it does not provide Yarn Classic's global workflow. The package must remain installed so the configured `mcp` and `hook` subcommands can resolve native intelligence dependencies from its stable dependency tree. Binary lookup checks ancestor package bins, package metadata, package-manager global bins, and `PATH`. Configure runtime formatting separately with an installed formatter; see the [optional formatting guide](/docs/guides/formatting).
+Yarn 2+ should use a project-local installation because it does not provide Yarn Classic's global workflow. The package must remain installed so the configured `mcp` and `hook` subcommands can resolve native intelligence dependencies from its stable dependency tree. Binary lookup checks ancestor package bins, package metadata, package-manager global bins, and `PATH`.
 
 Local scope uses the current directory and writes `ast-mcp.toml`. Global scope writes project-neutral user configuration. Generated MCP definitions omit environment fields. Client roots are baseline scope hints, never authorization; version 2 top-level `paths` rules and user approvals remain server-authoritative. Install and update validate the applicable layered configuration before changing host files, while uninstall and `config_status` remain available to recover from invalid configuration.
 

@@ -211,8 +211,8 @@ afterEach(async () => {
 });
 
 async function fixture(extra = "", global = false) {
-  const base = await mkdtemp(
-    path.join(os.tmpdir(), "ast-mcp-filesystem-contract-"),
+  const base = await realpath(
+    await mkdtemp(path.join(os.tmpdir(), "ast-mcp-filesystem-contract-")),
   );
   folders.push(base);
   const root = path.join(base, "project");
@@ -220,7 +220,7 @@ async function fixture(extra = "", global = false) {
   await mkdir(path.join(root, ".git"), { recursive: true });
   await mkdir(external);
   const options = hermeticConfig(root);
-  const source = "version = 2\n[formatting]\nenabled = false\n" + extra;
+  const source = "version = 2\n" + extra;
   if (global) {
     const file = globalConfigPath(options);
     await mkdir(path.dirname(file), { recursive: true });
@@ -626,29 +626,6 @@ test("relative indentation counts unique full matches and reports genuine ambigu
       "changed()",
     ),
   ).toThrow("ambiguous");
-});
-
-test("config_core replaces formatter array tables and preserves following sections", async () => {
-  const { root, options } = await fixture(
-    '[mcp.configuration]\nrequire_approval = false\n[[formatting.formatters]]\nid = "old"\ncommand = "old"\nextensions = [".ts"]\n[http]\nport = 4000\n',
-  );
-  await withConfig(options, () =>
-    applyConfigCore({
-      formatting: {
-        formatters: [
-          { id: "new", command: "new", enabled: false, extensions: [".ts"] },
-        ],
-      },
-    }),
-  );
-  const config = await resolveConfig(options);
-  expect(config.formatting.formatters).toMatchObject([
-    { id: "new", command: "new", enabled: false },
-  ]);
-  expect(config.http.port).toBe(4000);
-  expect(await readFile(path.join(root, "ast-mcp.toml"), "utf8")).not.toContain(
-    "[[formatting.formatters]]",
-  );
 });
 
 test("config_core approval requires separate filesystem activation reusable across tools", async () => {

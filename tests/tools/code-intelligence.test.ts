@@ -8,6 +8,13 @@ import {
   releaseWorker,
 } from "../../src/tools/code-intelligence-cache.ts";
 import { computeNative } from "../../src/tools/code-intelligence-compute.ts";
+import { parseWithinBudget } from "../../src/tools/code-intelligence-worker.ts";
+import {
+  decodeScanCursor,
+  displayPath,
+  displayResultPaths,
+  encodeScanCursor,
+} from "../../src/tools/code-intelligence.ts";
 
 const source = [
   'const title = "λ";',
@@ -40,6 +47,148 @@ class TestWorker extends EventTarget {
     return this as unknown as Worker;
   }
 }
+
+describe("displayPath in code intelligence", () => {
+  test("checkout root wins over a narrower request root", () => {
+    expect(displayPath("/repo/src", "/repo/src/a.ts", "/repo")).toBe(
+      "src/a.ts",
+    );
+    expect(displayPath("/repo/src", "/repo/src/a.ts")).toBe("a.ts");
+  });
+
+  test("a shared path prefix is not containment", () => {
+    expect(displayPath("/repo", "/repo2/a.ts", "/repo")).toBe("/repo2/a.ts");
+  });
+
+  test("tolerates trailing slashes on roots", () => {
+    expect(displayPath("/tmp/srv/", "/repo/src/a.ts", "/repo/")).toBe(
+      "src/a.ts",
+    );
+  });
+
+  test("rewrites result path fields and cycle paths only", () => {
+    const replacements = new Map([
+      ["../entry.ts", "entry.ts"],
+      ["../lib.ts", "lib.ts"],
+    ]);
+    const payload = {
+      cycles: ["../entry.ts -> ../lib.ts -> ../entry.ts"],
+      items: [
+        { path: "../entry.ts", target: "../entry.ts" },
+        { from: "../entry.ts", to: "../lib.ts" },
+        { from: "../lib.ts", to: "external-package" },
+      ],
+    };
+    expect(displayResultPaths(payload, replacements)).toEqual({
+      cycles: ["entry.ts -> lib.ts -> entry.ts"],
+      items: [
+        { path: "entry.ts", target: "../entry.ts" },
+        { from: "entry.ts", to: "lib.ts" },
+        { from: "lib.ts", to: "external-package" },
+      ],
+    });
+    expect(displayResultPaths(payload, new Map())).toBe(payload);
+  });
+
+  test("returns the original subtree when no path changes", () => {
+    const replacements = new Map([["../entry.ts", "entry.ts"]]);
+    const unchanged = {
+      items: [{ path: "other.ts", name: "x" }],
+      cycles: ["a.ts -> b.ts"],
+    };
+    expect(displayResultPaths(unchanged, replacements)).toBe(unchanged);
+    const mixed = {
+      changed: { path: "../entry.ts" },
+      unchanged: unchanged.items,
+    };
+    const rewritten = displayResultPaths(mixed, replacements) as typeof mixed;
+    expect(rewritten).not.toBe(mixed);
+    expect(rewritten.changed).toEqual({ path: "entry.ts" });
+    expect(rewritten.unchanged).toBe(unchanged.items);
+  });
+});
+
+describe("scan continuation cursor", () => {
+  test("round-trips an opaque fingerprint and next path", () => {
+    const cursor = encodeScanCursor("0123456789abcdef", "src/next.ts");
+    expect(decodeScanCursor(cursor)).toEqual({
+      v: 2,
+      fp: "0123456789abcdef",
+      nextPath: "src/next.ts",
+    });
+    expect(cursor).not.toContain("src/next.ts");
+  });
+
+  test("rejects malformed, legacy-offset and out-of-shape cursors", () => {
+    const legacy = Buffer.from(JSON.stringify({ offset: 42 })).toString(
+      "base64url",
+    );
+    for (const cursor of ["", "not-a-cursor", "eyJvZmZzZXQiOi0xfQ", legacy]) {
+      expect(() => decodeScanCursor(cursor)).toThrow(
+        expect.objectContaining({ code: "invalid_scan_cursor" }),
+      );
+    }
+  });
+});
+
+describe("native parse worker budget", () => {
+  test("slices symbols and calls to fit instead of failing the reply", () => {
+    const heavy = Array.from(
+      { length: 500 },
+      (_, index) =>
+        `export function marker${index}() { return dependency(); }\n`,
+    ).join("");
+    const original = parseSource({ languageId: "typescript", source: heavy });
+    expect(original.partial).toBeFalse();
+    // Budget above the untouched remainder (exports etc.) but below the
+    // trimmed symbols+calls payload, so only slicing can make it fit.
+    const remainderBytes = Buffer.byteLength(
+      JSON.stringify({
+        ...original,
+        nodes: [],
+        references: [],
+        symbols: [],
+        calls: [],
+      }),
+    );
+    const maxReplyBytes = remainderBytes + 100_000;
+    expect(
+      Buffer.byteLength(
+        JSON.stringify({ ...original, nodes: [], references: [] }),
+      ),
+    ).toBeGreaterThan(maxReplyBytes);
+    const { bytes, value } = parseWithinBudget({
+      kind: "parse",
+      languageId: "typescript",
+      source: heavy,
+      maxReplyBytes,
+      partialOnBudget: true,
+    });
+    expect(bytes).toBeLessThanOrEqual(maxReplyBytes);
+    expect(bytes).toBe(Buffer.byteLength(JSON.stringify(value)));
+    expect(value.partial).toBeTrue();
+    expect(value.nodes).toEqual([]);
+    expect(value.references).toEqual([]);
+    expect(value.symbols.length).toBeLessThan(original.symbols.length);
+    expect(value.symbols.length).toBeGreaterThan(0);
+    expect(value.calls.length).toBeLessThan(original.calls.length);
+    expect(value.symbols).toEqual(
+      original.symbols.slice(0, value.symbols.length),
+    );
+    // Terminal case: even empty symbols/calls cannot fit a tiny budget, so
+    // the caller still sees bytes > max and raises the budget error.
+    const exhausted = parseWithinBudget({
+      kind: "parse",
+      languageId: "typescript",
+      source: heavy,
+      maxReplyBytes: 10,
+      partialOnBudget: true,
+    });
+    expect(exhausted.bytes).toBeGreaterThan(10);
+    expect(exhausted.value.symbols).toEqual([]);
+    expect(exhausted.value.calls).toEqual([]);
+  });
+});
 
 describe("native parse worker retention", () => {
   test("reuses only compatible workers and discards workers that fail while idle", () => {

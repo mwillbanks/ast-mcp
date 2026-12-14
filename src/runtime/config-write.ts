@@ -30,9 +30,6 @@ export interface ConfigCorePatch {
       non_interactive?: CliOutputFormat;
     };
   };
-  dependencies?: {
-    dprint_binary?: string;
-  };
   files?: {
     patch?: {
       aider_matchers?: Array<
@@ -42,21 +39,6 @@ export interface ConfigCorePatch {
       sql?: SqlAssistanceOptions;
     };
     read?: { modes?: Array<"ast" | "text"> };
-  };
-  formatting?: {
-    dprint_config?: string | null;
-    enabled?: boolean;
-    fallback?: "dprint" | "preserve" | "reject";
-    formatters?: Array<{
-      id: string;
-      command: string;
-      args?: string[];
-      enabled?: boolean;
-      extensions?: string[];
-      globs?: string[];
-      mode?: "stdout" | "in_place";
-      timeout_ms?: number;
-    }>;
   };
   intelligence?: {
     federation?: { enabled?: boolean };
@@ -208,21 +190,6 @@ function applyObjectKeys(
   return next;
 }
 
-function removeFormatterTables(source: string): string {
-  const lines = source.split("\n");
-  let skip = false;
-  return lines
-    .filter((line) => {
-      if (/^\s*\[\[formatting\.formatters\]\]\s*(?:#.*)?$/.test(line)) {
-        skip = true;
-        return false;
-      }
-      if (/^\s*\[/.test(line)) skip = false;
-      return !skip;
-    })
-    .join("\n");
-}
-
 function applySqlDefaults(source: string, patch: SqlAssistanceOptions): string {
   const parsed = Bun.TOML.parse(source) as {
     files?: { patch?: { sql?: SqlAssistanceOptions } };
@@ -257,18 +224,6 @@ function applyConfigCorePatch(source: string, patch: ConfigCorePatch): string {
   });
   if (patch.files?.patch?.sql !== undefined)
     next = applySqlDefaults(next, patch.files.patch.sql);
-  if (patch.formatting?.formatters !== undefined)
-    next = removeFormatterTables(next);
-  if (patch.formatting?.dprint_config === null)
-    next = removeTomlSectionKey(next, "formatting", "dprint_config");
-  next = applyObjectKeys(next, "formatting", {
-    dprint_config: patch.formatting?.dprint_config ?? undefined,
-    enabled: patch.formatting?.enabled,
-    fallback: patch.formatting?.fallback,
-    formatters: patch.formatting?.formatters?.map((formatter) =>
-      Object.fromEntries(compactEntries(formatter)),
-    ),
-  });
   next = applyObjectKeys(
     next,
     "intelligence.federation",
@@ -293,7 +248,6 @@ function applyConfigCorePatch(source: string, patch: ConfigCorePatch): string {
     patch.intelligence?.storage,
   );
   next = applyObjectKeys(next, "http", patch.http);
-  next = applyObjectKeys(next, "dependencies", patch.dependencies);
   next = applyObjectKeys(next, "mcp.configuration", patch.mcp?.configuration);
   return next;
 }
@@ -375,10 +329,8 @@ function coreSectionChanges(patch: ConfigCorePatch): string[] {
     patch.telemetry ? "telemetry" : undefined,
     patch.safety ? "safety" : undefined,
     patch.files ? "files" : undefined,
-    patch.formatting ? "formatting" : undefined,
     patch.intelligence ? "intelligence" : undefined,
     patch.http ? "http" : undefined,
-    patch.dependencies ? "dependencies" : undefined,
     patch.mcp ? "mcp.configuration" : undefined,
   ].filter((item): item is string => Boolean(item));
 }

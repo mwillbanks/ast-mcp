@@ -4,7 +4,7 @@ description: Install the MCP server, best-effort routing hooks, and host configu
 icon: Download
 ---
 
-AST-MCP ships compiled executables with embedded Bun for six targets. The regular bundle uses a separate Bun installation as a fallback. Runtime formatting is disabled by default and uses only formatters you install and configure.
+AST-MCP ships compiled executables with embedded Bun for six targets. The regular bundle uses a separate Bun installation as a fallback.
 
 ## From a package registry
 
@@ -18,8 +18,6 @@ For a persistent global install, run `npm install -g @mwillbanks/ast-mcp`.
 
 Available since 0.9.0, npm selects the matching compiled executable automatically. Installation works with `--ignore-scripts`. The installed `ast-mcp` command uses Node to locate and start the executable. The executable embeds Bun and requires no separate Bun installation. Use `ast-mcp-bun` to run the fallback bundle directly with Bun on `PATH`. Compiled installations download the executable and its native runtime assets in addition to the regular package.
 
-To enable formatting, install a formatter separately and follow the [optional formatting guide](/docs/guides/formatting).
-
 Run the repository-local executable to install host entries for the project package:
 
 ```bash
@@ -30,7 +28,7 @@ Run the repository-local executable to install host entries for the project pack
 
 This installs stdio definitions by default. To install Streamable HTTP definitions, add `--transport http --host 127.0.0.1 --port 3768`. Add `--service` for a macOS LaunchAgent or Linux systemd user service; otherwise start the manual HTTP command printed by the installer. Windows supports manual HTTP startup only.
 
-npm, pnpm, Yarn Classic, and Yarn 2+ project layouts are supported. Binary lookup checks ancestor package bins, package metadata, package-manager global bins, and `PATH`. ast-mcp never downloads formatter binaries during file operations.
+npm, pnpm, Yarn Classic, and Yarn 2+ project layouts are supported. Binary lookup checks ancestor package bins, package metadata, package-manager global bins, and `PATH`.
 
 Targets are `codex`, `claude`, `copilot`, or `all`. Managed stdio definitions pass `mcp --shared-stdio`. Sharing runs on macOS and Linux with Bun ModuleGraph. Windows and older Bun runtimes use dedicated servers. A local definition sets the project directory as `cwd`. The installer selects the launch path for the compiled executable or the Bun package. Generated definitions omit MCP environment fields. Local installation creates project configuration. Global installation creates project-neutral user configuration. Clients that support MCP Skills can discover the canonical skill from the server. Unsupported clients can use `ast-mcp skills export <destination>`; see the [skills guide](/docs/guides/skills).
 

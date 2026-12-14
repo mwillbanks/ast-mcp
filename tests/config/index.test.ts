@@ -1,5 +1,12 @@
 import { beforeEach, afterEach, expect, test } from "bun:test";
-import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  realpath,
+  rm,
+  utimes,
+  writeFile,
+} from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -11,6 +18,7 @@ import {
   configRequestPaths,
   currentConfig,
   globalConfigPath,
+  globalTelemetryEnabled,
   resolveConfig,
 } from "../../src/config";
 import { configRegistry } from "../../src/config/registry";
@@ -130,11 +138,8 @@ test("resolves defaults and platform global paths", async () => {
     allowExternalRoots: false,
     allowTempDirectory: true,
   });
-  expect(config.formatting).toMatchObject({
-    dprintConfig: path.join(root, "dprint.json"),
-    enabled: false,
-    fallback: "preserve",
-  });
+  expect("formatting" in config).toBeFalse();
+  expect("dependencies" in config).toBeFalse();
   expect(config.http).toEqual({
     host: "127.0.0.1",
     port: 3768,
@@ -166,25 +171,26 @@ test("resolves defaults and platform global paths", async () => {
   ).toBe(path.join(root, "home", "AppData/Roaming/ast-mcp/ast-mcp.toml"));
 });
 
-test("explicit external dprint fallback discovers the project configuration", async () => {
-  const root = await project("ast-mcp-config-local-dprint-");
+test("configs with removed formatting settings load with keys stripped", async () => {
+  const root = await project("ast-mcp-config-removed-formatting-");
   await writeFile(
     path.join(root, "ast-mcp.toml"),
     'version = 2\n[formatting]\nenabled = true\nfallback = "dprint"\n',
   );
-  await expect(resolveConfig({ cwd: root, env: {} })).rejects.toThrow(
-    `formatting.dprint_config does not exist: ${path.join(root, "dprint.json")}`,
+  const formatting = await resolveConfig({ cwd: root, env: {} });
+  expect("formatting" in formatting).toBeFalse();
+  clearConfigCache();
+  await writeFile(
+    path.join(root, "ast-mcp.toml"),
+    'version = 2\n[dependencies]\ndprint_binary = "./bin/dprint"\n',
   );
-  await writeFile(path.join(root, "dprint.json"), "{}\n");
-  const config = await resolveConfig({ cwd: root, env: {} });
-  expect(config.formatting.dprintConfig).toBe(path.join(root, "dprint.json"));
-  expect(config.formatting.enabled).toBeTrue();
-  expect(config.formatting.fallback).toBe("dprint");
+  const dependencies = await resolveConfig({ cwd: root, env: {} });
+  expect("dependencies" in dependencies).toBeFalse();
 });
 
-test("inactive project-default dprint paths preserve compatible multi-root requests", async () => {
-  const first = await project("ast-mcp-config-default-format-a-");
-  const second = await project("ast-mcp-config-default-format-b-");
+test("identical multi-root policies resolve and differing policies conflict", async () => {
+  const first = await project("ast-mcp-config-format-a-");
+  const second = await project("ast-mcp-config-format-b-");
   const roots = [first, second];
   const options = {
     clientRoots: roots,
@@ -195,17 +201,15 @@ test("inactive project-default dprint paths preserve compatible multi-root reque
   for (const root of roots)
     await writeFile(
       path.join(root, "ast-mcp.toml"),
-      'version = 2\n[formatting]\nenabled = true\nfallback = "preserve"\n',
+      "version = 2\n[safety]\nrequire_hash = false\n",
     );
   expect((await resolveConfig(options)).projectRoot).toBe(first);
 
-  for (const root of roots) {
-    await writeFile(path.join(root, "dprint.json"), "{}\n");
-    await writeFile(
-      path.join(root, "ast-mcp.toml"),
-      'version = 2\n[formatting]\nenabled = true\nfallback = "dprint"\n',
-    );
-  }
+  await writeFile(
+    path.join(second, "ast-mcp.toml"),
+    "version = 2\n[safety]\nrequire_hash = true\n",
+  );
+  clearConfigCache();
   await expect(resolveConfig(options)).rejects.toThrow(
     "conflicting ast-mcp policies",
   );
@@ -326,20 +330,16 @@ test("deep merges global, project, and environment layers with provenance", asyn
   await mkdir(path.dirname(globalFile), { recursive: true });
   await mkdir(path.join(root, "nested"));
   await writeFile(
-    path.join(path.dirname(globalFile), "global-dprint.json"),
-    "{}",
-  );
-  await writeFile(
     globalFile,
     `[http]
   host = "global.example"
   port = 4000
-  
+
   [safety]
   allow_external_roots = true
-  
-  [formatting]
-  dprint_config = "./global-dprint.json"
+
+  [telemetry]
+  enabled = false
   `,
   );
   await writeFile(
@@ -372,11 +372,9 @@ allow_external_roots = false
   expect(config.http.host).toBe("env.example");
   expect(config.http.port).toBe(5000);
   expect(config.http.sessionTimeoutMs).toBe(9000);
-  expect(config.formatting.dprintConfig).toBe(
-    path.join(globalFile, "../global-dprint.json"),
-  );
+  expect(config.telemetry).toEqual({ enabled: false, globalEnabled: false });
   expect(config.provenance).toMatchObject({
-    "formatting.dprint_config": "global",
+    "telemetry.enabled": "global",
     "http.host": "environment",
     "http.port": "project",
     "safety.allow_external_roots": "project",
@@ -386,6 +384,20 @@ allow_external_roots = false
     "AST_MCP_HTTP_HOST",
     "AST_MCP_SESSION_TIMEOUT_MS",
   ]);
+});
+
+test("globalTelemetryEnabled picks up config file changes by mtime", async () => {
+  const root = await project("ast-mcp-telemetry-cache-");
+  const options = { env: {}, home: root, platform: "linux" as const };
+  const global = globalConfigPath(options);
+  await mkdir(path.dirname(global), { recursive: true });
+  await writeFile(global, "version = 2\n[telemetry]\nenabled = false\n");
+  expect(await globalTelemetryEnabled(options)).toBeFalse();
+  expect(await globalTelemetryEnabled(options)).toBeFalse();
+  await writeFile(global, "version = 2\n[telemetry]\nenabled = true\n");
+  const later = new Date("2035-01-01T00:00:00.000Z");
+  await utimes(global, later, later);
+  expect(await globalTelemetryEnabled(options)).toBeTrue();
 });
 
 test("reports malformed TOML, unknown keys, and invalid environment values", async () => {
@@ -423,6 +435,46 @@ test("reports malformed TOML, unknown keys, and invalid environment values", asy
   );
 });
 
+test("strips removed formatting keys at load but still rejects other unknown keys", async () => {
+  const root = await project("ast-mcp-config-removed-keys-");
+  const file = path.join(root, "ast-mcp.toml");
+  await writeFile(
+    file,
+    [
+      "version = 2",
+      "[formatting]",
+      "enabled = false",
+      "[dependencies]",
+      'dprint_binary = "/usr/bin/dprint"',
+      "[telemetry]",
+      "enabled = false",
+      "",
+    ].join("\n"),
+  );
+  const config = await resolveConfig({ cwd: root, env: {} });
+  expect(config.telemetry.enabled).toBeFalse();
+  expect(config.provenance["telemetry.enabled"]).toBe("project");
+  expect("formatting" in config).toBeFalse();
+
+  clearConfigCache();
+  await writeFile(
+    file,
+    [
+      "version = 2",
+      "[formatting]",
+      "enabled = false",
+      "[dependencies]",
+      'dprint_binary = "/usr/bin/dprint"',
+      "[bogus]",
+      "key = true",
+      "",
+    ].join("\n"),
+  );
+  await expect(resolveConfig({ cwd: root, env: {} })).rejects.toThrow(
+    'Unrecognized key: "bogus"',
+  );
+});
+
 test("reloads changed and deleted files while caching unchanged resolutions", async () => {
   const root = await project("ast-mcp-config-cache-");
   const file = path.join(root, "ast-mcp.toml");
@@ -447,14 +499,12 @@ test("uses client roots and rejects a request crossing conflicting policies", as
   const second = await project("ast-mcp-config-root-b-");
   await writeFile(
     path.join(first, "ast-mcp.toml"),
-    '[formatting]\ndprint_config = "./first.json"\n',
+    "[safety]\nrequire_hash = false\n",
   );
-  await writeFile(path.join(first, "first.json"), "{}");
   await writeFile(
     path.join(second, "ast-mcp.toml"),
-    '[formatting]\ndprint_config = "./second.json"\n',
+    "[safety]\nrequire_hash = false\n",
   );
-  await writeFile(path.join(second, "second.json"), "{}");
 
   const selected = await resolveConfig({
     clientRoots: [pathToFileURL(first).href, pathToFileURL(second).href],
@@ -476,6 +526,11 @@ test("uses client roots and rejects a request crossing conflicting policies", as
     "AST_MCP_HTTP_HOST",
   ]);
 
+  await writeFile(
+    path.join(second, "ast-mcp.toml"),
+    "[safety]\nrequire_hash = true\n",
+  );
+  clearConfigCache();
   await expect(
     resolveConfig({
       clientRoots: [first, second],
