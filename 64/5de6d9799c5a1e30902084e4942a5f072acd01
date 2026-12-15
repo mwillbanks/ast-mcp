@@ -1,0 +1,27 @@
+.github/workflows/release.yml
+  s_8bd3f9c88bd85f::t_01e803d649b709 63-66,69-71,88
+bun.lock
+  s_8bd3f9c88bd85f::t_4e770cf8f9d7a6 55,137-142,161-162,169-170,225-230,253-276,309-310,315-320,363-364,369-370,373-376,381-388,391-392,395-400,405-410,413-418,421-428,433-444,451-454,457-458,463-472,475-476,479-480,489-491,501-504,515-516,529-534,543-548,551-554,557-564,569-578,581-584,587-592,595-598,605-606,611-620,623-624,633-638,641-642,651-660,663-664,667-670,679-686,689-696,707-730,737-738,741,747-748,753-762,773-790,799-800,805-812,817-826,832-835
+package.json
+  s_8bd3f9c88bd85f::t_97f8b26a396b5a 59
+release-please-config.json
+  s_8bd3f9c88bd85f::t_d826799b3c53dc 3
+scripts/release/dispatch-release-ci.ts
+  s_8bd3f9c88bd85f::t_f6a6f104aa7068 118-119
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "645de6d9799c5a1e30902084e4942a5f072acd01",
+  "prompts": {},
+  "sessions": {
+    "s_8bd3f9c88bd85f": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2779e-69c2-7c11-9e95-9cd42a1a6aef",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Mike Willbanks <me@mike.engineer>"
+    }
+  }
+}
