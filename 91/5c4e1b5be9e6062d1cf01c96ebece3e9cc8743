@@ -1,0 +1,29 @@
+CONTRIBUTING.md
+  s_8bd3f9c88bd85f::t_6544905efdde2a 42-43
+tests/fixtures/intelligence/languages/legacy/native-golden.json
+  s_8f751bf0a55051::t_56bab4276ae038 74-75,1124,1334-1335,1464,1504-1505,2376,2450-2451,2580,2620-2621,3456,3734-3735,3927,4000-4001,5124,5300-5301,5430,5503-5504,6339,6481-6482,6611
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "915c4e1b5be9e6062d1cf01c96ebece3e9cc8743",
+  "prompts": {},
+  "sessions": {
+    "s_8bd3f9c88bd85f": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2779e-69c2-7c11-9e95-9cd42a1a6aef",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Mike Willbanks <me@mike.engineer>"
+    },
+    "s_8f751bf0a55051": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "323e587b-960b-4b76-9173-20b575cbfc8d",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Mike Willbanks <me@mike.engineer>"
+    }
+  }
+}
