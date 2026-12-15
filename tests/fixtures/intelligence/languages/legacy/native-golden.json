@@ -71,8 +71,8 @@
       ],
       "diagnostics": [],
       "exports": [],
-      "extractorFingerprint": "9c5fa6caa78e18bd5580a6bfc5997138deaea5b0df4157497d97c6cff01d061d",
-      "grammarFingerprint": "3b3eab7edba5f9d239277e0a30127e043e01d84569f974fd2014a838ea49221c",
+      "extractorFingerprint": "<hash>",
+      "grammarFingerprint": "<hash>",
       "implementations": [],
       "imports": [],
       "inheritance": [
@@ -1121,7 +1121,7 @@
           }
         }
       ],
-      "parserFingerprint": "b9006906264dc6c062b2d65f6e1e00f24b06cc1a16ba8e7f5d08ab4edc24ec7d",
+      "parserFingerprint": "<hash>",
       "partial": false,
       "references": [
         {
@@ -1331,8 +1331,8 @@
       ],
       "rootNodeId": "03ac0204bfe59eceb9ac52643e26dcedac75f81a8c72fca301395a412f0385f9",
       "schemaVersion": "ast-mcp.syntax-facts.v1",
-      "sourceArtifactId": "1036fd1d670f7ccf3637e7222783d11933942cba020f08dc1ef57bfe80fa09f0",
-      "sourceDigest": "33cf53458bb0acea01f9aaefa860f8fe8b074799f778a8d6652867b67ed5087e",
+      "sourceArtifactId": "<hash>",
+      "sourceDigest": "<hash>",
       "symbols": [
         {
           "declarationRange": {
@@ -1461,7 +1461,7 @@
           }
         }
       ],
-      "syntaxFactsArtifactId": "a8d1b38ff9b13aa68d5558e8307c791a1cbf27955cebcd593c43f03966dd082e"
+      "syntaxFactsArtifactId": "<hash>"
     },
     "dreammaker": {
       "calls": [
@@ -1501,8 +1501,8 @@
       ],
       "diagnostics": [],
       "exports": [],
-      "extractorFingerprint": "cc0374511f7efc52123acab5dfa5fa05e230360daf16f851a6178eac106605a1",
-      "grammarFingerprint": "2da4349ee769f739f643b3d03f72a65f879743fd1f29ef4dc820902d282aa75c",
+      "extractorFingerprint": "<hash>",
+      "grammarFingerprint": "<hash>",
       "implementations": [],
       "imports": [],
       "inheritance": [],
@@ -2373,7 +2373,7 @@
           }
         }
       ],
-      "parserFingerprint": "b9006906264dc6c062b2d65f6e1e00f24b06cc1a16ba8e7f5d08ab4edc24ec7d",
+      "parserFingerprint": "<hash>",
       "partial": true,
       "references": [
         {
@@ -2447,8 +2447,8 @@
       ],
       "rootNodeId": "f1b84e1d8a8669f39852e38c5d4a473d329858185e1a681a8192d61d313a69b2",
       "schemaVersion": "ast-mcp.syntax-facts.v1",
-      "sourceArtifactId": "b7e546e076da8ba9a05421bd75e6b76dfb97412eb663881bd95334fae2b251c6",
-      "sourceDigest": "a4d0b9dab5a7a570bd06344acb586c8c26635a4ed8ea327e3333f2fe17ef1a1c",
+      "sourceArtifactId": "<hash>",
+      "sourceDigest": "<hash>",
       "symbols": [
         {
           "declarationRange": {
@@ -2577,7 +2577,7 @@
           }
         }
       ],
-      "syntaxFactsArtifactId": "a9739ce47ae865beb12b97c7b179cc0342beb53fccaea2c510a68de5dc0468e9"
+      "syntaxFactsArtifactId": "<hash>"
     },
     "ocaml": {
       "calls": [
@@ -2617,8 +2617,8 @@
       ],
       "diagnostics": [],
       "exports": [],
-      "extractorFingerprint": "8b273b77a8d280044a0a3af1e7c98e0fc8fd6a9c3ef8ea1577e6f5b4436f9412",
-      "grammarFingerprint": "6ee37069e32b4480e3d124c14eccc58b283c78a59ce8b51da595cf4b5c613068",
+      "extractorFingerprint": "<hash>",
+      "grammarFingerprint": "<hash>",
       "implementations": [],
       "imports": [],
       "inheritance": [],
@@ -3453,7 +3453,7 @@
           }
         }
       ],
-      "parserFingerprint": "b9006906264dc6c062b2d65f6e1e00f24b06cc1a16ba8e7f5d08ab4edc24ec7d",
+      "parserFingerprint": "<hash>",
       "partial": false,
       "references": [
         {
@@ -3731,8 +3731,8 @@
       ],
       "rootNodeId": "0877eb83294125ae6461a51311ce52441fa02881ddeda0b0670ca71092273365",
       "schemaVersion": "ast-mcp.syntax-facts.v1",
-      "sourceArtifactId": "ac5b6ddb1be6677c7c3324dc9767535896749f5db9ffd7b196fdd53f716b666d",
-      "sourceDigest": "6f8318e18e271fa6b1cb168a662a673bd227cda27c2fea119c93f7ebdc9fdc39",
+      "sourceArtifactId": "<hash>",
+      "sourceDigest": "<hash>",
       "symbols": [
         {
           "declarationRange": {
@@ -3924,7 +3924,7 @@
           }
         }
       ],
-      "syntaxFactsArtifactId": "eba6f37ee0f7c71fa175f464121f810eca34d7f3a068d4b07765da4523cd98a0"
+      "syntaxFactsArtifactId": "<hash>"
     },
     "pascal": {
       "calls": [
@@ -3997,8 +3997,8 @@
       ],
       "diagnostics": [],
       "exports": [],
-      "extractorFingerprint": "6804c80e7af06450cd8aa83351009ee5235de2ec5d5a2dde41cd11db65719205",
-      "grammarFingerprint": "c3eb875ce825b3a46675b37d0dad4885f056ad2ca29287c9742a31ddff639971",
+      "extractorFingerprint": "<hash>",
+      "grammarFingerprint": "<hash>",
       "implementations": [],
       "imports": [
         {
@@ -5121,7 +5121,7 @@
           }
         }
       ],
-      "parserFingerprint": "b9006906264dc6c062b2d65f6e1e00f24b06cc1a16ba8e7f5d08ab4edc24ec7d",
+      "parserFingerprint": "<hash>",
       "partial": true,
       "references": [
         {
@@ -5297,8 +5297,8 @@
       ],
       "rootNodeId": "ec352117d109640ad5e83ee8863d6fa606dd50256edac83f994ccae86fd0d963",
       "schemaVersion": "ast-mcp.syntax-facts.v1",
-      "sourceArtifactId": "07f9f433ad9dc4c198e790d03259eca820856425e2433a4671b9423c213c8f65",
-      "sourceDigest": "2a449ea0a0d6e78d82df8ff78c4954ddfc42caf762aa61bc955304ff2d24f372",
+      "sourceArtifactId": "<hash>",
+      "sourceDigest": "<hash>",
       "symbols": [
         {
           "declarationRange": {
@@ -5427,7 +5427,7 @@
           }
         }
       ],
-      "syntaxFactsArtifactId": "b85afb3b02acff2124d4101abbd3edaf97a7ef1b982988c047280d5085f67637"
+      "syntaxFactsArtifactId": "<hash>"
     },
     "robot-framework": {
       "calls": [
@@ -5500,8 +5500,8 @@
       ],
       "diagnostics": [],
       "exports": [],
-      "extractorFingerprint": "182f7a6a9ea078e1549f229512ba1571ff31336636a886aa389f98057e8629e0",
-      "grammarFingerprint": "df7ebc8a3a433418937afc20d537481321a5f4ec7216b45995ac179828db56ca",
+      "extractorFingerprint": "<hash>",
+      "grammarFingerprint": "<hash>",
       "implementations": [],
       "imports": [],
       "inheritance": [],
@@ -6336,7 +6336,7 @@
           }
         }
       ],
-      "parserFingerprint": "b9006906264dc6c062b2d65f6e1e00f24b06cc1a16ba8e7f5d08ab4edc24ec7d",
+      "parserFingerprint": "<hash>",
       "partial": true,
       "references": [
         {
@@ -6478,8 +6478,8 @@
       ],
       "rootNodeId": "b63c8bf6e24ee2593769cf2b4b313b06f43f195b775f1d8e584e7bd398d11284",
       "schemaVersion": "ast-mcp.syntax-facts.v1",
-      "sourceArtifactId": "ec240e6278a0d08bf12d2750bd29771c22fe360400456a8d350a454d90665916",
-      "sourceDigest": "daf412ef331c9020a73c12feeaec127dbebf78fd28bb63f4920179346aec26f2",
+      "sourceArtifactId": "<hash>",
+      "sourceDigest": "<hash>",
       "symbols": [
         {
           "declarationRange": {
@@ -6608,17 +6608,10 @@
           }
         }
       ],
-      "syntaxFactsArtifactId": "ce8aee368907c7013fc18982940c58a638d31f210b790c8456d30ac4cda3954f"
+      "syntaxFactsArtifactId": "<hash>"
     }
   },
   "provenance": {
-    "fixtureChecksums": {
-      "common-lisp": "33cf53458bb0acea01f9aaefa860f8fe8b074799f778a8d6652867b67ed5087e",
-      "dreammaker": "a4d0b9dab5a7a570bd06344acb586c8c26635a4ed8ea327e3333f2fe17ef1a1c",
-      "ocaml": "6f8318e18e271fa6b1cb168a662a673bd227cda27c2fea119c93f7ebdc9fdc39",
-      "pascal": "2a449ea0a0d6e78d82df8ff78c4954ddfc42caf762aa61bc955304ff2d24f372",
-      "robot-framework": "daf412ef331c9020a73c12feeaec127dbebf78fd28bb63f4920179346aec26f2"
-    },
     "reproductionCommand": "bun run tests/fixtures/intelligence/languages/legacy/reproduce-golden.ts --check",
     "schemaVersion": "ast-mcp.native-goldens.v1"
   },

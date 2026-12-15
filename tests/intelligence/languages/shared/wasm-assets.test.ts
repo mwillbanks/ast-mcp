@@ -5,6 +5,9 @@ beforeEach(() => {
   createMockTime();
 });
 
+import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+
 import { Language, Parser } from "web-tree-sitter";
 
 import {
@@ -21,10 +24,18 @@ import {
 
 afterAll(closeInfraLanguageWorker);
 test("build metadata records the installed grammar and runtime providers", () => {
+  const installedVersion = (name: string) =>
+    (
+      JSON.parse(
+        readFileSync(createRequire(import.meta.url).resolve(name), "utf8"),
+      ) as { version: string }
+    ).version;
   expect(wasmProviderVersions()).toEqual({
-    "tree-sitter-wasm": "2.0.4",
-    "tree-sitter-systemverilog": "0.5.0",
-    "web-tree-sitter": "0.27.2",
+    "tree-sitter-wasm": installedVersion("tree-sitter-wasm/package.json"),
+    "tree-sitter-systemverilog": installedVersion(
+      "tree-sitter-systemverilog/package.json",
+    ),
+    "web-tree-sitter": installedVersion("web-tree-sitter/package.json"),
   });
 });
 test("all shipped WASM grammars remain loadable", async () => {

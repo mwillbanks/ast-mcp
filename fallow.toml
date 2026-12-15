@@ -5,6 +5,8 @@ entry = [
   # Packaged npm launcher and the authored release workflow input.
   "bin/ast-mcp-launch.cjs",
   "website/content/release-drafts/*.mdx",
+  # Collected by the fumadocs-mdx macro, which static analysis cannot trace.
+  "website/content/docs/**/*.mdx",
   "scripts/testing/regenerate-document-goldens.ts",
   "scripts/benchmark/shared-runtime-baseline.ts",
   # Spawned collection generation and Tailwind CLI inputs.
@@ -33,8 +35,6 @@ ignoreUnresolvedImports = [
   "./render.js",
   "./base",
   "./base.js",
-  "collections/browser",
-  "collections/server",
 ]
 
 # The Svelte fixture exercises framework parsing without installing Svelte.

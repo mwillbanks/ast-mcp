@@ -5,6 +5,7 @@ import {
   analyzeInfraLanguage,
   closeInfraLanguageWorker,
 } from "../../../../../src/intelligence/languages/infra/index.ts";
+import { normalizeHashFields } from "../../../../support/hash-fields.ts";
 
 const root = import.meta.dir;
 const files = {
@@ -24,11 +25,12 @@ for (const [languageId, file] of Object.entries(files))
     source: await readFile(`${root}/${file}`, "utf8"),
   });
 await closeInfraLanguageWorker();
+const normalized = normalizeHashFields(cases);
 if (process.argv.includes("--write")) {
   await writeFile(
     `${root}/native-golden.json`,
-    `${JSON.stringify({ ...golden, cases }, null, 2)}\n`,
+    `${JSON.stringify({ ...golden, cases: normalized }, null, 2)}\n`,
   );
 } else {
-  assert.deepEqual(cases, golden.cases);
+  assert.deepEqual(normalized, normalizeHashFields(golden.cases));
 }

@@ -32,9 +32,22 @@ export const languagePacksSchema = z.strictObject({
   scope: z.enum(["user", "project"]).optional(),
   versions: z
     .strictObject({
-      python: z.literal(packVersions.python).optional(),
-      go: z.literal(packVersions.go).optional(),
-      sql: z.literal(packVersions.sql).optional(),
+      // Well-formed version pins load; only the catalog version activates a
+      // downloaded pack (see selectedDescriptor). Stale pins from older
+      // catalogs fall back to the bundled grammar instead of failing
+      // every command that reads the config.
+      python: z
+        .string()
+        .regex(/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$/)
+        .optional(),
+      go: z
+        .string()
+        .regex(/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$/)
+        .optional(),
+      sql: z
+        .string()
+        .regex(/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$/)
+        .optional(),
     })
     .optional(),
 });

@@ -103,8 +103,15 @@ test("native Bun refresh preserves React state and reloads CSS and MDX", async (
       mdxFile,
       (await readFile(mdxFile, "utf8")) + "\nDocumentation refresh proof.\n",
     );
-    await page.goto("http://127.0.0.1:" + port + base + "docs");
-    await expect(page.getByText("Documentation refresh proof.")).toBeVisible();
+    // The dev watcher regenerates the collections version before Bun
+    // rebuilds the client bundle; re-navigating picks up the refreshed
+    // bundle once it is ready.
+    await expect(async () => {
+      await page.goto("http://127.0.0.1:" + port + base + "docs");
+      await expect(
+        page.getByText("Documentation refresh proof."),
+      ).toBeVisible();
+    }).toPass({ timeout: 10_000 });
     const added = join(fixture, "content/docs/guides/refresh-proof.mdx");
     await writeFile(
       added,

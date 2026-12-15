@@ -14,6 +14,7 @@
 - Breaking: remove source formatting (`[formatting]`, `[dependencies] dprint_binary`, and related environment overrides); patches and writes no longer auto-format, and removed keys are silently stripped at load. V1 migration deletes removed sections with a warning. Removed since NEXT_RELEASE.
 - Remove the unused direct `sharp` dependency and override. Removed since NEXT_RELEASE.
 - Preserve comments when the installer edits commented JSONC host configs. Available since NEXT_RELEASE.
+- Refresh dependencies to their latest releases: MCP SDK 2.5.0 (opt-in OpenTelemetry, off by default), refreshed ast-grep grammars, PostHog 6.9.2, fallow 3.58.0, and website fumadocs-core/ui 16.20.5 with fumadocs-mdx 16.1.2 (Macro API migration); Vale 3.31.0 and the pinned hk revision in `mise.toml` also refresh; configs pinning older grammar versions now load and fall back to bundled grammars. Available since NEXT_RELEASE.
 - Move hooks and lint/check steps to hk: changed-file PR checks (`bun test --changed`, `fallow audit --changed-since`), Vale prose rules, conventional-commit and merge-conflict builtins, and no-LLM NVIDIA SkillEvaluator Tier 1 PR checks. Available since NEXT_RELEASE.
 
 ## 0.9.3

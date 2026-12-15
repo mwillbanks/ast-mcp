@@ -251,6 +251,20 @@ test("compares project language pack policy independently of checkout directory"
   ).rejects.toThrow("conflicting ast-mcp policies");
 });
 
+test("accepts stale language pack version pins without failing config load", async () => {
+  const root = await project("ast-mcp-config-pack-stale-");
+  await writeFile(
+    path.join(root, "ast-mcp.toml"),
+    'version = 2\n[language_packs]\nscope = "user"\n[language_packs.versions]\ngo = "0.0.0-stale"\n',
+  );
+  const config = await resolveConfig({
+    cwd: root,
+    env: {},
+    requestPaths: [path.join(root, "example.ts")],
+  });
+  expect(config.languagePacks?.versions.go).toBe("0.0.0-stale");
+});
+
 test("validates and resolves intelligence placement, retrieval, and generation", async () => {
   const root = await project("ast-mcp-config-intelligence-");
   await writeFile(
