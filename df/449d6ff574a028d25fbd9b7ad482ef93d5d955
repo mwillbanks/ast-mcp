@@ -1,0 +1,18 @@
+scripts/release/create-release-pr.ts
+  h_0d88d2d82561a7 9-12,120,125-129
+scripts/release/dispatch-release-ci.ts
+  h_0d88d2d82561a7 67-70,76,93,97-104
+tests/tooling/create-release-pr.test.ts
+  h_0d88d2d82561a7 33-36,119-125
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "df449d6ff574a028d25fbd9b7ad482ef93d5d955",
+  "prompts": {},
+  "humans": {
+    "h_0d88d2d82561a7": {
+      "author": "Mike Willbanks <me@mike.engineer>"
+    }
+  }
+}
