@@ -7,6 +7,7 @@ import { $ } from "bun";
 
 import { discoverTestFiles } from "../../scripts/testing/test-shard.ts";
 type Step = {
+  id?: string;
   name?: string;
   uses?: string;
   run?: string;
@@ -1053,7 +1054,6 @@ describe("release workflow contracts", () => {
         .map(([name]) => name),
     ).toEqual(["dispatch-ci", "publish-notes"]);
     expect(job(release, "dispatch-ci").permissions).toEqual({
-      contents: "write",
       "pull-requests": "read",
       actions: "write",
     });
@@ -1068,14 +1068,20 @@ describe("release workflow contracts", () => {
     const actions = steps.filter((step) =>
       step.uses?.startsWith("googleapis/release-please-action@"),
     );
-    expect(actions).toHaveLength(2);
+    expect(actions).toHaveLength(1);
     expect(actions[0]?.with?.["skip-github-pull-request"]).toBe(true);
-    expect(actions[1]?.with?.["skip-github-release"]).toBe(true);
-    expect(actions[1]?.if).toContain(
+    const generate = steps.find(
+      (step) => step.run === "bun scripts/release/create-release-pr.ts",
+    );
+    expect(generate?.id).toBe("release-pr");
+    expect(generate?.if).toContain(
       "steps.candidate.outputs.release_created != 'true'",
     );
-    expect(actions[1]?.if).toContain(
+    expect(generate?.if).toContain(
       "steps.candidate.outputs.pending_draft != 'true'",
+    );
+    expect(generate?.env?.RELEASE_PLEASE_TOKEN).toBe(
+      "${{ secrets.RELEASE_PLEASE_TOKEN }}",
     );
     expect(job(release, "release").outputs?.prs_created).toContain(
       "steps.release-pr.outputs.prs_created",
@@ -1131,11 +1137,9 @@ describe("release workflow contracts", () => {
     const checkout = steps.findIndex((s) =>
       s.uses?.startsWith("actions/checkout@"),
     );
-    const install = steps.findIndex((s) => s.run === "bun ci");
     const normalize = steps.indexOf(dispatch!);
     expect(checkout).toBeGreaterThanOrEqual(0);
-    expect(install).toBeGreaterThan(checkout);
-    expect(normalize).toBeGreaterThan(install);
+    expect(normalize).toBeGreaterThan(checkout);
     expect(steps[checkout]?.with?.["persist-credentials"]).toBe(false);
     expect(steps[checkout]?.with?.ref).toBeUndefined();
     expect(steps.some((s) => /git push|git checkout/.test(s.run ?? ""))).toBe(

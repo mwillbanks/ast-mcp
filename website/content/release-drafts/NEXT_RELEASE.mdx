@@ -44,3 +44,7 @@ Hooks and lint/check steps now run through hk, pinned in `mise.toml`. Pre-commit
 Runtime and website dependencies move to their latest releases. The MCP SDK 2.5.0 adds opt-in OpenTelemetry, custom logging, and experimental extensions. This server does not enable OpenTelemetry, so telemetry stays off. Tool-result negotiation keeps its current behavior.
 
 The docs site moves to the fumadocs-mdx 16 Macro API. Collections now live in `src/lib/collections.ts` and compile through the Bun plugin at import time. Vale 3.31.0 and the pinned hk revision in `mise.toml` also refresh. Existing configs that pin older grammar versions now load and fall back to bundled grammars instead of failing validation. Available since NEXT_RELEASE.
+
+## Release automation
+
+The release PR now generates through a release-please plugin that stamps the changelog and versioned notes page during PR generation. The candidate rebuilds from the latest main on every push, so later merges no longer conflict with stamp commits. Available since NEXT_RELEASE.
