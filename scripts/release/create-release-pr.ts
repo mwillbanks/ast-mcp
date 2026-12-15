@@ -33,7 +33,6 @@ export const emptyReleaseDraft = [
 ].join("\n");
 
 const docsPrefixes = ["website/content/docs/", "docs/"];
-const docsExtensions = ["mdx", "md", "json", "yaml", "yml", "toml"];
 
 function withFreshNextReleaseSection(content: string): string {
   const title = /^# [^\n]*\n/.exec(content);
@@ -50,23 +49,22 @@ export function astMcpReleaseNotes(): PluginBuilder {
           const version = pullRequest.version.toString();
           const files = new Map<string, string>();
           files.set(releaseManifest, JSON.stringify({ ".": version }));
-          const candidatePaths = new Set([
-            releaseChangelog,
-            releaseDraft,
-            "README.md",
-          ]);
-          for (const extension of docsExtensions) {
+          const enumerate = async (): Promise<Set<string>> => {
+            const paths = new Set([
+              releaseChangelog,
+              releaseDraft,
+              "README.md",
+            ]);
             for (const prefix of docsPrefixes) {
-              const found = await github.findFilesByExtension(
-                extension,
-                prefix,
-              );
+              const found = await github.findFilesByGlob("**/*", prefix);
               for (const relativePath of found) {
                 const filePath = prefix + relativePath;
-                if (isReleaseInput(filePath)) candidatePaths.add(filePath);
+                if (isReleaseInput(filePath)) paths.add(filePath);
               }
             }
-          }
+            return paths;
+          };
+          const candidatePaths = await enumerate();
           for (const filePath of candidatePaths) {
             try {
               const { parsedContent } = await github.getFileContentsOnBranch(
@@ -84,6 +82,15 @@ export function astMcpReleaseNotes(): PluginBuilder {
             files,
             formatReleaseChangelog,
           );
+          const rechecked = await enumerate();
+          if (
+            rechecked.size !== candidatePaths.size ||
+            [...rechecked].some((filePath) => !candidatePaths.has(filePath))
+          ) {
+            throw new Error(
+              "Release base changed during generation; retry the release workflow",
+            );
+          }
           const guarded = (
             filePath: string,
             previous: string | undefined,

@@ -32,16 +32,19 @@ const files = new Map([
   ],
 ]);
 
-function fakeGithub(source: ReadonlyMap<string, string> = files) {
+function fakeGithub(
+  source: ReadonlyMap<string, string> = files,
+  growOnSecondEnumerate = false,
+) {
+  let globCalls = 0;
   return {
-    async findFilesByExtension(extension: string, prefix?: string) {
-      return [...source.keys()]
-        .filter(
-          (path) =>
-            path.endsWith("." + extension) &&
-            (!prefix || path.startsWith(prefix)),
-        )
+    async findFilesByGlob(_glob: string, prefix?: string) {
+      globCalls++;
+      const found = [...source.keys()]
+        .filter((path) => !prefix || path.startsWith(prefix))
         .map((path) => (prefix ? path.slice(prefix.length) : path));
+      if (growOnSecondEnumerate && globCalls === 3) found.push("new.md");
+      return found;
     },
     async getFileContentsOnBranch(path: string) {
       const parsedContent = source.get(path);
@@ -155,6 +158,23 @@ describe("release PR plugin", () => {
         typeof plugin.run
       >[0]),
     ).rejects.toThrow("missing: README.md");
+  });
+  test("rejects when the base gains a release input during generation", async () => {
+    const plugin = astMcpReleaseNotes()({
+      github: fakeGithub(files, true) as never,
+      targetBranch: "main",
+      repositoryConfig: {} as never,
+      logger: undefined as never,
+    } as never);
+    const pullRequest = {
+      version: { toString: () => "0.10.0" },
+      updates: [] as Array<{ path: string }>,
+    };
+    await expect(
+      plugin.run([{ path: ".", pullRequest }] as unknown as Parameters<
+        typeof plugin.run
+      >[0]),
+    ).rejects.toThrow("Release base changed during generation");
   });
   test("createReleasePullRequests requires repository credentials", async () => {
     await expect(createReleasePullRequests({})).rejects.toThrow(
