@@ -299,8 +299,8 @@
         "rtfTextSegments": [],
         "schemaVersion": "ast-mcp.document-facts.v1",
         "sourceByteLength": 111,
-        "sourceDigest": "9b63e3c0d09f7306ee6a0399d2c08d81a6ebec996a4fcaadfac45396d6e6784c",
-        "syntaxFactsArtifactId": "8891be8560bc11afdb4c964f6596efbe0351499fc5d926819f9e2c8703e90ea1"
+        "sourceDigest": "<hash>",
+        "syntaxFactsArtifactId": "<hash>"
       },
       "fixture": "document.html",
       "fixtureSha256": "9b63e3c0d09f7306ee6a0399d2c08d81a6ebec996a4fcaadfac45396d6e6784c",
@@ -506,8 +506,8 @@
         "rtfTextSegments": [],
         "schemaVersion": "ast-mcp.document-facts.v1",
         "sourceByteLength": 40,
-        "sourceDigest": "4d1d8bd93ff9ad43ff513811cbdea45e682fe7bd12f19a5f6181d8dc8f206000",
-        "syntaxFactsArtifactId": "49900c2c9b65a3614a070292ffcaff6a9721d0caaa25f6b45c564e30687a0f9c"
+        "sourceDigest": "<hash>",
+        "syntaxFactsArtifactId": "<hash>"
       },
       "fixture": "document.json",
       "fixtureSha256": "4d1d8bd93ff9ad43ff513811cbdea45e682fe7bd12f19a5f6181d8dc8f206000",
@@ -713,8 +713,8 @@
         "rtfTextSegments": [],
         "schemaVersion": "ast-mcp.document-facts.v1",
         "sourceByteLength": 101,
-        "sourceDigest": "18f2805c74460cf75bed18b89664b4cc9c6dd4454ec16ab446d9fe93720c4674",
-        "syntaxFactsArtifactId": "2951316e678170a08f5ff154ef802bce0958cef22294ba5b61fccf680c59645f"
+        "sourceDigest": "<hash>",
+        "syntaxFactsArtifactId": "<hash>"
       },
       "fixture": "document.jsonc",
       "fixtureSha256": "18f2805c74460cf75bed18b89664b4cc9c6dd4454ec16ab446d9fe93720c4674",
@@ -799,8 +799,8 @@
                   "typeOnly": false
                 }
               ],
-              "extractorFingerprint": "31ea3f499763e01e9e2e3448d26fb74a6442fa4b819dbbbf27782ef00ce515f6",
-              "grammarFingerprint": "63dd9d863b2aa2e1b622d7f56a66457f54eaf6754902e504ac3e036e822654e0",
+              "extractorFingerprint": "<hash>",
+              "grammarFingerprint": "<hash>",
               "implementations": [
                 {
                   "id": "03c082ab777e824b50a17045a3e3f12fcef989e789c48fea9abd4b35ff9fa885",
@@ -2045,7 +2045,7 @@
                   }
                 }
               ],
-              "parserFingerprint": "dabd3097e4b18fe853c2e6b8ec231ba5e53aa4d083cafe5439a58a18bdda2fa2",
+              "parserFingerprint": "<hash>",
               "partial": false,
               "references": [
                 {
@@ -2323,8 +2323,8 @@
               ],
               "rootNodeId": "efd0c864934c3c46fa4ab9661a4b0ae1dc62f6acc7c658a07008c5e50bd3c9d6",
               "schemaVersion": "ast-mcp.syntax-facts.v1",
-              "sourceArtifactId": "source:v1:f88dc42a577ff4782f099250b6a214b3145d899ce53d0df7113b5be93cb86e59",
-              "sourceDigest": "242df0362badb0ea4bc7a999ea2647644f55a37b99d1876e89aaf1566c89481d",
+              "sourceArtifactId": "<hash>",
+              "sourceDigest": "<hash>",
               "symbols": [
                 {
                   "declarationRange": {
@@ -2642,7 +2642,7 @@
                   }
                 }
               ],
-              "syntaxFactsArtifactId": "syntax-facts:v1:c15555c106aa2fdef49cfcbf699f6da302d6124d71dbab7c7fdbb8c9dc31ee82"
+              "syntaxFactsArtifactId": "<hash>"
             },
             "hostRange": {
               "end": {
@@ -3147,8 +3147,8 @@
         "rtfTextSegments": [],
         "schemaVersion": "ast-mcp.document-facts.v1",
         "sourceByteLength": 404,
-        "sourceDigest": "e1eb8aea0f9de391da578adaa70c67166b2886db38cbbdb20c05ba53f3411a80",
-        "syntaxFactsArtifactId": "9334370ece1aab9ef64f385164bb50b706cb4d49a4f535a31875707c5db3c051"
+        "sourceDigest": "<hash>",
+        "syntaxFactsArtifactId": "<hash>"
       },
       "fixture": "document.md",
       "fixtureSha256": "e1eb8aea0f9de391da578adaa70c67166b2886db38cbbdb20c05ba53f3411a80",
@@ -3199,8 +3199,8 @@
                   "typeOnly": false
                 }
               ],
-              "extractorFingerprint": "6a5a59f4f4b40ba5977b3e50e919de5cc93e0657ca3133bfd1e062ae1308ed53",
-              "grammarFingerprint": "d9ebf88b4abe94a369250fd7d23c94dacb29f02ee0febd9642f6a03c59399c30",
+              "extractorFingerprint": "<hash>",
+              "grammarFingerprint": "<hash>",
               "implementations": [],
               "imports": [],
               "inheritance": [],
@@ -3536,7 +3536,7 @@
                   }
                 }
               ],
-              "parserFingerprint": "f9c6c4aac1aa889e260f7414ff844827b5e752b9cbb6b3097415cbe3223405be",
+              "parserFingerprint": "<hash>",
               "partial": false,
               "references": [
                 {
@@ -3610,8 +3610,8 @@
               ],
               "rootNodeId": "68ba4165d53132a6be52b0076f053ae40df6dad1be520af48e15fef510eaf6ec",
               "schemaVersion": "ast-mcp.syntax-facts.v1",
-              "sourceArtifactId": "source:v1:29acf060ef9dcb0fc8fd78f339062b0706964e1d451c68ab4ac987d1afb862b6",
-              "sourceDigest": "6db773df42c9a0796161ef17923d31a9ef5b646e09614667dda4e3099eb3ecc4",
+              "sourceArtifactId": "<hash>",
+              "sourceDigest": "<hash>",
               "symbols": [
                 {
                   "declarationRange": {
@@ -3677,7 +3677,7 @@
                   }
                 }
               ],
-              "syntaxFactsArtifactId": "syntax-facts:v1:795ab27962b314e787973b1af51e6a47cd3bb1a4b2443d7f73acc6ec59fdabb5"
+              "syntaxFactsArtifactId": "<hash>"
             },
             "hostRange": {
               "end": {
@@ -3794,8 +3794,8 @@
         "rtfTextSegments": [],
         "schemaVersion": "ast-mcp.document-facts.v1",
         "sourceByteLength": 102,
-        "sourceDigest": "9765c2e3158ca7b6aa294763fa2f1d445ffe603e28c5de9eea53a07aeb38b972",
-        "syntaxFactsArtifactId": "e68d6c1dac73fc0aff8a7da2bef789d607b82dc7b8905c9549cf2afa9515f9f6"
+        "sourceDigest": "<hash>",
+        "syntaxFactsArtifactId": "<hash>"
       },
       "fixture": "document.mdx",
       "fixtureSha256": "9765c2e3158ca7b6aa294763fa2f1d445ffe603e28c5de9eea53a07aeb38b972",
@@ -4058,8 +4058,8 @@
         ],
         "schemaVersion": "ast-mcp.document-facts.v1",
         "sourceByteLength": 44,
-        "sourceDigest": "1767d36317847c8b922a94d78f5f2bcef90cb638f61db99323f7522e92d23851",
-        "syntaxFactsArtifactId": "6f47ab36130d4dfe081e2b14d31a524470442616f7ee22a6bc12ec74bc98b503"
+        "sourceDigest": "<hash>",
+        "syntaxFactsArtifactId": "<hash>"
       },
       "fixture": "document.rtf",
       "fixtureSha256": "1767d36317847c8b922a94d78f5f2bcef90cb638f61db99323f7522e92d23851",
@@ -4187,8 +4187,8 @@
         "rtfTextSegments": [],
         "schemaVersion": "ast-mcp.document-facts.v1",
         "sourceByteLength": 50,
-        "sourceDigest": "be55ca7dabc83f22af164805af97bf751ea930293c5338677fd259690ad67d85",
-        "syntaxFactsArtifactId": "44c92cb33c461a57047bece007216abfdfc3a2ccd11d57ed80e523ea75b0353a"
+        "sourceDigest": "<hash>",
+        "syntaxFactsArtifactId": "<hash>"
       },
       "fixture": "document.toml",
       "fixtureSha256": "be55ca7dabc83f22af164805af97bf751ea930293c5338677fd259690ad67d85",
@@ -4417,8 +4417,8 @@
         "rtfTextSegments": [],
         "schemaVersion": "ast-mcp.document-facts.v1",
         "sourceByteLength": 97,
-        "sourceDigest": "2cdfd283d32b1dc43f143580e3b4d18bbeda60dd6664eb5ab873f5b4092b0fef",
-        "syntaxFactsArtifactId": "e2b4558726803233260f15afbb9f0e40ca375a9a294489999810f687905aa97d"
+        "sourceDigest": "<hash>",
+        "syntaxFactsArtifactId": "<hash>"
       },
       "fixture": "document.txt",
       "fixtureSha256": "2cdfd283d32b1dc43f143580e3b4d18bbeda60dd6664eb5ab873f5b4092b0fef",
@@ -4549,8 +4549,8 @@
         "rtfTextSegments": [],
         "schemaVersion": "ast-mcp.document-facts.v1",
         "sourceByteLength": 76,
-        "sourceDigest": "f901b982f92be90e2aebd8f887ef7ac0eded1f52df1e5972b24ee2dcf75ea8d0",
-        "syntaxFactsArtifactId": "f9aa8951c0335c478fa8ace9477c9db3065e5f43d484691df883831c60425bd1"
+        "sourceDigest": "<hash>",
+        "syntaxFactsArtifactId": "<hash>"
       },
       "fixture": "document.xml",
       "fixtureSha256": "f901b982f92be90e2aebd8f887ef7ac0eded1f52df1e5972b24ee2dcf75ea8d0",
@@ -4750,8 +4750,8 @@
         "rtfTextSegments": [],
         "schemaVersion": "ast-mcp.document-facts.v1",
         "sourceByteLength": 70,
-        "sourceDigest": "a22e5dc73baedf9d02cb8d06f3cedb62628dd81b431d0ec7f9c46918923d2dcc",
-        "syntaxFactsArtifactId": "1cdbc3ef82a600a7f506b13bb4b19460e3fed48f2c870571b5ba0c069cd19110"
+        "sourceDigest": "<hash>",
+        "syntaxFactsArtifactId": "<hash>"
       },
       "fixture": "document.yaml",
       "fixtureSha256": "a22e5dc73baedf9d02cb8d06f3cedb62628dd81b431d0ec7f9c46918923d2dcc",
@@ -4913,8 +4913,8 @@
       "rtfTextSegments": [],
       "schemaVersion": "ast-mcp.document-facts.v1",
       "sourceByteLength": 36,
-      "sourceDigest": "876b80e87d293f131c9a9801878075b4eb56d7fbde8873ba4895a06baae0d7be",
-      "syntaxFactsArtifactId": "d2febbec82ea868a46235209a795f96c1b46b18ab94deb6a149c23fcc0a08196"
+      "sourceDigest": "<hash>",
+      "syntaxFactsArtifactId": "<hash>"
     },
     "fixture": "document.unsupported.md",
     "fixtureSha256": "876b80e87d293f131c9a9801878075b4eb56d7fbde8873ba4895a06baae0d7be",

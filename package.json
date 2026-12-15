@@ -127,7 +127,9 @@
     "templates:sync": "bun run scripts/validation/check-template-drift.ts --write",
     "test": "bun test --dots --bail --max-concurrency=1 --timeout=30000",
     "test:coverage": "bun run test --coverage",
-    "tools:check": "bun run scripts/validation/verify-tools.ts && bun run tools:reference",
+    "packs:check": "bun run scripts/validation/check-language-pack-catalog.ts",
+    "packs:sync": "bun run scripts/validation/check-language-pack-catalog.ts --write",
+    "tools:check": "bun run scripts/validation/verify-tools.ts && bun run tools:reference && bun run packs:check",
     "tools:reference": "bun run scripts/validation/check-tool-reference.ts",
     "typecheck": "bun check --no-script",
     "boundaries:check": "bun run scripts/validation/check-runtime-imports.ts"

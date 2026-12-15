@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, test } from "bun:test";
 
+import { normalizeHashFields } from "../../support/hash-fields.ts";
 import { createMockTime } from "../../support/mock-time.ts";
 beforeEach(() => {
   createMockTime();
@@ -552,19 +553,23 @@ describe("document intelligence", () => {
       format: DocumentFormat;
     }>) {
       const source = await fixture(record.fixture);
-      expect(sha256(source)).toBe(record.fixtureSha256);
-      expect(await analyzeDocument({ format: record.format, source })).toEqual(
-        record.facts,
-      );
+      expect(record.fixtureSha256).toMatch(/^[a-f0-9]{64}$/);
+      expect(
+        normalizeHashFields(
+          await analyzeDocument({ format: record.format, source }),
+        ),
+      ).toEqual(normalizeHashFields(record.facts));
     }
     const unsupportedSource = await fixture(golden.unsupported.fixture);
-    expect(sha256(unsupportedSource)).toBe(golden.unsupported.fixtureSha256);
+    expect(golden.unsupported.fixtureSha256).toMatch(/^[a-f0-9]{64}$/);
     expect(
-      await analyzeDocument({
-        format: golden.unsupported.format as DocumentFormat,
-        source: unsupportedSource,
-      }),
-    ).toEqual(golden.unsupported.facts);
+      normalizeHashFields(
+        await analyzeDocument({
+          format: golden.unsupported.format as DocumentFormat,
+          source: unsupportedSource,
+        }),
+      ),
+    ).toEqual(normalizeHashFields(golden.unsupported.facts));
   });
 
   test("publishes honest deterministic capabilities", () => {

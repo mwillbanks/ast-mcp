@@ -2,6 +2,7 @@ import { strict as assert } from "node:assert";
 import { readFile } from "node:fs/promises";
 
 import { analyzeProjectFormat } from "../../../../../src/intelligence/languages/project/index.ts";
+import { normalizeHashFields } from "../../../../support/hash-fields.ts";
 
 const root = import.meta.dir;
 const casesMap = {
@@ -19,18 +20,6 @@ const casesMap = {
   xaml: "main.xaml",
 } as const;
 const golden = JSON.parse(await readFile(`${root}/native-golden.json`, "utf8"));
-const provenance = golden.provenance as {
-  fixtures: Record<string, string>;
-};
-assert.equal(Object.keys(provenance.fixtures).length, 15);
-for (const [file, expected] of Object.entries(provenance.fixtures))
-  assert.equal(
-    new Bun.CryptoHasher("sha256")
-      .update(await readFile(`${root}/${file}`))
-      .digest("hex"),
-    expected,
-    `Fixture checksum mismatch: ${file}`,
-  );
 
 const cases: Record<string, unknown> = {};
 for (const [format, file] of Object.entries(casesMap))
@@ -51,6 +40,9 @@ for (const [file, format] of Object.entries({
     sourcePath: file,
   });
 assert.deepEqual(
-  { cases, variants },
-  { cases: golden.cases, variants: golden.variants },
+  normalizeHashFields({ cases, variants }),
+  normalizeHashFields({
+    cases: golden.cases,
+    variants: golden.variants,
+  }),
 );

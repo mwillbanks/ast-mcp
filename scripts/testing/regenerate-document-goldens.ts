@@ -8,6 +8,7 @@ import {
   documentCapabilities,
 } from "../../src/intelligence/documents/index.ts";
 import { sha256 } from "../../src/intelligence/parser/index.ts";
+import { normalizeHashFields } from "../../tests/support/hash-fields.ts";
 
 type GoldenRecord = {
   facts: DocumentFacts;
@@ -37,7 +38,9 @@ const current = (await Bun.file(goldenPath).json()) as DocumentGoldens;
 async function regenerate(record: GoldenRecord): Promise<GoldenRecord> {
   const source = await Bun.file(join(root, record.fixture)).text();
   return {
-    facts: await analyzeDocument({ format: record.format, source }),
+    facts: normalizeHashFields(
+      await analyzeDocument({ format: record.format, source }),
+    ),
     fixture: record.fixture,
     fixtureSha256: sha256(source),
     format: record.format,

@@ -21,7 +21,10 @@ import {
 } from "../../src/config/language-packs.ts";
 import { pinnedGrammarRegistration } from "../../src/intelligence/parser/index.ts";
 import * as packArchive from "../../src/language-packs/archive.ts";
-import { nativePackDescriptor } from "../../src/language-packs/catalog.ts";
+import {
+  nativePackDescriptor,
+  packVersions,
+} from "../../src/language-packs/catalog.ts";
 import {
   activeNativePack,
   installNativeLanguagePack,
@@ -133,7 +136,9 @@ test("language pack store and first-use download require the host's grants", asy
     const { config, checkout, options, root } = fixture;
     await writeFile(
       config,
-      'version = 2\n[language_packs]\nscope = "project"\n[language_packs.versions]\ngo = "0.0.6"\n',
+      'version = 2\n[language_packs]\nscope = "project"\n[language_packs.versions]\ngo = "' +
+        packVersions.go +
+        '"\n',
     );
     const denied = await resolveConfig(options);
     expect(denied.languagePacks).toMatchObject({
@@ -153,7 +158,7 @@ test("language pack store and first-use download require the host's grants", asy
     expect(allowed.languagePacks).toMatchObject({
       scope: "project",
       allowFirstUse: true,
-      versions: { go: "0.0.6" },
+      versions: { go: packVersions.go },
     });
     expect(languagePackStore(allowed)).toBe(
       path.join(checkout, ".ast-mcp", "language-packs"),
