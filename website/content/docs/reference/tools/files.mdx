@@ -123,7 +123,7 @@ Deletes 1–50 files after one reference inventory per root and removes only aut
 
 Batches streaming whole-file SHA-256 calculations without loading file contents into memory. Use this for fresh patch hashes, including AST-capable files. Accepts up to 50 paths.
 
-**Choose this tool:** Obtain a fresh whole-file hash when you have not just read the file. After a `file_read`, reuse the `sha256` it returns directly as `expectedSha256` instead of making a separate `file_hash` call; the server re-hashes and enforces any supplied hash at mutation time. Available since NEXT_RELEASE.
+**Choose this tool:** Obtain a fresh whole-file hash when you have not just read the file. After a `file_read`, reuse the `sha256` it returns directly as `expectedSha256` instead of making a separate `file_hash` call; the server re-hashes and enforces any supplied hash at mutation time. Available since 0.10.0.
 
 **Side effects:** Streams file bytes without returning their contents.
 
@@ -183,7 +183,7 @@ Patches multiple files in one declared files batch. Each value contains a patchS
 
 ## file_read
 
-Reads files using an agent-selected auto, ast, or text mode. AST mode returns a source map/requested symbols or RFC 6901-selected structured-document values; text mode returns a bounded slice. Each result includes a streaming whole-file SHA-256; capabilities are included only when `includeCapabilities` is true. Text slices default to lines [0, 100] and are capped at 1000 lines and 1048576 bytes. Returns one settled outcome per request in request order (`{status:'fulfilled',value}` or `{status:'rejected',error:{message,code?,suggestedNextCall?}}`): one bad file never loses sibling reads, while abort rejects the whole call. Available since NEXT_RELEASE.
+Reads files using an agent-selected auto, ast, or text mode. AST mode returns a source map/requested symbols or RFC 6901-selected structured-document values; text mode returns a bounded slice. Each result includes a streaming whole-file SHA-256; capabilities are included only when `includeCapabilities` is true. Text slices default to lines [0, 100] and are capped at 1000 lines and 1048576 bytes. Returns one settled outcome per request in request order (`{status:'fulfilled',value}` or `{status:'rejected',error:{message,code?,suggestedNextCall?}}`): one bad file never loses sibling reads, while abort rejects the whole call. Available since 0.10.0.
 
 **Choose this tool:** Read bounded source slices, selected symbols, or structured values before editing. Set `includeCapabilities: true` only when you need file capabilities on the result; the default lean result is content, `sha256`, size, lines, and truncation flags. For a large file, use `match` to return only the matching lines (plus `contextLines` around each match) instead of paging blind slices; `match` cannot be combined with `selectors` or `symbols`.
 
