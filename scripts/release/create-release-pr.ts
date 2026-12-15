@@ -6,7 +6,10 @@ import {
 } from "release-please";
 import { ManifestPlugin } from "release-please/build/src/plugin.js";
 
-import { formatReleaseChangelog } from "./dispatch-release-ci.ts";
+import {
+  formatReleaseChangelog,
+  formatReleaseFile,
+} from "./dispatch-release-ci.ts";
 import {
   isReleaseInput,
   prepareReleaseContent,
@@ -114,12 +117,16 @@ export function astMcpReleaseNotes(): PluginBuilder {
             const stamped =
               filePath === releaseChangelog
                 ? withFreshNextReleaseSection(content)
-                : content;
+                : await formatReleaseFile(filePath, content);
             updates.push(guarded(filePath, files.get(filePath), stamped));
           }
           for (const filePath of changes.deletions) {
             updates.push(
-              guarded(filePath, files.get(filePath), emptyReleaseDraft),
+              guarded(
+                filePath,
+                files.get(filePath),
+                await formatReleaseFile(filePath, emptyReleaseDraft),
+              ),
             );
           }
           pullRequest.updates.push(...updates);
