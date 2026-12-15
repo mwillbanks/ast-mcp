@@ -3,6 +3,12 @@
  * values that change with dependency and grammar upgrades. Golden
  * comparisons normalize them on both sides and assert behavior instead;
  * tests assert their shape separately where it matters.
+ *
+ * Identity fields (id, parentId, resolvedSymbolId, ...) are deliberately
+ * not normalized: they are content-derived (source digest, kind, ranges)
+ * and stable across dependency upgrades, so exact comparison keeps
+ * structural and referential assertions meaningful. Only provider-derived
+ * fingerprints and artifact IDs change with grammar/provider versions.
  */
 const hashKeyPattern = /(?:Fingerprint|ArtifactId|Digest|Checksum|sha256)$/i;
 

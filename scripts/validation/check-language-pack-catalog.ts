@@ -82,6 +82,22 @@ const manifest: Record<string, ManifestEntry> = Object.fromEntries(
     if (!descriptor)
       throw new Error("No current catalog descriptor for " + language);
     const locked = lockedPackage("@ast-grep/lang-" + language);
+    const installed = JSON.parse(
+      readFileSync(
+        join(root, "node_modules/@ast-grep/lang-" + language + "/package.json"),
+        "utf8",
+      ),
+    ) as { version: string };
+    if (installed.version !== locked.version)
+      throw new Error(
+        "Installed @ast-grep/lang-" +
+          language +
+          " is " +
+          installed.version +
+          ", bun.lock resolves " +
+          locked.version +
+          "; run bun install first",
+      );
     return [
       language,
       {
