@@ -122,9 +122,11 @@ export function astMcpReleaseNotes(): PluginBuilder {
     })(github, targetBranch, repositoryConfig, logger);
 }
 
-if (import.meta.main) {
-  const [owner, repo] = process.env.GITHUB_REPOSITORY?.split("/") ?? [];
-  const token = process.env.RELEASE_PLEASE_TOKEN ?? process.env.GH_TOKEN;
+export async function createReleasePullRequests(
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<void> {
+  const [owner, repo] = env.GITHUB_REPOSITORY?.split("/") ?? [];
+  const token = env.RELEASE_PLEASE_TOKEN ?? env.GH_TOKEN;
   if (!owner || !repo || !token) {
     throw new Error("Set GITHUB_REPOSITORY and RELEASE_PLEASE_TOKEN");
   }
@@ -148,9 +150,9 @@ if (import.meta.main) {
   const releasePrs = pullRequests.filter((pullRequest) =>
     pullRequest.headBranchName.startsWith("release-please--"),
   );
-  if (process.env.GITHUB_OUTPUT) {
+  if (env.GITHUB_OUTPUT) {
     await Bun.write(
-      process.env.GITHUB_OUTPUT,
+      env.GITHUB_OUTPUT,
       "prs_created=" +
         String(releasePrs.length > 0) +
         "\n" +
@@ -162,3 +164,5 @@ if (import.meta.main) {
     );
   }
 }
+
+if (import.meta.main) await createReleasePullRequests();

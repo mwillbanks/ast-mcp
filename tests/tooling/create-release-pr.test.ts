@@ -1,7 +1,13 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
+import { rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import { GitHub, Manifest } from "release-please";
 
 import {
   astMcpReleaseNotes,
+  createReleasePullRequests,
   emptyReleaseDraft,
 } from "../../scripts/release/create-release-pr.ts";
 import {
@@ -26,10 +32,10 @@ const files = new Map([
   ],
 ]);
 
-function fakeGithub() {
+function fakeGithub(source: ReadonlyMap<string, string> = files) {
   return {
     async findFilesByExtension(extension: string, prefix?: string) {
-      return [...files.keys()]
+      return [...source.keys()]
         .filter(
           (path) =>
             path.endsWith("." + extension) &&
@@ -38,7 +44,7 @@ function fakeGithub() {
         .map((path) => (prefix ? path.slice(prefix.length) : path));
     },
     async getFileContentsOnBranch(path: string) {
-      const parsedContent = files.get(path);
+      const parsedContent = source.get(path);
       if (parsedContent === undefined) throw new Error("missing: " + path);
       return { parsedContent };
     },
@@ -106,5 +112,91 @@ describe("release PR plugin", () => {
     expect(() => changelog.updater.updateContent("concurrent edit")).toThrow(
       "changed during generation",
     );
+  });
+  test("tolerates an absent draft on an already stamped candidate", async () => {
+    const stamped = new Map<string, string>([
+      [releaseChangelog, "# Changelog\n\n## 0.10.0\n\n- entry\n"],
+      [releasePage("0.10.0"), "---\ntitle: 0.10.0\n---\n\nNotes.\n"],
+      ["README.md", "Available since 0.10.0.\n"],
+    ]);
+    const plugin = astMcpReleaseNotes()({
+      github: fakeGithub(stamped) as never,
+      targetBranch: "main",
+      repositoryConfig: {} as never,
+      logger: undefined as never,
+    } as never);
+    const pullRequest = {
+      version: { toString: () => "0.10.0" },
+      updates: [] as Array<{ path: string }>,
+    };
+    await plugin.run([{ path: ".", pullRequest }] as unknown as Parameters<
+      typeof plugin.run
+    >[0]);
+    expect(pullRequest.updates.map((update) => update.path)).not.toContain(
+      releaseDraft,
+    );
+  });
+
+  test("propagates missing non-draft files", async () => {
+    const incomplete = new Map(files);
+    incomplete.delete("README.md");
+    const plugin = astMcpReleaseNotes()({
+      github: fakeGithub(incomplete) as never,
+      targetBranch: "main",
+      repositoryConfig: {} as never,
+      logger: undefined as never,
+    } as never);
+    const pullRequest = {
+      version: { toString: () => "0.10.0" },
+      updates: [] as Array<{ path: string }>,
+    };
+    await expect(
+      plugin.run([{ path: ".", pullRequest }] as unknown as Parameters<
+        typeof plugin.run
+      >[0]),
+    ).rejects.toThrow("missing: README.md");
+  });
+  test("createReleasePullRequests requires repository credentials", async () => {
+    await expect(createReleasePullRequests({})).rejects.toThrow(
+      "Set GITHUB_REPOSITORY and RELEASE_PLEASE_TOKEN",
+    );
+  });
+
+  test("createReleasePullRequests writes release PR outputs", async () => {
+    const create = spyOn(GitHub, "create").mockResolvedValue({
+      repository: { defaultBranch: "main" },
+    } as never);
+    const fromManifest = spyOn(Manifest, "fromManifest").mockResolvedValue({
+      createPullRequests: async () => [
+        {
+          headBranchName: "release-please--branches--main--components--ast-mcp",
+          number: 99,
+        },
+        undefined,
+        { headBranchName: "other-branch", number: 7 },
+      ],
+    } as never);
+    const output = join(
+      tmpdir(),
+      "ast-mcp-create-release-pr-" + process.pid + ".out",
+    );
+    try {
+      await createReleasePullRequests({
+        GITHUB_REPOSITORY: "mwillbanks/ast-mcp",
+        RELEASE_PLEASE_TOKEN: "token",
+        GITHUB_OUTPUT: output,
+      });
+      expect(await Bun.file(output).text()).toBe(
+        'prs_created=true\nprs=[{"number":99}]\n',
+      );
+      await createReleasePullRequests({
+        GITHUB_REPOSITORY: "mwillbanks/ast-mcp",
+        RELEASE_PLEASE_TOKEN: "token",
+      });
+    } finally {
+      create.mockRestore();
+      fromManifest.mockRestore();
+      await rm(output, { force: true });
+    }
   });
 });
