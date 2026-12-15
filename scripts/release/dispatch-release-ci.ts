@@ -64,13 +64,16 @@ function validatePullRequest(
 }
 
 /** Use only the installed formatter and configuration from this trusted checkout. */
-export async function formatReleaseChangelog(content: string): Promise<string> {
+export async function formatReleaseFile(
+  filePath: string,
+  content: string,
+): Promise<string> {
   const root = path.resolve(import.meta.dir, "../..");
   const child = Bun.spawn(
     [
       process.execPath,
       "fmt",
-      "--stdin-filepath=CHANGELOG.md",
+      "--stdin-filepath=" + filePath,
       `--config=${path.join(root, ".oxfmtrc.json")}`,
       "--disable-nested-config",
     ],
@@ -87,8 +90,16 @@ export async function formatReleaseChangelog(content: string): Promise<string> {
     new Response(child.stdout).text(),
     new Response(child.stderr).text(),
   ]);
-  if (status !== 0) throw new Error("Bun changelog formatting failed");
+  if (status !== 0) throw new Error("Bun formatting failed for " + filePath);
   return stdout;
+}
+
+export async function formatReleaseChangelog(content: string): Promise<string> {
+  try {
+    return await formatReleaseFile("CHANGELOG.md", content);
+  } catch {
+    throw new Error("Bun changelog formatting failed");
+  }
 }
 
 export async function dispatchReleaseCi(
