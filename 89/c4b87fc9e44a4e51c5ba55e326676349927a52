@@ -1,0 +1,20 @@
+CONTRIBUTING.md
+  h_0d88d2d82561a7 123
+scripts/release/create-release-pr.ts
+  h_0d88d2d82561a7 52-57,59,62,65-67,85-93
+tests/tooling/create-release-pr.test.ts
+  h_0d88d2d82561a7 35-39,41-44,46-47,162-178
+website/content/release-drafts/NEXT_RELEASE.mdx
+  h_0d88d2d82561a7 50
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "89c4b87fc9e44a4e51c5ba55e326676349927a52",
+  "prompts": {},
+  "humans": {
+    "h_0d88d2d82561a7": {
+      "author": "Mike Willbanks <me@mike.engineer>"
+    }
+  }
+}
