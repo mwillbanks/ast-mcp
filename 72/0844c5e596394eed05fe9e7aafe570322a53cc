@@ -1,0 +1,21 @@
+scripts/release/create-release-pr.ts
+  s_8f751bf0a55051::t_93f838049ebbfe 125-129,153,155,167-168
+tests/tooling/create-release-pr.test.ts
+  s_8f751bf0a55051::t_ad2cf4e1d4994f 1-6,10,35,38,47,116-201
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "720844c5e596394eed05fe9e7aafe570322a53cc",
+  "prompts": {},
+  "sessions": {
+    "s_8f751bf0a55051": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "323e587b-960b-4b76-9173-20b575cbfc8d",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Mike Willbanks <me@mike.engineer>"
+    }
+  }
+}
