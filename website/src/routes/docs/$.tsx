@@ -1,5 +1,4 @@
 import { createRoute, notFound } from "@tanstack/react-router";
-import browserCollections from "collections/browser";
 import site from "collections/site.json";
 import { useFumadocsLoader } from "fumadocs-core/source/client";
 import { DocsLayout } from "fumadocs-ui/layouts/docs";
@@ -9,10 +8,11 @@ import {
   DocsPage,
   DocsTitle,
 } from "fumadocs-ui/layouts/docs/page";
-import { Suspense } from "react";
+import { Suspense, use } from "react";
 
 import { getMDXComponents } from "@/components/mdx";
 import { isToolReference, ToolTOC } from "@/components/tool-reference";
+import { docsClient } from "@/lib/collections";
 import { baseOptions } from "@/lib/layout.shared";
 
 import { Route as rootRoute } from "../__root";
@@ -26,7 +26,7 @@ export const Route = createRoute({
       "/docs" + (params._splat ? "/" + params._splat.replace(/\/$/, "") : "");
     const page = site.pages.find((page) => page.url === url);
     if (!page) throw notFound();
-    await clientLoader.preload(page.path);
+    await docsClient.getPage(page.path)?.preload();
     return page;
   },
   head: ({ loaderData }) => ({
@@ -39,44 +39,42 @@ export const Route = createRoute({
   }),
 });
 
-const clientLoader = browserCollections.docs.createClientLoader({
-  component({ default: MDX, frontmatter, toc }) {
-    return (
-      <DocsPage
-        toc={toc}
-        tableOfContent={
-          isToolReference(toc)
-            ? {
-                component: (
-                  <aside
-                    id="nd-toc"
-                    className="sticky top-(--fd-docs-row-1) h-[calc(var(--fd-docs-height)-var(--fd-docs-row-1))] overflow-auto [grid-area:toc] w-(--fd-toc-width) pt-12 pe-4 pb-2 xl:layout:[--fd-toc-width:268px] max-xl:hidden"
-                  >
-                    <ToolTOC />
-                  </aside>
-                ),
-              }
-            : undefined
-        }
-      >
-        <DocsTitle>{frontmatter.title}</DocsTitle>
-        <DocsDescription>{frontmatter.description}</DocsDescription>
-        <DocsBody>
-          <MDX components={getMDXComponents()} />
-        </DocsBody>
-      </DocsPage>
-    );
-  },
-});
-
 function Page() {
-  const { path } = Route.useLoaderData();
+  const { path, title, description } = Route.useLoaderData();
   const { pageTree } = useFumadocsLoader({
     pageTree: { ...site.pageTree, $fumadocs_loader: "page-tree" as const },
   });
+  const doc = docsClient.getPage(path);
+  if (!doc) throw notFound();
+  const { toc } = use(doc.load());
+  const MDX = doc.body;
   return (
     <DocsLayout {...baseOptions()} tree={pageTree}>
-      <Suspense>{clientLoader.useContent(path)}</Suspense>
+      <Suspense>
+        <DocsPage
+          toc={toc}
+          tableOfContent={
+            isToolReference(toc)
+              ? {
+                  component: (
+                    <aside
+                      id="nd-toc"
+                      className="sticky top-(--fd-docs-row-1) h-[calc(var(--fd-docs-height)-var(--fd-docs-row-1))] overflow-auto [grid-area:toc] w-(--fd-toc-width) pt-12 pe-4 pb-2 xl:layout:[--fd-toc-width:268px] max-xl:hidden"
+                    >
+                      <ToolTOC />
+                    </aside>
+                  ),
+                }
+              : undefined
+          }
+        >
+          <DocsTitle>{title}</DocsTitle>
+          <DocsDescription>{description}</DocsDescription>
+          <DocsBody>
+            <MDX components={getMDXComponents()} />
+          </DocsBody>
+        </DocsPage>
+      </Suspense>
     </DocsLayout>
   );
 }

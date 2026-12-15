@@ -38,3 +38,9 @@ The installer now preserves comments in commented JSONC host configuration files
 ## hk-owned hooks and checks
 
 Hooks and lint/check steps now run through hk, pinned in `mise.toml`. Pre-commit and pull-request checks run on changed files only; main and release runs use the full suite. Vale rules replace the removed prose checker scripts. Available since NEXT_RELEASE.
+
+## Dependency refresh
+
+Runtime and website dependencies move to their latest releases. The MCP SDK 2.5.0 adds opt-in OpenTelemetry, custom logging, and experimental extensions. This server does not enable OpenTelemetry, so telemetry stays off. Tool-result negotiation keeps its current behavior.
+
+The docs site moves to the fumadocs-mdx 16 Macro API. Collections now live in `src/lib/collections.ts` and compile through the Bun plugin at import time. Vale 3.31.0 and the pinned hk revision in `mise.toml` also refresh. Available since NEXT_RELEASE.
