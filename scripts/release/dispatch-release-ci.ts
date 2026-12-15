@@ -1,17 +1,5 @@
 import path from "node:path";
 
-import {
-  isReleaseInput,
-  prepareReleaseContent,
-  type ReleaseFileChanges,
-} from "./prepare-release-content.ts";
-
-const maximumReleaseInputBytes = 1024 * 1024;
-const maximumReleaseInputs = 1_000;
-const releaseReadConcurrency = 8;
-const headVisibilityRetries = 20;
-const headVisibilityDelayMs = 250;
-
 function object(value: unknown): Record<string, unknown> {
   if (!value || typeof value !== "object" || Array.isArray(value))
     throw new Error("Malformed GitHub response");
@@ -20,12 +8,6 @@ function object(value: unknown): Record<string, unknown> {
 function string(value: unknown): string {
   if (typeof value !== "string") throw new Error("Malformed GitHub response");
   return value;
-}
-function commitOid(value: unknown): string {
-  const oid = string(value);
-  if (!/^[a-f0-9]{40}$/.test(oid))
-    throw new Error("Malformed GitHub commit SHA");
-  return oid;
 }
 function releasePullRequest(value: unknown): ReleasePullRequest {
   const pr = object(value);
@@ -56,12 +38,6 @@ interface ReleasePullRequest {
 
 export interface ReleaseCiApi {
   pullRequest(number: number): Promise<ReleasePullRequest>;
-  releaseFiles(sha: string): Promise<ReadonlyMap<string, string>>;
-  commitReleaseFiles(
-    ref: string,
-    expectedSha: string,
-    changes: ReleaseFileChanges,
-  ): Promise<string>;
   dispatch(ref: string, sha: string): Promise<void>;
 }
 
@@ -119,8 +95,6 @@ export async function dispatchReleaseCi(
   repository: string,
   output: string,
   api: ReleaseCiApi,
-  format: (content: string) => Promise<string> = formatReleaseChangelog,
-  delay: (milliseconds: number) => Promise<void> = Bun.sleep,
 ): Promise<string[]> {
   const prs: unknown = JSON.parse(output);
   if (!Array.isArray(prs))
@@ -141,79 +115,10 @@ export async function dispatchReleaseCi(
     seen.add(number);
     const pr = await api.pullRequest(number);
     validatePullRequest(repository, number, pr);
-    const files = await api.releaseFiles(pr.head.sha);
-    const changes = await prepareReleaseContent(files, format);
-    const current = await api.pullRequest(number);
-    validatePullRequest(repository, number, current, pr.head);
-    let expectedHead = pr.head;
-    if (changes.additions.size > 0 || changes.deletions.length > 0) {
-      const sha = commitOid(
-        await api.commitReleaseFiles(pr.head.ref, pr.head.sha, changes),
-      );
-      expectedHead = { ...pr.head, sha };
-      let normalized = await api.pullRequest(number);
-      // GitHub can return the previous PR head briefly after committing.
-      for (
-        let attempt = 0;
-        attempt < headVisibilityRetries && normalized.head.sha === pr.head.sha;
-        attempt++
-      ) {
-        validatePullRequest(repository, number, normalized, pr.head);
-        await delay(headVisibilityDelayMs);
-        normalized = await api.pullRequest(number);
-      }
-      validatePullRequest(repository, number, normalized, expectedHead);
-    }
-    await api.dispatch(expectedHead.ref, expectedHead.sha);
-    dispatched.push(expectedHead.sha);
+    await api.dispatch(pr.head.ref, pr.head.sha);
+    dispatched.push(pr.head.sha);
   }
   return dispatched;
-}
-
-function releaseInputContents(value: unknown, path: string): string {
-  const file = object(value);
-  if (
-    file.type !== "file" ||
-    file.path !== path ||
-    file.encoding !== "base64" ||
-    !Number.isSafeInteger(file.size) ||
-    Number(file.size) < 0 ||
-    Number(file.size) > maximumReleaseInputBytes
-  )
-    throw new Error("Invalid release input metadata: " + path);
-  const encoded = string(file.content).replaceAll("\n", "");
-  const bytes = Buffer.from(encoded, "base64");
-  if (bytes.toString("base64") !== encoded || bytes.byteLength !== file.size)
-    throw new Error("Invalid release input encoding: " + path);
-  return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
-}
-
-function releaseInputPaths(value: unknown): string[] {
-  const response = object(value);
-  if (response.truncated !== false || !Array.isArray(response.tree))
-    throw new Error("Release tree is incomplete");
-  const paths = new Set<string>();
-  for (const entry of response.tree) {
-    const file = object(entry);
-    const path = string(file.path);
-    if (!isReleaseInput(path)) continue;
-    if (
-      file.type !== "blob" ||
-      file.mode !== "100644" ||
-      !Number.isSafeInteger(file.size) ||
-      Number(file.size) < 0 ||
-      Number(file.size) > maximumReleaseInputBytes ||
-      path
-        .split("/")
-        .some((part) => part === "" || part === "." || part === "..") ||
-      paths.has(path)
-    )
-      throw new Error("Invalid release tree entry: " + path);
-    paths.add(path);
-    if (paths.size > maximumReleaseInputs)
-      throw new Error("Too many release inputs");
-  }
-  return [...paths].sort();
 }
 
 export async function runReleaseCi(
@@ -246,67 +151,6 @@ export async function runReleaseCi(
   return dispatchReleaseCi(repository, env.RELEASE_PRS ?? "[]", {
     async pullRequest(number) {
       return releasePullRequest(await (await rest(`pulls/${number}`)).json());
-    },
-    async releaseFiles(sha) {
-      const paths = releaseInputPaths(
-        await (await rest(`git/trees/${sha}?recursive=1`)).json(),
-      );
-      const files = new Map<string, string>();
-      for (
-        let start = 0;
-        start < paths.length;
-        start += releaseReadConcurrency
-      ) {
-        const batch = paths.slice(start, start + releaseReadConcurrency);
-        const results = await Promise.all(
-          batch.map(async (path) => {
-            const encoded = path.split("/").map(encodeURIComponent).join("/");
-            const response = await rest(`contents/${encoded}?ref=${sha}`);
-            return [
-              path,
-              releaseInputContents(await response.json(), path),
-            ] as const;
-          }),
-        );
-        for (const [path, content] of results) files.set(path, content);
-      }
-      return files;
-    },
-    async commitReleaseFiles(ref, expectedSha, changes) {
-      const response = object(
-        await (
-          await request(env.GITHUB_GRAPHQL_URL ?? `${origin}/graphql`, {
-            query: `mutation($input: CreateCommitOnBranchInput!) {
-              createCommitOnBranch(input: $input) { commit { oid } }
-            }`,
-            variables: {
-              input: {
-                branch: {
-                  repositoryNameWithOwner: repository,
-                  branchName: ref,
-                },
-                expectedHeadOid: expectedSha,
-                message: { headline: "docs: stamp authored release content" },
-                fileChanges: {
-                  additions: Array.from(
-                    changes.additions,
-                    ([path, content]) => ({
-                      path,
-                      contents: Buffer.from(content).toString("base64"),
-                    }),
-                  ),
-                  deletions: changes.deletions.map((path) => ({ path })),
-                },
-              },
-            },
-          })
-        ).json(),
-      );
-      if (response.errors !== undefined)
-        throw new Error("GitHub release content commit was rejected");
-      const data = object(response.data);
-      const mutation = object(data.createCommitOnBranch);
-      return commitOid(object(mutation.commit).oid);
     },
     async dispatch(ref, sha) {
       await rest("actions/workflows/ci.yml/dispatches", {

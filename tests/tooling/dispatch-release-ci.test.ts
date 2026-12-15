@@ -44,112 +44,34 @@ function releasePr(headSha = sha) {
     labels: [{ name: "autorelease: pending" }],
   };
 }
-function harness(pr = releasePr(), initial = formatted) {
+function harness(pr = releasePr()) {
   const reads: number[] = [];
-  const contents: string[] = [];
-  const commits: [string, string, string][] = [];
   const dispatches: [string, string][] = [];
-  const waits: number[] = [];
-  let content = initial;
   const api: Api = {
     pullRequest: async (number) => {
       reads.push(number);
       return structuredClone(pr);
     },
-    releaseFiles: async (commit) => {
-      contents.push(commit);
-      return new Map([
-        [releaseChangelog, content],
-        [releaseManifest, JSON.stringify({ ".": version })],
-        [page, versionedNotes],
-      ]);
-    },
-    commitReleaseFiles: async (ref, expected, changes) => {
-      const next = changes.additions.get(releaseChangelog)!;
-      commits.push([ref, expected, next]);
-      expect(pr.head.sha).toBe(expected);
-      pr.head.sha = normalizedSha;
-      content = next;
-      return normalizedSha;
-    },
     dispatch: async (ref, commit) => {
       dispatches.push([ref, commit]);
     },
   };
-  const run = (
-    output = '[{"number":24}]',
-    format = async (value: string) => value,
-  ) =>
-    dispatchReleaseCi(repository, output, api, format, async (milliseconds) => {
-      waits.push(milliseconds);
-    });
-  return { api, reads, contents, commits, dispatches, waits, run, pr };
+  const run = (output = '[{"number":24}]') =>
+    dispatchReleaseCi(repository, output, api);
+  return { api, reads, dispatches, run, pr };
 }
-describe("release PR normalization and dispatch", () => {
-  test("checks unchanged canonical bytes and targets current heads once per PR", async () => {
+describe("release PR validation and dispatch", () => {
+  test("validates and dispatches each PR once", async () => {
     const h = harness();
     expect(await h.run('[{"number":24},{"number":24},{"number":27}]')).toEqual([
       sha,
       sha,
     ]);
-    expect(h.reads).toEqual([24, 24, 27, 27]);
-    expect(h.contents).toEqual([sha, sha]);
-    expect(h.commits).toEqual([]);
+    expect(h.reads).toEqual([24, 27]);
     expect(h.dispatches).toEqual([
       ["release-please--branches--main", sha],
       ["release-please--branches--main", sha],
     ]);
-  });
-  test("formats and checks before committing only changed bytes, then rereads the committed head", async () => {
-    const h = harness(releasePr(), unformatted);
-    const inputs: string[] = [];
-    const format = async (value: string) => {
-      inputs.push(value);
-      expect(h.commits).toEqual([]);
-      return formatted;
-    };
-    expect(await h.run(undefined, format)).toEqual([normalizedSha]);
-    expect(inputs).toEqual([unformatted, formatted]);
-    expect(h.commits).toEqual([
-      ["release-please--branches--main", sha, formatted],
-    ]);
-    expect(h.reads).toEqual([24, 24, 24]);
-    expect(h.dispatches).toEqual([
-      ["release-please--branches--main", normalizedSha],
-    ]);
-    expect(await h.run()).toEqual([normalizedSha]);
-    expect(h.commits).toHaveLength(1);
-  });
-  test("waits for the normalized head to become visible", async () => {
-    const h = harness(releasePr(), unformatted);
-    const read = h.api.pullRequest;
-    let staleReads = 2;
-    h.api.pullRequest = async (number) => {
-      const pr = await read(number);
-      if (h.commits.length > 0 && staleReads-- > 0) pr.head.sha = sha;
-      return pr;
-    };
-    expect(await h.run(undefined, async () => formatted)).toEqual([
-      normalizedSha,
-    ]);
-    expect(h.waits).toEqual([250, 250]);
-    expect(h.dispatches).toEqual([
-      ["release-please--branches--main", normalizedSha],
-    ]);
-  });
-  test("rejects a normalized head that never becomes visible", async () => {
-    const h = harness(releasePr(), unformatted);
-    const read = h.api.pullRequest;
-    h.api.pullRequest = async (number) => {
-      const pr = await read(number);
-      if (h.commits.length > 0) pr.head.sha = sha;
-      return pr;
-    };
-    await expect(h.run(undefined, async () => formatted)).rejects.toThrow(
-      "head changed",
-    );
-    expect(h.waits).toHaveLength(20);
-    expect(h.dispatches).toEqual([]);
   });
   test("handles empty output", async () => {
     const h = harness();
@@ -173,7 +95,6 @@ describe("release PR normalization and dispatch", () => {
     const h = harness();
     await expect(h.run(output)).rejects.toThrow();
     expect(h.dispatches).toEqual([]);
-    expect(h.commits).toEqual([]);
   });
   const changes: Array<[string, (pr: ReturnType<typeof releasePr>) => void]> = [
     [
@@ -219,108 +140,28 @@ describe("release PR normalization and dispatch", () => {
       },
     ],
   ];
-  test.each(changes)(
-    "rejects %s before fetching or committing",
-    async (_name, change) => {
-      const pr = releasePr();
-      change(pr);
-      const h = harness(pr);
-      await expect(h.run()).rejects.toThrow("unexpected release PR");
-      expect(h.contents).toEqual([]);
-      expect(h.commits).toEqual([]);
-      expect(h.dispatches).toEqual([]);
-    },
-  );
-  test.each(["lookup", "changelog", "commit", "dispatch"])(
-    "propagates %s failures without later operations",
+  test.each(changes)("rejects %s before dispatching", async (_name, change) => {
+    const pr = releasePr();
+    change(pr);
+    const h = harness(pr);
+    await expect(h.run()).rejects.toThrow("unexpected release PR");
+    expect(h.dispatches).toEqual([]);
+  });
+  test.each(["lookup", "dispatch"])(
+    "propagates %s failures without dispatching",
     async (operation) => {
-      const h = harness(releasePr(), unformatted);
+      const h = harness(releasePr());
       const failure = async () => {
         throw new Error("operation unavailable");
       };
       if (operation === "lookup") h.api.pullRequest = failure;
-      if (operation === "changelog") h.api.releaseFiles = failure;
-      if (operation === "commit") h.api.commitReleaseFiles = failure;
       if (operation === "dispatch") h.api.dispatch = failure;
-      await expect(h.run(undefined, async () => formatted)).rejects.toThrow(
-        "operation unavailable",
-      );
-      expect(h.dispatches).toEqual([]);
-      if (operation !== "dispatch") expect(h.commits).toEqual([]);
-    },
-  );
-  test.each(["format", "check", "empty", "unstable"])(
-    "does not commit or dispatch after %s failure",
-    async (failure) => {
-      const h = harness(releasePr(), unformatted);
-      let calls = 0;
-      await expect(
-        h.run(undefined, async () => {
-          calls++;
-          if (failure === "format" || (failure === "check" && calls === 2))
-            throw new Error("formatter failed");
-          if (failure === "empty") return "";
-          return failure === "unstable" && calls === 2 ? "unstable" : formatted;
-        }),
-      ).rejects.toThrow();
-      expect(h.commits).toEqual([]);
-      expect(h.dispatches).toEqual([]);
-    },
-  );
-  test.each(["sha", "ref", "label"])(
-    "rejects changed %s before committing",
-    async (field) => {
-      const h = harness(releasePr(), unformatted);
-      const read = h.api.pullRequest;
-      h.api.pullRequest = async (number) => {
-        const pr = await read(number);
-        if (h.reads.length > 1) {
-          if (field === "sha") pr.head.sha = normalizedSha;
-          if (field === "ref") pr.head.ref += "-changed";
-          if (field === "label") pr.labels = [];
-        }
-        return pr;
-      };
-      await expect(h.run(undefined, async () => formatted)).rejects.toThrow();
-      expect(h.commits).toEqual([]);
-      expect(h.dispatches).toEqual([]);
-    },
-  );
-  test("rejects branch movement after the normalization commit", async () => {
-    const h = harness(releasePr(), unformatted);
-    const commit = h.api.commitReleaseFiles;
-    h.api.commitReleaseFiles = async (...args) => {
-      const result = await commit(...args);
-      h.pr.head.sha = "c".repeat(40);
-      return result;
-    };
-    await expect(h.run(undefined, async () => formatted)).rejects.toThrow(
-      "head changed",
-    );
-    expect(h.dispatches).toEqual([]);
-  });
-  test.each(["invalid", ""])(
-    "rejects malformed resulting commit %j",
-    async (oid) => {
-      const h = harness(releasePr(), unformatted);
-      h.api.commitReleaseFiles = async () => oid;
-      await expect(h.run(undefined, async () => formatted)).rejects.toThrow(
-        "commit SHA",
-      );
+      await expect(h.run()).rejects.toThrow("operation unavailable");
       expect(h.dispatches).toEqual([]);
     },
   );
 });
 
-function fileContent(content = formatted, path = releaseChangelog) {
-  return {
-    type: "file",
-    path,
-    encoding: "base64",
-    size: Buffer.byteLength(content),
-    content: Buffer.from(content).toString("base64"),
-  };
-}
 type RequestRecord = {
   method: string;
   path: string;
@@ -328,28 +169,8 @@ type RequestRecord = {
   body: unknown;
 };
 function apiServer(
-  options: {
-    pr?: unknown;
-    status?: number;
-    content?: unknown;
-    graphql?: unknown;
-    fail?: string;
-    initial?: string;
-    commitHead?: string;
-    draft?: boolean;
-    tree?: unknown;
-  } = {},
+  options: { pr?: unknown; status?: number; fail?: string } = {},
 ) {
-  let head = sha;
-  const files = new Map([
-    [
-      releaseChangelog,
-      options.initial ?? (options.draft ? draftChangelog : formatted),
-    ],
-    [releaseManifest, JSON.stringify({ ".": version })],
-    options.draft ? [releaseDraft, authoredNotes] : [page, versionedNotes],
-  ]);
-  if (options.draft) files.set(readme, draftReadme);
   const requests: RequestRecord[] = [];
   const server = Bun.serve({
     port: 0,
@@ -368,62 +189,9 @@ function apiServer(
         return new Response(null, { status: 503 });
       if (url.pathname.endsWith("/pulls/24"))
         return Response.json(
-          options.pr === undefined ? releasePr(head) : options.pr,
+          options.pr === undefined ? releasePr() : options.pr,
           { status: options.status ?? 200 },
         );
-      if (url.pathname.includes("/git/trees/")) {
-        expect(url.pathname.endsWith("/" + head)).toBe(true);
-        expect(url.searchParams.get("recursive")).toBe("1");
-        return Response.json(
-          "tree" in options
-            ? options.tree
-            : {
-                truncated: false,
-                tree: [...files].map(([path, content]) => ({
-                  path,
-                  type: "blob",
-                  mode: "100644",
-                  size: Buffer.byteLength(content),
-                })),
-              },
-        );
-      }
-      if (url.pathname.includes("/contents/")) {
-        expect(url.searchParams.get("ref")).toBe(head);
-        const path = decodeURIComponent(url.pathname.split("/contents/")[1]!);
-        const content = files.get(path);
-        if (content === undefined) return new Response(null, { status: 404 });
-        return Response.json(
-          path === releaseChangelog && "content" in options
-            ? options.content
-            : fileContent(content, path),
-        );
-      }
-      if (url.pathname === "/graphql") {
-        const input = (
-          body as {
-            variables: {
-              input: {
-                expectedHeadOid: string;
-                fileChanges: {
-                  additions: Array<{ path: string; contents: string }>;
-                  deletions: Array<{ path: string }>;
-                };
-              };
-            };
-          }
-        ).variables.input;
-        expect(input.expectedHeadOid).toBe(head);
-        for (const { path, contents } of input.fileChanges.additions)
-          files.set(path, Buffer.from(contents, "base64").toString("utf8"));
-        for (const { path } of input.fileChanges.deletions) files.delete(path);
-        head = options.commitHead ?? normalizedSha;
-        return Response.json(
-          options.graphql ?? {
-            data: { createCommitOnBranch: { commit: { oid: normalizedSha } } },
-          },
-        );
-      }
       return new Response(null, { status: 204 });
     },
   });
@@ -431,12 +199,11 @@ function apiServer(
     GITHUB_TOKEN: "test-token",
     GITHUB_REPOSITORY: repository,
     GITHUB_API_URL: server.url.origin,
-    GITHUB_GRAPHQL_URL: new URL("/graphql", server.url).href,
     RELEASE_PRS: '[{"number":24}]',
   };
-  return { server, requests, env, files };
+  return { server, requests, env };
 }
-describe("release normalization GitHub adapter", () => {
+describe("release dispatch GitHub adapter", () => {
   test("requires valid repository credentials", async () => {
     await expect(runReleaseCi({})).rejects.toThrow("required");
   });
@@ -451,7 +218,7 @@ describe("release normalization GitHub adapter", () => {
       200,
     ],
     ["HTTP failure", releasePr(), 503],
-  ])("validates %s before normalization", async (_name, pr, status) => {
+  ])("validates %s before dispatching", async (_name, pr, status) => {
     const h = apiServer({ pr, status });
     try {
       await expect(runReleaseCi(h.env)).rejects.toThrow();
@@ -460,19 +227,12 @@ describe("release normalization GitHub adapter", () => {
       h.server.stop(true);
     }
   });
-  test("unchanged content dispatches without a commit", async () => {
+  test("validates and dispatches the current head", async () => {
     const h = apiServer();
     try {
       expect(await runReleaseCi(h.env)).toEqual([sha]);
-      expect(h.requests.map((r) => r.method)).toEqual([
-        "GET",
-        "GET",
-        "GET",
-        "GET",
-        "GET",
-        "GET",
-        "POST",
-      ]);
+      expect(h.requests.map((r) => r.method)).toEqual(["GET", "POST"]);
+      expect(h.requests.at(-1)?.authorization).toBe("Bearer test-token");
       expect(h.requests.at(-1)?.body).toEqual({
         ref: "release-please--branches--main",
         inputs: { expected_sha: sha },
@@ -481,129 +241,13 @@ describe("release normalization GitHub adapter", () => {
       h.server.stop(true);
     }
   });
-  test("stamps and moves authored release content in one expected-head commit", async () => {
-    const h = apiServer({ draft: true });
-    try {
-      const env = { ...h.env };
-      delete (env as Partial<typeof env>).GITHUB_GRAPHQL_URL;
-      expect(await runReleaseCi(env)).toEqual([normalizedSha]);
-      const commit = h.requests.find((r) => r.path === "/graphql")!;
-      expect(commit.method).toBe("POST");
-      expect(commit.authorization).toBe("Bearer test-token");
-      const body = commit.body as {
-        query: string;
-        variables: { input: unknown };
-      };
-      expect(body.query).toContain("createCommitOnBranch");
-      expect(body.variables.input).toEqual({
-        branch: {
-          repositoryNameWithOwner: repository,
-          branchName: "release-please--branches--main",
-        },
-        expectedHeadOid: sha,
-        message: { headline: "docs: stamp authored release content" },
-        fileChanges: {
-          additions: [
-            {
-              path: page,
-              contents: Buffer.from(versionedNotes).toString("base64"),
-            },
-            {
-              path: readme,
-              contents: Buffer.from(versionedReadme).toString("base64"),
-            },
-            {
-              path: releaseChangelog,
-              contents: Buffer.from(formatted).toString("base64"),
-            },
-          ],
-          deletions: [{ path: releaseDraft }],
-        },
-      });
-      expect(h.requests.at(-1)?.body).toEqual({
-        ref: "release-please--branches--main",
-        inputs: { expected_sha: normalizedSha },
-      });
-      expect(
-        h.requests.filter((r) => r.path.endsWith("/pulls/24")),
-      ).toHaveLength(3);
-      expect(h.files.has(releaseDraft)).toBe(false);
-      expect(h.files.get(page)).toBe(versionedNotes);
-      expect(h.files.get(readme)).toBe(versionedReadme);
-      expect(await runReleaseCi(env)).toEqual([normalizedSha]);
-      expect(h.requests.filter((r) => r.path === "/graphql")).toHaveLength(1);
-    } finally {
-      h.server.stop(true);
-    }
-  });
-  test.each([
-    null,
-    { truncated: true, tree: [] },
-    {
-      truncated: false,
-      tree: [
-        { path: releaseChangelog, type: "blob", mode: "120000", size: 12 },
-      ],
-    },
-  ])("rejects invalid release tree %j", async (tree) => {
-    const h = apiServer({ tree });
-    try {
-      await expect(runReleaseCi(h.env)).rejects.toThrow();
-      expect(h.requests.map((r) => r.method)).toEqual(["GET", "GET"]);
-    } finally {
-      h.server.stop(true);
-    }
-  });
-  test.each(
-    [
-      null,
-      [],
-      { ...fileContent(), type: "symlink" },
-      { ...fileContent(), path: "other.md" },
-      { ...fileContent(), encoding: "none" },
-      { ...fileContent(), size: -1 },
-      { ...fileContent(), size: 2 * 1024 * 1024 },
-      { ...fileContent(), size: 0.5 },
-      { ...fileContent(), content: 1 },
-      { ...fileContent(), content: "!notbase64" },
-      { ...fileContent(), size: 1 },
-      {
-        ...fileContent(),
-        size: 1,
-        content: Buffer.from([255]).toString("base64"),
-      },
-    ].map((content) => ({ content })),
-  )("rejects invalid changelog response %j", async ({ content }) => {
-    const h = apiServer({ content });
-    try {
-      await expect(runReleaseCi(h.env)).rejects.toThrow();
-      expect(h.requests.every((r) => r.method === "GET")).toBe(true);
-    } finally {
-      h.server.stop(true);
-    }
-  });
-  test.each([
-    { errors: [{ message: "expectedHeadOid did not match; test-token" }] },
-    { data: null },
-    { data: { createCommitOnBranch: { commit: { oid: "bad" } } } },
-  ])("rejects malformed or failed atomic commit %j", async (graphql) => {
-    const h = apiServer({ initial: unformatted, graphql });
-    try {
-      await expect(runReleaseCi(h.env)).rejects.toThrow();
-      expect(h.requests.some((r) => r.path.endsWith("/dispatches"))).toBe(
-        false,
-      );
-    } finally {
-      h.server.stop(true);
-    }
-  });
-  test.each(["CHANGELOG.md", "graphql", "dispatches"])(
+  test.each(["/pulls/24", "/dispatches"])(
     "propagates API failure at %s",
     async (fail) => {
-      const h = apiServer({ initial: unformatted, fail });
+      const h = apiServer({ fail });
       try {
         await expect(runReleaseCi(h.env)).rejects.toThrow("503");
-        if (fail !== "dispatches")
+        if (fail !== "/dispatches")
           expect(h.requests.some((r) => r.path.endsWith("/dispatches"))).toBe(
             false,
           );
@@ -612,17 +256,6 @@ describe("release normalization GitHub adapter", () => {
       }
     },
   );
-  test("does not dispatch a concurrently changed normalized head", async () => {
-    const h = apiServer({ initial: unformatted, commitHead: "c".repeat(40) });
-    try {
-      await expect(runReleaseCi(h.env)).rejects.toThrow("head changed");
-      expect(h.requests.some((r) => r.path.endsWith("/dispatches"))).toBe(
-        false,
-      );
-    } finally {
-      h.server.stop(true);
-    }
-  });
 });
 describe("installed changelog formatter", () => {
   test("normalizes the authored changelog and is idempotent", async () => {
