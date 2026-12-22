@@ -553,3 +553,32 @@ jobs:
       actions: read
       contents: write
       id-token: write
+
+  version-pr:
+    name: Update Changesets release PR
+    needs: release
+    if: ${{ needs.release.result == 'success' && github.ref == 'refs/heads/main' && (!inputs.canary_sha || inputs.canary_sha == github.sha) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    concurrency:
+      group: ast-mcp-version-pr
+      queue: max
+    permissions:
+      contents: write
+      pull-requests: write
+      actions: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha || inputs.expected_sha || github.sha }}
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: package.json
+      - run: bun ci --ignore-scripts
+      - name: Verify published canary and generate release tree
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: bun scripts/release/create-release-pr.ts

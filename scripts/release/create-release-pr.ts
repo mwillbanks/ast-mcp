@@ -1,182 +1,157 @@
-import {
-  GitHub,
-  Manifest,
-  registerPlugin,
-  type PluginBuilder,
-} from "release-please";
-import { ManifestPlugin } from "release-please/build/src/plugin.js";
+import { api } from "./canary-controller.ts";
+import { type Api, mainHistory } from "./canary-state.ts";
+import { prepareVersion } from "./changesets/documents.ts";
+import { releaseContext } from "./context.ts";
+import { readEvidence } from "./evidence.ts";
 
-import {
-  formatReleaseChangelog,
-  formatReleaseFile,
-} from "./dispatch-release-ci.ts";
-import {
-  isReleaseInput,
-  prepareReleaseContent,
-  releaseChangelog,
-  releaseDraft,
-  releaseManifest,
-} from "./prepare-release-content.ts";
+const branch = "chore/changesets-release";
+const ref = "refs/heads/" + branch;
+const sha = /^[0-9a-f]{40}$/u;
 
-/**
- * The draft file cannot be deleted through plugin
- * updates (an empty update is a no-op), so the stamped release PR
- * resets it to this skeleton for the next cycle instead.
- */
-export const emptyReleaseDraft = [
-  "---",
-  "title: NEXT_RELEASE",
-  "description: Unreleased changes for the next ast-mcp release.",
-  "---",
-  "",
-  "## NEXT_RELEASE",
-  "",
-  "Add unreleased entries here before the next release.",
-  "",
-].join("\n");
-
-const docsPrefixes = ["website/content/docs/", "docs/"];
-
-function withFreshNextReleaseSection(content: string): string {
-  const title = /^# [^\n]*\n/.exec(content);
-  if (!title) return "## NEXT_RELEASE\n\n" + content;
-  return title[0] + "\n## NEXT_RELEASE\n" + content.slice(title[0].length);
-}
-export function astMcpReleaseNotes(): PluginBuilder {
-  return ({ github, targetBranch, repositoryConfig, logger }) =>
-    new (class extends ManifestPlugin {
-      override async run(candidates: Parameters<ManifestPlugin["run"]>[0]) {
-        for (const { path, pullRequest } of candidates) {
-          if (path !== "." || !pullRequest.version) continue;
-
-          const version = pullRequest.version.toString();
-          const files = new Map<string, string>();
-          files.set(releaseManifest, JSON.stringify({ ".": version }));
-          const enumerate = async (): Promise<Set<string>> => {
-            const paths = new Set([
-              releaseChangelog,
-              releaseDraft,
-              "README.md",
-            ]);
-            for (const prefix of docsPrefixes) {
-              const found = await github.findFilesByGlob("**/*", prefix);
-              for (const relativePath of found) {
-                const filePath = prefix + relativePath;
-                if (isReleaseInput(filePath)) paths.add(filePath);
-              }
-            }
-            return paths;
-          };
-          const candidatePaths = await enumerate();
-          for (const filePath of candidatePaths) {
-            try {
-              const { parsedContent } = await github.getFileContentsOnBranch(
-                filePath,
-                targetBranch,
-              );
-              files.set(filePath, parsedContent);
-            } catch (error) {
-              if (filePath === releaseDraft) continue;
-              throw error;
-            }
-          }
-
-          const changes = await prepareReleaseContent(
-            files,
-            formatReleaseChangelog,
-          );
-          const rechecked = await enumerate();
-          if (
-            rechecked.size !== candidatePaths.size ||
-            [...rechecked].some((filePath) => !candidatePaths.has(filePath))
-          ) {
-            throw new Error(
-              "Release base changed during generation; retry the release workflow",
-            );
-          }
-          const guarded = (
-            filePath: string,
-            previous: string | undefined,
-            content: string,
-          ) => ({
-            path: filePath,
-            createIfMissing: previous === undefined,
-            updater: {
-              updateContent(current: string | undefined) {
-                if (current !== previous) {
-                  throw new Error(
-                    "The release draft changed during generation: " + filePath,
-                  );
-                }
-                return content;
-              },
-            },
-          });
-          const updates = [];
-          for (const [filePath, content] of changes.additions) {
-            const stamped =
-              filePath === releaseChangelog
-                ? withFreshNextReleaseSection(content)
-                : await formatReleaseFile(filePath, content);
-            updates.push(guarded(filePath, files.get(filePath), stamped));
-          }
-          for (const filePath of changes.deletions) {
-            updates.push(
-              guarded(
-                filePath,
-                files.get(filePath),
-                await formatReleaseFile(filePath, emptyReleaseDraft),
-              ),
-            );
-          }
-          pullRequest.updates.push(...updates);
-        }
-        return candidates;
-      }
-    })(github, targetBranch, repositoryConfig, logger);
+// Both creation and merge verification run on a disposable checkout of the
+// qualified base. Compare Git trees, not timestamps or PR descriptions.
+export async function generateVersionTree(root: string) {
+  if ((await Bun.$`git status --porcelain`.cwd(root).quiet().text()).trim())
+    throw new Error("Expected clean version checkout");
+  const version = await prepareVersion(root);
+  if (!version) return null;
+  await Bun.$`git add -A`.cwd(root).quiet();
+  const tree = (await Bun.$`git write-tree`.cwd(root).quiet().text()).trim();
+  return { version, tree };
 }
 
-export async function createReleasePullRequests(
-  env: NodeJS.ProcessEnv = process.env,
-): Promise<void> {
-  const [owner, repo] = env.GITHUB_REPOSITORY?.split("/") ?? [];
-  const token = env.RELEASE_PLEASE_TOKEN ?? env.GH_TOKEN;
-  if (!owner || !repo || !token) {
-    throw new Error("Set GITHUB_REPOSITORY and RELEASE_PLEASE_TOKEN");
+type Pull = {
+  number: number;
+  state: string;
+  user: { id: number };
+  base: { ref: string };
+  head: { ref: string; sha: string; repo: { full_name: string } };
+};
+function checkPull(pr: Pull, repository: string, expected: string | undefined) {
+  if (
+    !expected ||
+    !sha.test(expected) ||
+    pr.head.sha !== expected ||
+    pr.head.ref !== branch ||
+    pr.head.repo.full_name !== repository ||
+    pr.state !== "open" ||
+    pr.base.ref !== "main" ||
+    pr.user.id !== 41898282 ||
+    !Number.isSafeInteger(pr.number) ||
+    pr.number <= 0
+  )
+    throw new Error("Unexpected version PR");
+}
+
+export async function updateVersionPr(
+  request: Api,
+  repository: string,
+  history: string[],
+  candidate: { base: string; version: string; url: string; runId: string },
+  push: (lease: string | undefined, title: string) => Promise<string>,
+) {
+  const refs = (await request("git/matching-refs/heads/" + branch)) as {
+    ref: string;
+    object: { sha: string };
+  }[];
+  const lease = refs.find((item) => item.ref === ref)?.object.sha;
+  const pulls = (await request(
+    "pulls?state=open&base=main&head=" +
+      repository.split("/")[0] +
+      ":" +
+      branch,
+  )) as Pull[];
+  if (pulls.length > 1) throw new Error("Unexpected version PR count");
+  const existing = pulls[0];
+  if (existing) checkPull(existing, repository, lease);
+  else {
+    // A merged PR can disappear along with its branch. Do not recreate it
+    // when an older workflow is retried after main has advanced.
+    const main = (await request("git/ref/heads/main")) as {
+      object: { sha: string };
+    };
+    if (main.object.sha !== candidate.base) return;
   }
+  if (lease !== undefined) {
+    if (!sha.test(lease)) throw new Error("Invalid version branch");
+    const { parents } = (await request("git/commits/" + lease)) as {
+      parents: { sha: string }[];
+    };
+    if (parents.length !== 1)
+      throw new Error("Unexpected version branch history");
+    // An older workflow cannot see a newer base in its first-parent history.
+    if (!history.includes(parents[0]!.sha)) return;
+  }
+  const title = "chore(release): release ast-mcp " + candidate.version;
+  const body = [
+    "Qualified base: " + candidate.base,
+    "[Verified canary evidence](" + candidate.url + ")",
+    "[Qualification run](https://github.com/" +
+      repository +
+      "/actions/runs/" +
+      candidate.runId +
+      ")",
+  ].join("\n\n");
+  const head = await push(lease, title);
+  const updated = existing
+    ? await request("pulls/" + existing.number, "PATCH", { title, body })
+    : await request("pulls", "POST", {
+        title,
+        body,
+        head: branch,
+        base: "main",
+      });
+  checkPull(updated as Pull, repository, head);
+  await request("actions/workflows/ci.yml/dispatches", "POST", {
+    ref: branch,
+    inputs: { expected_sha: head },
+  });
+}
 
-  const github = await GitHub.create({ owner, repo, token });
-  const plugin = "ast-mcp-release-notes";
-  registerPlugin(plugin, astMcpReleaseNotes());
-  const manifest = await Manifest.fromManifest(
-    github,
-    github.repository.defaultBranch,
-    undefined,
-    undefined,
-    {
-      plugins: [plugin],
-      alwaysUpdate: true,
-    },
-  );
-  const pullRequests = (await manifest.createPullRequests()).filter(
-    (pullRequest) => pullRequest !== undefined,
-  );
-  const releasePrs = pullRequests.filter((pullRequest) =>
-    pullRequest.headBranchName.startsWith("release-please--"),
-  );
-  if (env.GITHUB_OUTPUT) {
-    await Bun.write(
-      env.GITHUB_OUTPUT,
-      "prs_created=" +
-        String(releasePrs.length > 0) +
-        "\n" +
-        "prs=" +
-        JSON.stringify(
-          releasePrs.map((pullRequest) => ({ number: pullRequest.number })),
-        ) +
-        "\n",
+export async function refreshVersionPr(
+  root: string,
+  env: NodeJS.ProcessEnv,
+  request: Api,
+  verify: (
+    request: Api,
+    repository: string,
+    context: ReturnType<typeof releaseContext>,
+    history: readonly string[],
+  ) => Promise<{ receipt: { runId: string }; url: string }> = readEvidence,
+) {
+  const repository = env.GITHUB_REPOSITORY!;
+  const base = env.GITHUB_SHA!;
+  const history = await mainHistory(root);
+  if (history[0] !== base || env.GITHUB_REF !== "refs/heads/main")
+    throw new Error("Expected trusted main checkout");
+  const tree = (
+    await Bun.$`git rev-parse HEAD^{tree}`.cwd(root).quiet().text()
+  ).trim();
+  const context = releaseContext("canary", base, tree, "0.0.0-canary-g" + base);
+  const { receipt, url } = await verify(request, repository, context, history);
+  const candidate = await generateVersionTree(root);
+  if (candidate) {
+    await updateVersionPr(
+      request,
+      repository,
+      history,
+      { base, version: candidate.version, url, runId: receipt.runId },
+      async (lease, title) => {
+        const head = (
+          await Bun.$`git -c 'user.name=github-actions[bot]' -c 'user.email=41898282+github-actions[bot]@users.noreply.github.com' commit-tree ${candidate.tree} -p ${base} -m ${title}`
+            .cwd(root)
+            .quiet()
+            .text()
+        ).trim();
+        // A missing branch gets an explicit empty lease. No unconditional force.
+        const guard = "--force-with-lease=" + ref + ":" + (lease ?? "");
+        await Bun.$`git -c credential.helper= -c 'credential.helper=!gh auth git-credential' push ${guard} origin ${head + ":" + ref}`
+          .cwd(root)
+          .quiet();
+        return head;
+      },
     );
   }
 }
 
-if (import.meta.main) await createReleasePullRequests();
+if (import.meta.main) await refreshVersionPr(process.cwd(), process.env, api);
