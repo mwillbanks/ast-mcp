@@ -161,11 +161,12 @@ export async function recordEvidence(
     validate(current.receipt, repository, context);
     await authenticate(api, current.receipt, commits);
     if (
+      current.receipt.benchmarkSha256 !== receipt.benchmarkSha256 ||
       !names.every(
         (name) => current.receipt!.packages[name] === receipt.packages[name],
       )
     )
-      throw new Error("Conflicting published integrities");
+      throw new Error("Conflicting published benchmark or package integrities");
     return;
   }
   const tree = (await api("git/trees", "POST", {

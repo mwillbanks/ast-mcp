@@ -134,7 +134,7 @@ async function verifyPublished(
   submissions: Submission[],
   version: string,
   io: PublicationIo,
-  canaryTag: string | undefined,
+  distTag: string,
 ): Promise<void> {
   const interval = 20_000;
   const maxWait = 20 * 60_000;
@@ -145,8 +145,7 @@ async function verifyPublished(
       pending.map(async ({ archive }) => {
         if (!(await verifyRegistry(archive, version, io.fetch))) return false;
         return (
-          !canaryTag ||
-          (await registryTags(archive.name, io.fetch))[canaryTag] === version
+          (await registryTags(archive.name, io.fetch))[distTag] === version
         );
       }),
     );
@@ -207,23 +206,21 @@ export async function publishNpmRelease(
   )
     throw new Error("Missing canary reservation");
   const distTag =
-    context.channel === "stable" && existing.every(Boolean)
-      ? context.distributionTag
-      : context.channel === "canary" && mode === "historical"
-        ? "canary-" + context.sourceSha
-        : await publicationTag(archives, context, history, io.fetch);
-  const canaryTag = context.channel === "canary" ? distTag : undefined;
+    context.channel === "canary" && mode === "historical"
+      ? "canary-" + context.sourceSha
+      : await publicationTag(archives, context, history, io.fetch);
   const submissions: Submission[] = [];
   for (const [index, archive] of archives.entries()) {
     if (existing[index]) {
       // A retry must not turn a failed tag propagation into a success.
       // Historical versions may originally have held the rolling tag.
-      if (canaryTag === "canary") submissions.push({ archive, exitCode: 0 });
+      if (distTag === context.distributionTag)
+        submissions.push({ archive, exitCode: 0 });
       console.log(`Verified existing ${archive.name}@${version}`);
       continue;
     }
     if (archive === root) {
-      await verifyPublished(submissions, version, io, canaryTag);
+      await verifyPublished(submissions, version, io, distTag);
       submissions.length = 0;
     }
     submissions.push({
@@ -231,7 +228,7 @@ export async function publishNpmRelease(
       exitCode: await submit(archive, io.publish, distTag),
     });
   }
-  await verifyPublished(submissions, version, io, canaryTag);
+  await verifyPublished(submissions, version, io, distTag);
   return Object.fromEntries(
     archives.map(({ name, integrity }) => [name, integrity]),
   );

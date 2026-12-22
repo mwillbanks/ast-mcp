@@ -175,7 +175,9 @@ test("reuses exact registry versions and rejects differing digests", async () =>
   const fixture = await releaseFixture();
   for (const { name } of fixture.archives) fixture.visible.add(name);
   await publishNpmRelease(fixture.args, fixture.io);
-  expect(fixture.queries).toEqual(fixture.archives.map(({ name }) => name));
+  expect(fixture.queries).toEqual(
+    [...fixture.archives, ...fixture.archives].map(({ name }) => name),
+  );
   expect(fixture.commands).toEqual([]);
 
   const name = fixture.archives[0]!.name;
@@ -243,7 +245,7 @@ test("verifies all missing platforms before submitting root for scanning", async
   expect(fixture.delays).toEqual([20_000, 20_000]);
   expect(
     fixture.queries.filter((name) => name === existing!.name),
-  ).toHaveLength(1);
+  ).toHaveLength(2);
   expect(fixture.queries.filter((name) => name === early!.name)).toHaveLength(
     3,
   );
@@ -444,4 +446,33 @@ test("does not regress latest when recovering a partially published stable versi
     }),
   ).rejects.toThrow("newer stable");
   expect(fixture.commands).toEqual([]);
+});
+
+test("cannot certify stale stable tags after new or interrupted submissions", async () => {
+  for (const existing of [0, 1, 7]) {
+    for (const stale of [base, base + "-darwin-arm64"]) {
+      const fixture = await releaseFixture();
+      for (const { name } of fixture.archives.slice(0, existing))
+        fixture.visible.add(name);
+      await expect(
+        publishNpmRelease(fixture.args, {
+          ...fixture.io,
+          fetch: async (url) =>
+            url.endsWith("/dist-tags")
+              ? Response.json({
+                  latest:
+                    decodeURIComponent(url.split("/").at(-2)!) === stale
+                      ? "1.2.2"
+                      : version,
+                })
+              : fixture.io.fetch(url),
+        }),
+      ).rejects.toThrow(stale + "@" + version);
+      if (stale !== base)
+        expect(fixture.commands.map((command) => command[2])).not.toContain(
+          fixture.args[1],
+        );
+      if (existing === 7) expect(fixture.commands).toEqual([]);
+    }
+  }
 });

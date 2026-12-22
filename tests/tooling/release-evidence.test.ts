@@ -56,6 +56,7 @@ function fixture(context = canary) {
     conclusion: "success",
     name: "Release / Verified " + evidenceDigest(receipt),
   };
+  const jobs = [job];
   const branch = "refs/heads/automation/release-evidence";
   const writes: unknown[] = [];
   const state = {
@@ -74,6 +75,10 @@ function fixture(context = canary) {
       return { sha: head };
     }
     switch (path) {
+      case "actions/runs/124":
+        return { ...run, id: 124 };
+      case "actions/runs/124/jobs?filter=all&per_page=100&page=1":
+        return { jobs: jobs.slice(1) };
       case "actions/runs/123":
         return run;
       case "actions/runs/123/jobs?filter=all&per_page=100&page=1":
@@ -102,6 +107,7 @@ function fixture(context = canary) {
   return {
     state,
     job,
+    jobs,
     run,
     receipt,
     writes,
@@ -189,4 +195,20 @@ test("rejects tampering with stored identity, benchmark or package digests", asy
   await f.record();
   f.state.stored!.packages[name] = Object.values(f.receipt.packages)[1]!;
   await expect(f.read()).rejects.toThrow("verified release job");
+});
+
+test("rejects conflicting independently verified benchmark and package evidence", async () => {
+  for (const conflict of ["benchmark", "packages"]) {
+    const f = fixture();
+    await f.record();
+    if (conflict === "benchmark") f.receipt.benchmarkSha256 = "e".repeat(64);
+    else f.receipt.packages[name] = Object.values(f.receipt.packages)[1]!;
+    f.receipt.runId = "124";
+    f.jobs.push({
+      ...f.job,
+      name: "Release / Verified " + evidenceDigest(f.receipt),
+    });
+    await expect(f.record()).rejects.toThrow("Conflicting published");
+    expect(f.writes).toHaveLength(3);
+  }
 });
