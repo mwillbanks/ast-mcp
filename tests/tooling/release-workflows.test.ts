@@ -1006,9 +1006,18 @@ describe("release workflow contracts", () => {
     expect(failure?.run).toContain("release-benchmark-evidence");
     expect(benchmark.steps?.at(-1)).toBe(failure);
     expect(job(release, "publish").needs).toContain("benchmarks");
+    expect(job(release, "verified")).toMatchObject({
+      name: "Verified ${{ needs.publish.outputs.digest }}",
+      needs: ["publish", "verify-registry"],
+      permissions: {},
+    });
+    expect(job(release, "evidence")).toMatchObject({
+      needs: ["release", "publish", "verified"],
+      permissions: { actions: "read", contents: "write" },
+    });
     expect(release.permissions).toEqual({});
     for (const [name, gate] of Object.entries(release.jobs))
-      if (name !== "publish" && name !== "reserve")
+      if (!["publish", "reserve", "verified", "evidence"].includes(name))
         expect(gate.permissions).toEqual({ contents: "read" });
   });
   test("packed qualification uses checkout Bun on each platform and installer", () => {

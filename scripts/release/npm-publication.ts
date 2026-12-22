@@ -2,8 +2,9 @@ import path from "node:path";
 
 import platforms from "../../bin/npm-platforms.json";
 import type { ReleaseContext } from "./context.ts";
+import { validateReleaseVersion } from "./render-release-notes.ts";
 
-const packageName = "@mwillbanks/ast-mcp";
+export const packageName = "@mwillbanks/ast-mcp";
 const registry = "https://registry.npmjs.org";
 
 type PublicationIo = {
@@ -79,7 +80,16 @@ async function publicationTag(
   history: ReadonlySet<string>,
   fetchRegistry: PublicationIo["fetch"],
 ) {
-  if (context.channel === "stable") return context.distributionTag;
+  if (context.channel === "stable") {
+    for (const { name } of archives) {
+      const latest = validateReleaseVersion(
+        (await registryTags(name, fetchRegistry)).latest,
+      );
+      if (Bun.semver.order(latest, context.version) > 0)
+        throw new Error("Cannot supersede a newer stable version for " + name);
+    }
+    return context.distributionTag;
+  }
   if (!history.has(context.sourceSha))
     throw new Error("Missing canary source history");
   const advanced = await Promise.all(
@@ -159,7 +169,7 @@ export async function publishNpmRelease(
   context: ReleaseContext,
   history: ReadonlySet<string>,
   mode: string,
-): Promise<void> {
+): Promise<Record<string, string>> {
   const [tag, rootArchive, matrix] = args;
   if (
     args.length !== 3 ||
@@ -197,9 +207,11 @@ export async function publishNpmRelease(
   )
     throw new Error("Missing canary reservation");
   const distTag =
-    context.channel === "canary" && mode === "historical"
-      ? "canary-" + context.sourceSha
-      : await publicationTag(archives, context, history, io.fetch);
+    context.channel === "stable" && existing.every(Boolean)
+      ? context.distributionTag
+      : context.channel === "canary" && mode === "historical"
+        ? "canary-" + context.sourceSha
+        : await publicationTag(archives, context, history, io.fetch);
   const canaryTag = context.channel === "canary" ? distTag : undefined;
   const submissions: Submission[] = [];
   for (const [index, archive] of archives.entries()) {
@@ -220,4 +232,7 @@ export async function publishNpmRelease(
     });
   }
   await verifyPublished(submissions, version, io, canaryTag);
+  return Object.fromEntries(
+    archives.map(({ name, integrity }) => [name, integrity]),
+  );
 }

@@ -91,6 +91,7 @@ async function releaseFixture(version = stable.version) {
   let registryError: Response | undefined;
   const io = {
     fetch: async (url: string) => {
+      if (url.endsWith("/dist-tags")) return Response.json({ latest: version });
       const name = packageAt(url);
       queries.push(name);
       if (registryError) return registryError;
@@ -385,4 +386,62 @@ test("a newer reservation protects rolling tags before npm exposes the newer sub
   expect(fixture.commands).toHaveLength(7);
   for (const command of fixture.commands)
     expect(command).toContain("canary-" + sha);
+});
+
+test("resumes only missing immutable archives at every publication boundary", async () => {
+  for (const channel of [stable, canary]) {
+    for (let boundary = 1; boundary <= 7; boundary++) {
+      const fixture = await releaseFixture(channel.version);
+      let interrupted = true;
+      const run = () =>
+        publish(
+          fixture.args,
+          {
+            ...fixture.io,
+            fetch: async (url) =>
+              url.endsWith("/dist-tags")
+                ? Response.json({
+                    latest: version,
+                    canary: canary.version,
+                    ["canary-" + sha]: canary.version,
+                  })
+                : fixture.io.fetch(url),
+            publish: async (command) => {
+              const code = await fixture.io.publish(command);
+              if (interrupted && fixture.commands.length === boundary)
+                throw new Error("interrupted");
+              return code;
+            },
+          },
+          channel,
+          new Set([sha]),
+          interrupted ? "rolling" : "historical",
+        );
+      await expect(run()).rejects.toThrow("interrupted");
+      interrupted = false;
+      await run();
+      expect(fixture.commands.map((command) => command[2])).toEqual(
+        fixture.archives.map((archive) => archive.file),
+      );
+      for (const command of fixture.commands.slice(boundary))
+        expect(command).toContain(
+          channel === stable ? "latest" : "canary-" + sha,
+        );
+    }
+  }
+});
+
+test("does not regress latest when recovering a partially published stable version", async () => {
+  const fixture = await releaseFixture();
+  fixture.visible.add(fixture.archives[0]!.name);
+  await expect(
+    publishNpmRelease(fixture.args, {
+      ...fixture.io,
+      fetch: async (url) =>
+        url.endsWith("/dist-tags")
+          ? Response.json({ latest: "1.10.0" })
+          : fixture.io.fetch(url),
+    }),
+  ).rejects.toThrow("newer stable");
+  expect(fixture.commands).toEqual([]);
 });

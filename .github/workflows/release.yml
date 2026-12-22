@@ -10,6 +10,8 @@ on:
         required: true
         type: string
     outputs:
+      evidence_url:
+        value: ${{ jobs.evidence.outputs.evidence_url }}
       context:
         value: ${{ jobs.release.outputs.context }}
 
@@ -234,6 +236,8 @@ jobs:
       contents: read
       id-token: write
     outputs:
+      receipt: ${{ steps.publish.outputs.receipt }}
+      digest: ${{ steps.publish.outputs.digest }}
       registry_version: ${{ steps.publish.outputs.registry_version }}
     steps:
       - uses: actions/checkout@v7
@@ -258,6 +262,10 @@ jobs:
         with:
           name: ${{ inputs.channel }}-standalone-release-matrix
           path: standalone-matrix
+      - uses: actions/download-artifact@v8
+        with:
+          name: ${{ inputs.channel }}-release-benchmark-evidence
+          path: benchmark-evidence
       - name: Publish and verify the qualified npm archives
         id: publish
         shell: bash
@@ -282,3 +290,43 @@ jobs:
       ref: ${{ needs.release.outputs.candidate_sha }}
       release_context: ${{ needs.release.outputs.context }}
       registry_version: ${{ needs.publish.outputs.registry_version }}
+
+  verified:
+    name: Verified ${{ needs.publish.outputs.digest }}
+    needs: [publish, verify-registry]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Bind registry verification to the publication receipt
+        env:
+          RECEIPT: ${{ needs.publish.outputs.receipt }}
+          DIGEST: ${{ needs.publish.outputs.digest }}
+        run: |
+          test -n "$RECEIPT"
+          test "$(printf '%s' "$RECEIPT" | sha256sum | cut -d ' ' -f 1)" = "$DIGEST"
+
+  evidence:
+    needs: [release, publish, verified]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: write
+    outputs:
+      evidence_url: ${{ steps.record.outputs.evidence_url }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: package.json
+      - id: record
+        env:
+          RELEASE_CONTEXT: ${{ needs.release.outputs.context }}
+          RECEIPT: ${{ needs.publish.outputs.receipt }}
+          GH_TOKEN: ${{ github.token }}
+        run: bun scripts/release/record-evidence.ts

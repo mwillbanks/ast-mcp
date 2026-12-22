@@ -550,5 +550,6 @@ jobs:
       channel: canary
       source_sha: ${{ inputs.canary_sha || github.sha }}
     permissions:
+      actions: read
       contents: write
       id-token: write
