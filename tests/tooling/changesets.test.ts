@@ -205,3 +205,28 @@ test("reject duplicate summaries and never overwrite published pages", async () 
   await expect(prepareVersion(root)).rejects.toThrow("already exists");
   expect(await readFile(existing, "utf8")).toBe("Released.");
 });
+test("a second changeset cannot close the first changeset's fence", async () => {
+  for (const delimiter of ["~~~", "```"]) {
+    const root = await fixture({
+      a:
+        bump("patch") +
+        "\n## Details\n\n" +
+        delimiter +
+        "mermaid\nflowchart LR\nA --> B",
+      b:
+        bump("minor").replace("#42", "#43") +
+        "\n## Details\n\nOther detail.\n\n" +
+        delimiter,
+    });
+    await expect(buildPreview(root)).rejects.toThrow(
+      "Unclosed release code fence",
+    );
+    await expect(prepareVersion(root)).rejects.toThrow(
+      "Unclosed release code fence",
+    );
+    expect((await readReleasePlan(root)).changesetIds).toEqual(["a", "b"]);
+    expect(() =>
+      parseReleaseSummary("Summary.\n\n## Details\n\n" + delimiter),
+    ).toThrow("Unclosed");
+  }
+});

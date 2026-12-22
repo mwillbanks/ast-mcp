@@ -5,18 +5,42 @@ import { unified } from "unified";
 
 const parser = unified().use(markdown).use(gfm).use(mdx);
 
-function assertPortable(node: {
+type MarkdownNode = {
   type: string;
-  children?: readonly { type: string }[];
-}) {
+  value?: unknown;
+  children?: readonly MarkdownNode[];
+  position?: { start: { offset?: number }; end: { offset?: number } };
+};
+function assertPortable(node: MarkdownNode, source: string) {
+  if (node.type === "code" && node.position) {
+    // CommonMark implicitly closes an unfinished fence at EOF. That boundary
+    // disappears when we concatenate details from independent changesets.
+    const raw = source.slice(
+      node.position.start.offset,
+      node.position.end.offset,
+    );
+    const opening = /^(`{3,}|~{3,})/u.exec(raw)?.[1];
+    if (opening) {
+      const closing = /\n[ \t>]*(`{3,}|~{3,})[ \t]*$/u.exec(raw)?.[1];
+      const bodyLines =
+        typeof node.value === "string" && node.value !== ""
+          ? node.value.split("\n").length
+          : 0;
+      if (
+        !closing?.startsWith(opening) ||
+        raw.split("\n").length < bodyLines + 2
+      )
+        throw new Error("Unclosed release code fence");
+    }
+  }
   if (node.type.startsWith("mdx") || node.type === "html")
     throw new Error("Release content must not contain executable MDX or HTML");
-  node.children?.forEach(assertPortable);
+  node.children?.forEach((child) => assertPortable(child, source));
 }
 
 export function portableMarkdown(source: string) {
   const root = parser.parse(source);
-  assertPortable(root);
+  assertPortable(root, source);
   return root;
 }
 
