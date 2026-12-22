@@ -1,0 +1,37 @@
+scripts/release/npm-publication.ts
+  s_023905bd97e354::t_2268e57da80764 59-73,87,127,135-141,193,204,212
+  s_023905bd97e354::t_52f1c64ed52cfc 83-86,88,92-105,112-113,207-210
+  s_023905bd97e354::t_340cd80f5ee134 89-91
+  s_023905bd97e354::t_0d4fbc7a728fe0 4,74-82,159-160,166,192,194,205
+  s_023905bd97e354::t_3d75e0214cdb32 197-199
+tests/tooling/npm-publication.test.ts
+  s_023905bd97e354::t_52f1c64ed52cfc 6-7,12-17,32-33,145-146,221,232,249,284,287-290,295-301,314-361
+  s_023905bd97e354::t_2268e57da80764 291-294,302-313,362-375
+  s_023905bd97e354::t_9bdd7da11bf236 376
+.github/workflows/ci.yml
+  s_023905bd97e354::t_1a033e3fc80ff1 11-12,80,83,87-90,545,550
+  s_023905bd97e354::t_4cdccbfc8cbd22 82
+  s_023905bd97e354::t_0d4fbc7a728fe0 546
+scripts/release/publish-npm.ts
+  s_023905bd97e354::t_52f1c64ed52cfc 5-24
+  s_023905bd97e354::t_0d4fbc7a728fe0 1,4
+tests/tooling/release-workflows.test.ts
+  s_023905bd97e354::t_0d4fbc7a728fe0 848
+  s_023905bd97e354::t_1a033e3fc80ff1 674-675,692,708-711,713,721,846-847,850,867
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "f41c51885e0824c4161be9c6d277724ebc589c8d",
+  "prompts": {},
+  "sessions": {
+    "s_023905bd97e354": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a29e5f-2d86-72c2-8389-3ac63a4347d0",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Mike Willbanks <me@mike.engineer>"
+    }
+  }
+}
