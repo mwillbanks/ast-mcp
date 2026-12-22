@@ -64,7 +64,7 @@ function job(source: Workflow, name: string): Job {
   return result;
 }
 describe("standalone release contracts", () => {
-  test("builds each target on one host and qualifies the exact shared archive", () => {
+  test("builds each target natively and qualifies the exact shared archive", () => {
     const targets = [
       "darwin-arm64",
       "linux-arm64",
@@ -74,21 +74,26 @@ describe("standalone release contracts", () => {
       "windows-x64",
     ];
     const build = job(standalone, "build");
-    expect(build.strategy).toBeUndefined();
-    const compile = build.steps?.find((step) =>
-      step.name?.startsWith("Compile ESM bytecode"),
+    const native = job(standalone, "compile");
+    expect(build.needs).toBe("compile");
+    const compile = native.steps?.find((step) =>
+      step.name?.startsWith("Compile trimmed AOT executable"),
     )?.run;
-    expect(
-      compile
-        ?.match(/for target in ([^;]+); do/)?.[1]
-        ?.split(" ")
-        .map((target) => target.replace(/^bun-/, ""))
-        .sort(),
-    ).toEqual(targets);
     expect(compile).toContain('--target "$target"');
-    expect(compile).toContain("ast-mcp-bytecode");
-    expect(compile).toContain("shasum -a 256");
-
+    expect(compile).toContain("ast-mcp-aot");
+    expect(compile).toContain("oven/bun:");
+    expect(compile).toContain('Bun.CryptoHasher("sha256")');
+    expect(native.strategy).toEqual(job(standalone, "qualify").strategy);
+    expect(
+      native.steps?.find((step) =>
+        step.uses?.startsWith("actions/upload-artifact@"),
+      )?.with?.name,
+    ).toBe("standalone-bun-${{ matrix.target }}");
+    expect(
+      build.steps?.find((step) =>
+        step.uses?.startsWith("actions/download-artifact@"),
+      )?.with?.pattern,
+    ).toBe("standalone-bun-*");
     const qualify = job(standalone, "qualify");
     expect(qualify.needs).toBe("build");
     const matrix = qualify.strategy?.matrix;
@@ -99,7 +104,7 @@ describe("standalone release contracts", () => {
     expect(
       qualify.steps
         ?.filter((step) => step.run?.includes("qualify-standalone.ts"))
-        .map(({ run }) => run?.includes("--bytecode-only --with-pm")),
+        .map(({ run }) => run?.includes("--compiled-only --with-pm")),
     ).toEqual([true, true]);
 
     const upload = build.steps?.find((step) =>
@@ -942,6 +947,7 @@ describe("release workflow contracts", () => {
       [release, "validate", "${{ needs.release.outputs.candidate_sha }}"],
       [release, "build", "${{ needs.release.outputs.candidate_sha }}"],
       [release, "publish", "${{ needs.release.outputs.candidate_sha }}"],
+      [standalone, "compile", "${{ inputs.ref }}"],
       [standalone, "build", "${{ inputs.ref }}"],
       [standalone, "qualify", "${{ inputs.ref }}"],
       [consumers, "consumers", "${{ inputs.release_sha }}"],
@@ -1098,11 +1104,9 @@ describe("release workflow contracts", () => {
       step.run?.includes("release-candidate.ts restore-matrix"),
     );
     expect(restoreMatrix?.if).toBe("inputs.recovery_tag != ''");
-    expect(
-      job(standalone, "build").steps?.find((step) =>
-        step.name?.startsWith("Compile ESM bytecode"),
-      )?.if,
-    ).toBe("inputs.recovery_tag == ''");
+    expect(job(standalone, "compile").if).toContain(
+      "inputs.recovery_tag == ''",
+    );
     expect(job(release, "standalone").with?.recovery_tag).toContain(
       "needs.release.outputs.published_recovery == 'true'",
     );

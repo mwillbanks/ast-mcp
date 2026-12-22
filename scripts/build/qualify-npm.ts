@@ -15,6 +15,7 @@ import path from "node:path";
 import platforms from "../../bin/npm-platforms.json";
 import { commandForPlatform } from "../../src/runtime/subprocess";
 import { assertArchiveVersion, verifyArchive } from "./pack-npm";
+import { standaloneLancePackage } from "./standalone";
 
 const packageName = "@mwillbanks/ast-mcp";
 type Target = keyof typeof platforms;
@@ -133,7 +134,13 @@ function resolveInstalledNative(
   assert.equal(requireInstalled(packageManifest).version, version);
   const name = `${packageName}-${target}`;
   const manifest = requireInstalled.resolve(`${name}/package.json`);
-  assert.equal(requireInstalled(manifest).version, version);
+  const platformPackage = requireInstalled(manifest);
+  assert.equal(platformPackage.version, version);
+  const lance = standaloneLancePackage(target);
+  const requirePlatform = createRequire(manifest);
+  const addon = requirePlatform(lance + "/package.json");
+  assert.equal(addon.name, lance);
+  assert.equal(addon.version, platformPackage.dependencies[lance]);
   for (const other of Object.keys(platforms)) {
     if (other === target) continue;
     assert.throws(
@@ -271,7 +278,7 @@ try {
     target,
   );
   const globalPlatform = resolveInstalledNative(global, version, target);
-  const binaryName = windows ? "ast-mcp-bytecode.exe" : "ast-mcp-bytecode";
+  const binaryName = windows ? "ast-mcp-aot.exe" : "ast-mcp-aot";
   const localBinary = path.join(platformDirectory, binaryName);
   const globalBinary = path.join(globalPlatform, binaryName);
   for (const executable of [localShim, globalShim, localBinary, globalBinary])
@@ -349,7 +356,7 @@ try {
       process.execPath,
       qualify,
       platformDirectory,
-      "--bytecode-only",
+      "--compiled-only",
       "--with-pm",
       ...(sharedStdio ? [] : ["--direct-stdio"]),
     ],

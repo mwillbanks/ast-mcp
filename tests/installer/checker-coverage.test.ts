@@ -51,7 +51,7 @@ test("checker ignores unrelated package hook names and rejects duplicate install
   const installed = `${JSON.stringify(entry)} hook`;
   const unrelated = [
     '"/custom/ast-mcp-bun" hook',
-    '"/custom/ast-mcp-bytecode.exe" hook',
+    '"/custom/ast-mcp-aot.exe" hook',
   ];
   const wrapped = `bun ${installed}`;
   const time = createMockTime();

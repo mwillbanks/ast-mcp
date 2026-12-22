@@ -122,7 +122,7 @@ function stableGlobalCliEntry(
 }
 
 function resolvedCliAlias(alias: string, platform: NodeJS.Platform): string {
-  if (!/^ast-mcp-bytecode(?:[.]exe)?$/iu.test(path.basename(process.execPath)))
+  if (!/^ast-mcp-aot(?:[.]exe)?$/iu.test(path.basename(process.execPath)))
     return alias;
   const executable = realpathSync(process.execPath);
   return (

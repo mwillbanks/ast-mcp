@@ -356,7 +356,10 @@ export async function candidateCommand(
       throw new Error("Release asset digest mismatch");
   }
 
-  async function extract(archive: string, destination: string): Promise<void> {
+  async function extract(
+    archive: string,
+    destination: string,
+  ): Promise<string> {
     const entries = (await command(["tar", "-tzf", archive])).split("\n");
     if (
       entries.some(
@@ -364,8 +367,15 @@ export async function candidateCommand(
       )
     )
       throw new Error("Unsafe standalone archive paths");
+    // A verified previous release can use a different executable name.
+    const binaries = entries.filter((entry) =>
+      /^ast-mcp-[a-z0-9-]+$/u.test(entry),
+    );
+    if (binaries.length !== 1 || !binaries[0])
+      throw new Error("Expected one standalone executable");
     await command(["mkdir", "-p", destination]);
     await command(["tar", "-xzf", archive, "-C", destination]);
+    return path.join(destination, binaries[0]);
   }
 
   async function verifyLocalArchive(
@@ -427,9 +437,11 @@ export async function candidateCommand(
     );
     await verifyLocalArchive(currentArchive);
     const candidateDirectory = path.resolve(directory, "candidate");
-    await extract(currentArchive, candidateDirectory);
+    const candidate = await extract(currentArchive, candidateDirectory);
+    if (path.basename(candidate) !== "ast-mcp-aot")
+      throw new Error("Expected trimmed AOT executable");
     const candidateCommand = JSON.stringify([
-      path.join(candidateDirectory, "ast-mcp-bytecode"),
+      candidate,
       "mcp",
       "--shared-stdio",
     ]);
@@ -456,14 +468,9 @@ export async function candidateCommand(
       );
       await verifyLocalArchive(previousArchive);
       const previousDirectory = path.resolve(directory, "previous");
-      await extract(previousArchive, previousDirectory);
+      const baseline = await extract(previousArchive, previousDirectory);
       args.push(
-        "--command=" +
-          JSON.stringify([
-            path.join(previousDirectory, "ast-mcp-bytecode"),
-            "mcp",
-            "--shared-stdio",
-          ]),
+        "--command=" + JSON.stringify([baseline, "mcp", "--shared-stdio"]),
       );
       args.push("--compare-command=" + candidateCommand);
     }

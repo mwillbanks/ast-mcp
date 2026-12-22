@@ -15,12 +15,12 @@ import {
 import { createMockTime } from "../support/mock-time";
 
 test("account lookup uses the current runtime and clears native home overrides inside its child", () => {
-  const command = accountLookupCommand();
+  const { argv: command, input } = accountLookupCommand();
   expect(command[0]).toBe(process.execPath);
-  expect(command.slice(1, 3)).toEqual(["--no-env-file", "--eval"]);
-  expect(command[3]).toContain("delete process.env[key]");
-  expect(command[3]).toContain("USERPROFILE");
-  expect(command[3]).toContain("os.userInfo()");
+  expect(command.slice(1, 3)).toEqual(["--no-env-file", "-"]);
+  expect(input).toContain("delete process.env[key]");
+  expect(input).toContain("USERPROFILE");
+  expect(input).toContain("os.userInfo()");
   expect(command.join(" ")).not.toContain("powershell");
 });
 
@@ -32,7 +32,7 @@ test.skipIf(process.platform !== "win32")(
     );
     const original = Bun.spawn;
     const baseline = await readSystemAccount();
-    const command = accountLookupCommand();
+    const { argv: command } = accountLookupCommand();
     const spawned: ReturnType<typeof Bun.spawn>[] = [];
     const spawn = spyOn(Bun, "spawn").mockImplementation(((_args, options) => {
       const child = original(command, {

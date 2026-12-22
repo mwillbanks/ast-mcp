@@ -6,6 +6,7 @@ import path from "node:path";
 
 import platforms from "../../bin/npm-platforms.json";
 import { bundleOnnx } from "./bundle-onnx";
+import { standaloneLancePackage } from "./standalone";
 
 const root = path.resolve(import.meta.dir, "../..");
 type Target = keyof typeof platforms;
@@ -138,13 +139,34 @@ async function platformArchive(
   assertArchiveVersion(sourceManifest.version);
   const executable = path.join(
     packageDirectory,
-    platform === "windows-x64" ? "ast-mcp-bytecode.exe" : "ast-mcp-bytecode",
+    platform === "windows-x64" ? "ast-mcp-aot.exe" : "ast-mcp-aot",
   );
   await chmod(executable, 0o755);
   await copyFile(
     path.join(root, "LICENSE"),
     path.join(packageDirectory, "LICENSE"),
   );
+  // The standalone archive is self-contained. npm installs the exact native
+  // LanceDB dependency instead of shipping a second copy in the platform tar.
+  const lance = standaloneLancePackage(platform);
+  const lanceDirectory = path.join(
+    packageDirectory,
+    "runtime",
+    "node_modules",
+    lance,
+  );
+  const addon = await Bun.file(
+    path.join(lanceDirectory, "package.json"),
+  ).json();
+  assert.equal(addon.name, lance);
+  assert.match(addon.version, /^\d+\.\d+\.\d+$/u);
+  assert(
+    Bun.semver.satisfies(
+      addon.version,
+      sourceManifest.optionalDependencies[lance],
+    ),
+  );
+  await rm(lanceDirectory, { recursive: true });
   const metadata = platforms[platform];
   await Bun.write(
     path.join(packageDirectory, "package.json"),
@@ -153,6 +175,7 @@ async function platformArchive(
         name: `${sourceManifest.name}-${platform}`,
         version: sourceManifest.version,
         description: `AST-MCP standalone executable for ${platform}`,
+        dependencies: { [lance]: addon.version },
         os: [metadata.os],
         cpu: [metadata.cpu],
         ...("libc" in metadata ? { libc: [metadata.libc] } : {}),

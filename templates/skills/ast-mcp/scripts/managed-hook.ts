@@ -14,8 +14,8 @@ const legacyHookNames = [
 const packageHookNames = [
   "ast-mcp-bun",
   "ast-mcp-bun.cmd",
-  "ast-mcp-bytecode",
-  "ast-mcp-bytecode.exe",
+  "ast-mcp-aot",
+  "ast-mcp-aot.exe",
 ];
 
 function hookBasename(entry: string) {

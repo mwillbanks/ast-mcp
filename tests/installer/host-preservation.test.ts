@@ -553,7 +553,7 @@ test.each([...new Set<NodeJS.Platform>([process.platform, "win32"])])(
       const nativeName = `${packageName}-${windows ? "windows" : platform}-${process.arch}`;
       const shim = `./node_modules/.bin/ast-mcp${windows ? ".CMD" : ""}`;
       const bun = `./node_modules/.bin/ast-mcp-bun${windows ? ".CMD" : ""}`;
-      const native = `./node_modules/${nativeName}/ast-mcp-bytecode${windows ? ".exe" : ""}`;
+      const native = `./node_modules/${nativeName}/ast-mcp-aot${windows ? ".exe" : ""}`;
       const previousBun = windows
         ? bun.replace(/\.CMD$/u, ".cmd").replaceAll("/", "\\")
         : bun;
@@ -604,7 +604,7 @@ test.each([...new Set<NodeJS.Platform>([process.platform, "win32"])])(
       const quotedHook = (entry: string) => `${JSON.stringify(entry)} hook`;
       const custom = [
         factory(quotedHook("/custom/ast-mcp-bun")),
-        factory(quotedHook("/custom/ast-mcp-bytecode.exe")),
+        factory(quotedHook("/custom/ast-mcp-aot.exe")),
         ...(!windows ? [factory(quotedHook(bun.replace(/bun$/u, "BUN")))] : []),
       ];
       const factoryHooks = [

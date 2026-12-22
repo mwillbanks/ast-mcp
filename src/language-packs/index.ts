@@ -156,7 +156,7 @@ function readVerifiedBytes(
 const abiProbeScript = `
   import { dlopen, read } from "bun:ffi";
   import { existsSync } from "node:fs";
-  const [file, symbol, abi] = process.argv.slice(1);
+  const [file, symbol, abi] = process.argv.slice(2);
   if (!existsSync(file)) process.exit(3);
   let library;
   try {
@@ -177,8 +177,7 @@ export function probeNativePackAbi(
     [
       process.execPath,
       "--no-env-file",
-      "--eval",
-      abiProbeScript,
+      "-",
       libraryPath,
       descriptor.languageSymbol,
       String(descriptor.abi),
@@ -191,7 +190,7 @@ export function probeNativePackAbi(
         WINDIR: process.env.WINDIR,
       },
       stderr: "ignore",
-      stdin: "ignore",
+      stdin: Buffer.from(abiProbeScript),
       stdout: "ignore",
       timeout: 5_000,
     },

@@ -171,7 +171,7 @@ function runtime() {
     bodies: [] as Record<string, unknown>[],
     printed: [] as string[],
     deleted: [] as number[],
-    tarEntries: "ast-mcp-bytecode\nruntime/addon.node",
+    tarEntries: "ast-mcp-aot\nruntime/addon.node",
     verifyFailure: false,
     benchmarkCode: 0,
     collectCode: 0,
@@ -242,7 +242,13 @@ function runtime() {
         return { code: 1, output: "", error: "command unavailable" };
       if (args[0] === "mkdir") return ok();
       if (args[0] === "tar")
-        return ok(args[1] === "-tzf" ? state.tarEntries : "");
+        return ok(
+          args[1] === "-tzf"
+            ? args[2]?.startsWith(evidence)
+              ? "ast-mcp-previous\nruntime/addon.node"
+              : state.tarEntries
+            : "",
+        );
       if (args[0] === "git") {
         if (args[1] === "rev-parse") {
           if (args.at(-1) === "HEAD") return ok(state.checkoutSha);
@@ -534,9 +540,12 @@ describe("release orchestration", () => {
     const measure = fixture.state.calls.find(
       ({ args }) => args[1] === "scripts/benchmark/shared-runtime-baseline.ts",
     )!;
+    expect(measure.args.find((arg) => arg.startsWith("--command="))).toContain(
+      "ast-mcp-previous",
+    );
     expect(
-      measure.args.some((arg) => arg.startsWith("--compare-command=")),
-    ).toBe(true);
+      measure.args.find((arg) => arg.startsWith("--compare-command=")),
+    ).toContain("ast-mcp-aot");
     const collect = fixture.state.calls.find(
       ({ args }) => args[2] === "collect",
     )!;
@@ -654,6 +663,17 @@ describe("release orchestration", () => {
       await expect(
         fixture.run(["benchmark", matrix, evidence]),
       ).rejects.toThrow(message!);
+    }
+    for (const entries of [
+      "ast-mcp-wrong",
+      "ast-mcp-aot\nast-mcp-other",
+      "runtime/only",
+    ]) {
+      const fixture = runtime();
+      fixture.state.tarEntries = entries;
+      await expect(
+        fixture.run(["benchmark", matrix, evidence]),
+      ).rejects.toThrow("Expected");
     }
     for (const entries of ["/escape", "runtime/../../escape"]) {
       const fixture = runtime();
