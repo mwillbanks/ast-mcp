@@ -31,5 +31,10 @@ await publishNpmRelease(
   },
   context,
   history,
-  await publicationMode(context.sourceSha, process.env.CANARY_MODE ?? "", api),
+  await publicationMode(
+    context.sourceSha,
+    process.env.CANARY_MODE ?? "",
+    history,
+    api,
+  ),
 );

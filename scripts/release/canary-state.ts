@@ -103,9 +103,19 @@ export async function mainHistory(root: string) {
 
 // GitHub can rerun only failed jobs. Never rely solely on the output of a
 // reservation job that might have succeeded before a newer workflow ran.
-export async function publicationMode(source: string, mode: string, read: Api) {
+export async function publicationMode(
+  source: string,
+  mode: string,
+  history: ReadonlySet<string>,
+  read: Api,
+) {
   if (mode !== "rolling") return mode;
   const watermark = await marker(read, "watermark");
   if (!watermark.sha) throw new Error("Missing publication watermark");
-  return watermark.sha === source ? "rolling" : "historical";
+  if (watermark.sha === source) return "rolling";
+  // A stale replica can still show an ancestor immediately after promotion.
+  // Do not burn the immutable version under a historical tag in that case.
+  if (history.has(watermark.sha))
+    throw new Error("Stale publication watermark");
+  return "historical";
 }

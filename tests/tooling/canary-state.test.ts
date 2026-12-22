@@ -33,12 +33,22 @@ test("reserve before publishing and never move the watermark backwards on retrie
     "not on main",
   );
   expect(await reserveCanary(api, commits, middle)).toBe("rolling");
-  expect(await publicationMode(middle, "rolling", api)).toBe("rolling");
+  const history = new Set([middle, oldest]);
+  await expect(
+    publicationMode(newest, "rolling", new Set(commits), api),
+  ).rejects.toThrow("Stale publication watermark");
+  expect(await publicationMode(middle, "rolling", history, api)).toBe(
+    "rolling",
+  );
   expect(await reserveCanary(api, commits, newest)).toBe("rolling");
   expect(await reserveCanary(api, commits, middle)).toBe("historical");
   expect(await reserveCanary(api, [middle, oldest], middle)).toBe("historical");
-  expect(await publicationMode(middle, "rolling", api)).toBe("historical");
-  expect(await publicationMode(middle, "historical", api)).toBe("historical");
+  expect(await publicationMode(middle, "rolling", history, api)).toBe(
+    "historical",
+  );
+  expect(await publicationMode(middle, "historical", history, api)).toBe(
+    "historical",
+  );
   expect(writes).toEqual([
     {
       path: "git/refs",
@@ -52,7 +62,7 @@ test("reserve before publishing and never move the watermark backwards on retrie
     },
   ]);
   await expect(
-    publicationMode(middle, "rolling", async () => []),
+    publicationMode(middle, "rolling", history, async () => []),
   ).rejects.toThrow("Missing publication watermark");
   await expect(
     reserveCanary(async () => ref("watermark", "bad"), commits, middle),
