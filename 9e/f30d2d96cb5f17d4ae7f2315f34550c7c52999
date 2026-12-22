@@ -1,0 +1,26 @@
+templates/skills/ast-mcp/scripts/managed-hook.ts
+  s_023905bd97e354::t_2ef645cf599c8c 19-21
+tests/installer/host-preservation.test.ts
+  s_023905bd97e354::t_2ef645cf599c8c 564-567,640-644
+  s_023905bd97e354::t_94a5553e21dcce 563,613-614,621
+src/installer/index.ts
+  s_023905bd97e354::t_2ef645cf599c8c 247-256
+src/hooks/managed.ts
+  s_023905bd97e354::t_2ef645cf599c8c 19-21
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "9ef30d2d96cb5f17d4ae7f2315f34550c7c52999",
+  "prompts": {},
+  "sessions": {
+    "s_023905bd97e354": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a29e5f-2d86-72c2-8389-3ac63a4347d0",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Mike Willbanks <me@mike.engineer>"
+    }
+  }
+}
