@@ -13,9 +13,12 @@ test("authenticate the exact generated candidate before merge, after squash or m
     const file = async (name: string, value: string) =>
       writeFile(join(root, name), value);
     await Promise.all(
-      [".github/workflows", ".changeset", "website/content/docs/releases"].map(
-        (dir) => mkdir(join(root, dir), { recursive: true }),
-      ),
+      [
+        ".github/workflows",
+        ".changeset",
+        "website/content/docs/releases",
+        "scripts/release",
+      ].map((dir) => mkdir(join(root, dir), { recursive: true })),
     );
     await file(".github/workflows/canary-reconcile.yml", "cutover");
     await file(
@@ -35,6 +38,7 @@ test("authenticate the exact generated candidate before merge, after squash or m
       JSON.stringify({
         name: "@mwillbanks/ast-mcp",
         version: "1.0.0",
+        packageManager: "bun@" + Bun.version,
         devDependencies: { fixture: "file:./fixture" },
       }),
     );
@@ -60,12 +64,30 @@ test("authenticate the exact generated candidate before merge, after squash or m
           .quiet()
           .text()
       ).trim();
+    const generator = "scripts/release/create-release-pr.ts";
+    const implementation = new URL(
+      "../../scripts/release/create-release-pr.ts",
+      import.meta.url,
+    ).href;
+    await file(
+      generator,
+      `import {generateVersionTree as generate} from ${JSON.stringify(implementation)};
+export async function generateVersionTree(root) {
+  const result = await generate(root);
+  await Bun.write("base-marker", "generated only at base");
+  await Bun.$\`git add base-marker\`;
+  return {...result,tree:(await Bun.$\`git write-tree\`.text()).trim()};
+}`,
+    );
     await git("init", "-b", "main");
     await git("add", "-A");
     await git("commit", "-m", "base");
     const base = await git("rev-parse", "HEAD");
     const candidate = await generateVersionTree(root);
-    const tree = candidate!.tree;
+    await file("base-marker", "generated only at base");
+    await git("add", "base-marker");
+    const tree = await git("write-tree");
+    candidate!.tree = tree;
     await git("commit", "-m", "candidate");
     const head = await git("rev-parse", "HEAD");
     const repository = "owner/repo";
@@ -136,7 +158,13 @@ test("authenticate the exact generated candidate before merge, after squash or m
       expect(await run(source, "auto", async () => candidate)).toBe(source);
       expect(seen).toEqual([base, source]);
     }
-    await git("commit", "--allow-empty", "-m", "newer main");
+    await file(generator, 'throw new Error("wrong generator");');
+    await file(
+      "package.json",
+      JSON.stringify({ version: "1.0.1", packageManager: "bun@9.9.9" }),
+    );
+    await git("add", "-A");
+    await git("commit", "-m", "newer main");
     const tip = await git("rev-parse", "HEAD");
     expect(await run(tip, "auto")).toBeUndefined();
     const output = join(root, "outputs");
@@ -166,7 +194,7 @@ test("authenticate the exact generated candidate before merge, after squash or m
     await expect(
       runProof(root, { ...env, GITHUB_SHA: base }, request),
     ).rejects.toThrow("checkout");
-    expect(await run(squash, "recover", async () => candidate)).toBe(squash);
+    expect(await run(squash, "recover")).toBe(squash);
     await expect(
       proveCandidate(root, request, repository, squash, "recover", async () => {
         throw new Error("missing evidence");

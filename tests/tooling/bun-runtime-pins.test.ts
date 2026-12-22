@@ -42,14 +42,22 @@ test("active Bun pins follow the root package manager", async () => {
     root.pathname,
   )) {
     const workflow = Bun.YAML.parse(await repositoryText(path)) as {
-      jobs: Record<string, { steps?: { uses?: string; with?: unknown }[] }>;
+      jobs: Record<
+        string,
+        { steps?: { uses?: string; with?: unknown; if?: string }[] }
+      >;
     };
     for (const job of Object.values(workflow.jobs)) {
       for (const step of job.steps ?? []) {
         if (step.uses?.startsWith("oven-sh/setup-bun@")) {
           setupSteps++;
+          const historical =
+            job === workflow.jobs["release-proof"] &&
+            step.if === "inputs.stable_sha != '' || inputs.canary_sha != ''";
           expect(step.with).toMatchObject({
-            "bun-version-file": "package.json",
+            "bun-version-file": historical
+              ? "${{ runner.temp }}/generator/package.json"
+              : "package.json",
           });
           expect(step.with).not.toHaveProperty("bun-version");
         }

@@ -184,6 +184,7 @@ function runtime() {
     publishedSha: first,
     checkoutSha: first,
     promotedTarget: first,
+    corruptNotes: false,
     manifestVersion: "0.9.2",
     remoteTag: undefined as string | undefined,
     remoteTagStatus: 200,
@@ -306,6 +307,9 @@ function runtime() {
             state.bodies.push(body);
             if (body.draft === false) {
               current.draft = false;
+              current.body = state.corruptNotes
+                ? "tampered"
+                : String(body.body);
               current.target_commitish = state.promotedTarget;
               state.tags.set(current.tag_name, state.publishedSha);
             }
@@ -421,6 +425,10 @@ describe("release orchestration", () => {
     await run(["attach", matrix, report, rootPackage]);
     await run(["promote", matrix, report, rootPackage]);
     await run(["promote", matrix, report, rootPackage]);
+    state.current.body = "tampered";
+    await expect(run(["promote", matrix, report, rootPackage])).rejects.toThrow(
+      "notes mismatch",
+    );
     fixture.asset(state.current, "extra", "untrusted");
     await expect(run(["promote", matrix, report, rootPackage])).rejects.toThrow(
       "Unexpected stable release assets",
@@ -843,15 +851,16 @@ describe("release orchestration", () => {
   });
 
   test("publication verifies both the release response and resulting tag", async () => {
-    for (const issue of ["release", "tag"]) {
+    for (const issue of ["release", "notes", "tag"]) {
       const fixture = runtime();
       fixture.retain();
       if (issue === "release") fixture.state.promotedTarget = second;
+      else if (issue === "notes") fixture.state.corruptNotes = true;
       else fixture.state.publishedSha = second;
       await expect(
         fixture.run(["promote", matrix, report, rootPackage]),
       ).rejects.toThrow(
-        issue === "release"
+        issue !== "tag"
           ? "Published release does not match"
           : "Published tag does not match",
       );

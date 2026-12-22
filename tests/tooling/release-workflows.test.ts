@@ -900,6 +900,23 @@ describe("release workflow contracts", () => {
     ).toBe("inputs.expected_sha != ''");
     const proof = job(ci, "release-proof");
     expect(proof.needs).toEqual(["ci-acceptance", "release"]);
+    const historical = proof.steps!.findIndex(
+      (step) =>
+        step.with?.["bun-version-file"] ===
+        "${{ runner.temp }}/generator/package.json",
+    );
+    expect(proof.steps![historical - 1]?.env?.SOURCE_SHA).toBe(
+      "${{ inputs.stable_sha || inputs.canary_sha }}",
+    );
+    expect(proof.steps![historical - 1]?.run).toContain(
+      'git show "$SOURCE_SHA^1:package.json"',
+    );
+    expect(proof.steps![historical + 1]?.run).toContain(
+      "BASE_BUN=$RUNNER_TEMP/generator/bun",
+    );
+    expect(proof.steps![historical + 2]?.with?.["bun-version-file"]).toBe(
+      "package.json",
+    );
     expect(proof.if).toContain("needs.release.result == 'success'");
     expect(proof.if).toContain("inputs.stable_sha != ''");
     expect(job(ci, "stable")).toMatchObject({

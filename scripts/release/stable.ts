@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { api } from "./canary-controller.ts";
 import { type Api, mainHistory } from "./canary-state.ts";
 import { releaseContext } from "./context.ts";
-import { generateVersionTree } from "./create-release-pr.ts";
+import type { generateVersionTree } from "./create-release-pr.ts";
 import { readEvidence } from "./evidence.ts";
 
 const branch = "chore/changesets-release";
@@ -31,10 +31,20 @@ async function regenerate(root: string, base: string) {
       .cwd(root)
       .quiet();
     try {
-      await Bun.$`${process.execPath} ci --ignore-scripts`
+      const bun = process.env.BASE_BUN || process.execPath;
+      const manifest = await Bun.file(join(checkout, "package.json")).json();
+      const version = (await Bun.$`${bun} --version`.quiet().text()).trim();
+      if (manifest.packageManager !== "bun@" + version)
+        throw new Error("Wrong release generator runtime");
+      await Bun.$`${bun} ci --ignore-scripts`.cwd(checkout).quiet();
+      // Load the generator and its dependency graph in the authenticated
+      // checkout, not from the potentially newer proof controller.
+      const script =
+        'import {generateVersionTree} from "./scripts/release/create-release-pr.ts"; console.log(JSON.stringify(await generateVersionTree(process.cwd())))';
+      return (await Bun.$`${bun} -e ${script}`
         .cwd(checkout)
-        .quiet();
-      return await generateVersionTree(checkout);
+        .quiet()
+        .json()) as Awaited<ReturnType<typeof generateVersionTree>>;
     } finally {
       await Bun.$`git worktree remove --force ${checkout}`.cwd(root).quiet();
     }

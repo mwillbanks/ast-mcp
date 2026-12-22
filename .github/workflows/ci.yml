@@ -618,6 +618,22 @@ jobs:
           fetch-depth: 0
           ref: ${{ github.event.pull_request.head.sha || inputs.expected_sha || github.sha }}
           persist-credentials: false
+      - name: Select historical generator toolchain
+        if: inputs.stable_sha != '' || inputs.canary_sha != ''
+        env:
+          SOURCE_SHA: ${{ inputs.stable_sha || inputs.canary_sha }}
+        run: |
+          mkdir "$RUNNER_TEMP/generator"
+          git show "$SOURCE_SHA^1:package.json" > "$RUNNER_TEMP/generator/package.json"
+      - uses: oven-sh/setup-bun@v2
+        if: inputs.stable_sha != '' || inputs.canary_sha != ''
+        with:
+          bun-version-file: ${{ runner.temp }}/generator/package.json
+      - name: Keep the generator separate from the trusted main controller
+        if: inputs.stable_sha != '' || inputs.canary_sha != ''
+        run: |
+          cp "$(command -v bun)" "$RUNNER_TEMP/generator/bun"
+          echo "BASE_BUN=$RUNNER_TEMP/generator/bun" >> "$GITHUB_ENV"
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version-file: package.json

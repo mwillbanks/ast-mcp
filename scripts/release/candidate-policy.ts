@@ -17,6 +17,7 @@ const targets = [
 export type CandidateRelease = {
   id: number;
   tag_name: string;
+  body?: string | null;
   target_commitish: string;
   draft: boolean;
   prerelease: boolean;
@@ -675,7 +676,6 @@ export async function candidateCommand(
     const initial = await identity();
     const { tag, sha } = initial;
     if (!legacyRelease(tag)) await benchmarkTool(["verify", report, tag, sha]);
-    if (!initial.release.draft && !io.env.RELEASE_CONTEXT) return;
     const body = await notes(report);
     const files: string[] = [];
     const npmFiles = [rootPackage, rootPackage + ".sha256"];
@@ -753,7 +753,11 @@ export async function candidateCommand(
     }
     if (io.env.RELEASE_CONTEXT && release.assets.length !== qualified.size)
       throw new Error("Unexpected stable release assets");
-    if (!release.draft) return;
+    if (!release.draft) {
+      if (release.body !== body)
+        throw new Error("Published release notes mismatch");
+      return;
+    }
     const published = await api<CandidateRelease>(
       "repos/" + repository() + "/releases/" + release.id,
       "PATCH",
@@ -762,7 +766,8 @@ export async function candidateCommand(
     if (
       published.draft ||
       published.tag_name !== tag ||
-      published.target_commitish !== sha
+      published.target_commitish !== sha ||
+      published.body !== body
     )
       throw new Error(
         "Published release does not match the qualified candidate",
