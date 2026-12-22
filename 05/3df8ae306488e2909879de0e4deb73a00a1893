@@ -1,0 +1,45 @@
+scripts/release/publish-npm.ts
+  s_023905bd97e354::t_f327953277a2a8 1,31,52-53,58-59,61
+  s_023905bd97e354::t_a4abacfba99a9f 2,6,8,24-30,54-57,60,62-69
+scripts/release/record-evidence.ts
+  s_023905bd97e354::t_a4abacfba99a9f 2,9-16
+  s_023905bd97e354::t_f327953277a2a8 1,3-8
+tests/tooling/npm-publication.test.ts
+  s_023905bd97e354::t_342297e8d9da75 94
+  s_023905bd97e354::t_a4abacfba99a9f 396-419,423-429,437-445
+  s_023905bd97e354::t_e65adf2889667b 390-395,420-422,430-436,446-447
+.github/workflows/release.yml
+  s_023905bd97e354::t_a4abacfba99a9f 13-14,239-240,265-268,293-320,322-332
+  s_023905bd97e354::t_9d311f23dfd612 321
+tests/tooling/release-workflows.test.ts
+  s_023905bd97e354::t_a4abacfba99a9f 1009-1017,1020
+.github/workflows/ci.yml
+  s_023905bd97e354::t_a4abacfba99a9f 553
+tests/tooling/release-evidence.test.ts
+  s_023905bd97e354::t_e1a382a7be4654 1-192
+scripts/release/evidence.ts
+  s_023905bd97e354::t_9d311f23dfd612 59-61,133,154
+  s_023905bd97e354::t_e1a382a7be4654 54-58
+  s_023905bd97e354::t_63e28b659d5f24 2,138-142,157-158,162
+  s_023905bd97e354::t_f327953277a2a8 1,3-7,12-19,21-24,28-29,37,40-43,49-53,71,88,99-101,110,127-128,147-148,168-170,193
+  s_023905bd97e354::t_a4abacfba99a9f 8-11,20,25-27,30-36,38-39,44-48,62-70,72-87,89-98,102-109,111-126,129-132,134-137,143-146,149-153,155-156,159-161,163-167,171-192
+scripts/release/npm-publication.ts
+  s_023905bd97e354::t_a4abacfba99a9f 84-87,172,210-214,235-237
+  s_023905bd97e354::t_342297e8d9da75 5,7,83,88-92
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "053df8ae306488e2909879de0e4deb73a00a1893",
+  "prompts": {},
+  "sessions": {
+    "s_023905bd97e354": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a29e5f-2d86-72c2-8389-3ac63a4347d0",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Mike Willbanks <me@mike.engineer>"
+    }
+  }
+}
