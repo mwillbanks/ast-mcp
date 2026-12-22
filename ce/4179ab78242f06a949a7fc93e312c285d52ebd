@@ -1,0 +1,46 @@
+scripts/benchmark/benchmark-file-operations.ts
+  s_023905bd97e354::t_04bf2339e1b33c 817
+src/runtime/file-rename.ts
+  s_023905bd97e354::t_04bf2339e1b33c 465
+src/skills/export.ts
+  s_023905bd97e354::t_04bf2339e1b33c 377
+src/runtime/attributes.ts
+  s_023905bd97e354::t_04bf2339e1b33c 282
+templates/skills/ast-mcp/scripts/check-install.ts
+  s_023905bd97e354::t_04bf2339e1b33c 389
+hk.pkl
+  s_023905bd97e354::t_04bf2339e1b33c 23-28,51,56
+tests/integration/native-language-packs.test.ts
+  s_023905bd97e354::t_04bf2339e1b33c 94,96
+tests/fixtures/intelligence/languages/web/javascript.js
+  s_023905bd97e354::t_e50a3b4ffa9e6b 8
+src/intelligence/mutation/service.ts
+  s_023905bd97e354::t_04bf2339e1b33c 709
+scripts/build/qualify-standalone.ts
+  s_023905bd97e354::t_04bf2339e1b33c 406,409
+src/patch/engine.ts
+  s_023905bd97e354::t_04bf2339e1b33c 255,1153
+website/package.json
+  s_023905bd97e354::t_04bf2339e1b33c 16
+tests/tooling/bun-lint.test.ts
+  s_023905bd97e354::t_e50a3b4ffa9e6b 1-3,5,7-16,20-37
+  s_023905bd97e354::t_b27ba14aa3132f 4,6,17-19
+CONTRIBUTING.md
+  s_023905bd97e354::t_edeccc93ba8992 65
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "ce4179ab78242f06a949a7fc93e312c285d52ebd",
+  "prompts": {},
+  "sessions": {
+    "s_023905bd97e354": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a29e5f-2d86-72c2-8389-3ac63a4347d0",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "Mike Willbanks <me@mike.engineer>"
+    }
+  }
+}
