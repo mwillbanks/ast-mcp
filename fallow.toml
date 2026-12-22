@@ -8,13 +8,14 @@ entry = [
   "website/content/docs/**/*.mdx",
   "scripts/testing/regenerate-document-goldens.ts",
   "scripts/benchmark/shared-runtime-baseline.ts",
-  # Loaded dynamically by Changesets through .changeset/config.json.
-  "scripts/release/changesets/changelog.ts",
   # Spawned collection generation and Tailwind CLI inputs.
   "website/scripts/generate-data.ts",
   "website/src/styles/app.css",
   "tests/fixtures/intelligence/**/*.{ts,tsx,js,jsx,mts,cts,mjs,cjs,mdx,astro,vue,svelte}",
 ]
+
+# Loaded dynamically by Changesets during release preparation only.
+supportEntry = ["scripts/release/changesets/changelog.ts"]
 
 # Generated host-install surfaces and the standalone evaluator policy mirror are
 # validated by source-owned tests.

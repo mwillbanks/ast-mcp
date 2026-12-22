@@ -46,20 +46,6 @@ function readReleaseNotes(source: string, sourcePath: string) {
   return { frontMatter, body: source.slice(header[0].length) };
 }
 
-export function versionReleaseDraft(
-  source: string,
-  version: string,
-  sourcePath: string,
-): string {
-  const { frontMatter, body } = readReleaseNotes(source, sourcePath);
-  const yaml = Bun.YAML.stringify(
-    { ...frontMatter, title: validateReleaseVersion(version) },
-    null,
-    2,
-  );
-  return "---\n" + yaml.trimEnd() + "\n---\n" + body;
-}
-
 function releaseBody(
   source: string,
   version: string,
