@@ -474,6 +474,31 @@ describe("release orchestration", () => {
     );
   });
 
+  test("both channels benchmark the exact checkout without a GitHub draft", async () => {
+    for (const channel of ["canary", "stable"]) {
+      const fixture = runtime();
+      const version = channel === "canary" ? "0.0.0-canary-g" + first : "0.9.2";
+      fixture.io.env.RELEASE_CONTEXT = JSON.stringify({
+        channel,
+        sourceSha: first,
+        sourceTree: second,
+        version,
+        distributionTag: channel === "canary" ? "canary" : "latest",
+      });
+      fixture.state.all = [fixture.state.previous];
+      await fixture.run(["benchmark", matrix, evidence]);
+      expect(
+        fixture.state.calls
+          .find(({ args }) => args[2] === "collect")
+          ?.args.slice(5),
+      ).toEqual(["ast-mcp-v" + version, first]);
+      fixture.state.checkoutSha = second;
+      await expect(
+        fixture.run(["benchmark", matrix, evidence]),
+      ).rejects.toThrow("checkout mismatch");
+    }
+  });
+
   test("the first hosted release measures its qualified archive and publishes the gate summary", async () => {
     const fixture = runtime();
     await fixture.run(["benchmark", matrix, evidence]);

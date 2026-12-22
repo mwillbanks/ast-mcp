@@ -21,6 +21,10 @@ import {
 import { parseReleaseSummary } from "../../scripts/release/changesets/markdown.ts";
 import { readReleasePlan } from "../../scripts/release/changesets/plan.ts";
 import { createCanarySnapshot } from "../../scripts/release/changesets/snapshot.ts";
+import {
+  checkoutContext,
+  parseReleaseContext,
+} from "../../scripts/release/context.ts";
 import { renderReleaseNotes } from "../../scripts/release/render-release-notes.ts";
 
 const sha = "abc12345".repeat(5);
@@ -229,4 +233,50 @@ test("a second changeset cannot close the first changeset's fence", async () => 
       parseReleaseSummary("Summary.\n\n## Details\n\n" + delimiter),
     ).toThrow("Unclosed");
   }
+});
+
+test("binds both release channels to the selected Git checkout and only stamps isolated snapshots", async () => {
+  const root = await fixture({ small: bump("patch") });
+  await Bun.$`git init -b main`.cwd(root).quiet();
+  await Bun.$`git add .`.cwd(root).quiet();
+  await Bun.$`git -c core.hooksPath=/dev/null -c user.name=Test -c user.email=test@example.invalid -c commit.gpgsign=false commit -m base`
+    .cwd(root)
+    .quiet();
+  const manifest = Bun.file(join(root, "package.json"));
+  const original = await manifest.text();
+  for (const channel of ["stable", "canary"]) {
+    const output = join(root, channel);
+    await checkoutContext(root, "resolve", {
+      RELEASE_CHANNEL: channel,
+      GITHUB_OUTPUT: output,
+    });
+    const input = (await readFile(output, "utf8"))
+      .trim()
+      .slice("context=".length);
+    const context = parseReleaseContext(input);
+    expect(await manifest.text()).toBe(original);
+    expect(context.sourceSha).toBe(
+      (await Bun.$`git rev-parse HEAD`.cwd(root).quiet().text()).trim(),
+    );
+    await expect(
+      checkoutContext(root, "apply", {
+        RELEASE_CONTEXT: JSON.stringify({ ...context, sourceTree: sha }),
+      }),
+    ).rejects.toThrow("checkout mismatch");
+    await checkoutContext(root, "apply", { RELEASE_CONTEXT: input });
+    expect((await manifest.json()).version).toBe(
+      channel === "stable" ? "1.2.3" : "0.0.0-canary-g" + context.sourceSha,
+    );
+    if (channel === "stable") {
+      expect(await manifest.text()).toBe(original);
+      await expect(
+        checkoutContext(root, "apply", {
+          RELEASE_CONTEXT: JSON.stringify({ ...context, version: "1.2.4" }),
+        }),
+      ).rejects.toThrow("version mismatch");
+    }
+  }
+  await expect(checkoutContext(root, "skip", {})).rejects.toThrow(
+    "Expected resolve or apply",
+  );
 });

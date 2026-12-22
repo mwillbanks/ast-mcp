@@ -552,11 +552,8 @@ jobs:
     if: ${{ always() && github.ref == 'refs/heads/main' && (github.event_name == 'push' && !contains(github.event.head_commit.message, '[skip release]') || (github.event_name == 'workflow_dispatch' && inputs.recovery_tag != '')) && needs.changes.outputs.release == 'true' && needs.ci-acceptance.result == 'success' && needs.package-static.result == 'success' && needs.package-consumers.result == 'success' && needs.package-coverage.result == 'success' && needs.package-platform-tests.result == 'success' && needs.package-native.result == 'success' && (needs.website.result == 'success' || needs.website.result == 'skipped') }}
     uses: ./.github/workflows/release.yml
     with:
-      recovery_tag: ${{ inputs.recovery_tag }}
-    secrets:
-      RELEASE_PLEASE_TOKEN: ${{ secrets.RELEASE_PLEASE_TOKEN }}
+      channel: canary
+      source_sha: ${{ github.sha }}
     permissions:
-      actions: write
-      contents: write
+      contents: read
       id-token: write
-      pull-requests: write

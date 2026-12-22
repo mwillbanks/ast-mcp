@@ -3,6 +3,10 @@ name: Standalone executables
 on:
   workflow_call:
     inputs:
+      release_context:
+        type: string
+      artifact_prefix:
+        type: string
       ref:
         required: true
         type: string
@@ -78,6 +82,11 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version-file: package.json
+      - name: Bind the qualified package version
+        if: inputs.release_context != ''
+        env:
+          RELEASE_CONTEXT: ${{ inputs.release_context }}
+        run: bun scripts/release/context.ts apply
       - name: Compile trimmed AOT executable on the target host
         shell: bash
         env:
@@ -108,7 +117,7 @@ jobs:
           bun -e 'const file = Bun.argv[1]; const hash = new Bun.CryptoHasher("sha256"); for await (const chunk of Bun.file(file).stream()) hash.update(chunk); console.log(hash.digest("hex") + "  " + file)' "ast-mcp-$TARGET.tar.gz" > "ast-mcp-$TARGET.tar.gz.sha256"
       - uses: actions/upload-artifact@v7
         with:
-          name: standalone-bun-${{ matrix.target }}
+          name: ${{ inputs.artifact_prefix }}standalone-bun-${{ matrix.target }}
           path: ${{ runner.temp }}/ast-mcp-${{ matrix.target }}.tar.gz*
           if-no-files-found: error
           compression-level: 0
@@ -139,13 +148,29 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version-file: package.json
+      - name: Bind the qualified package version
+        if: inputs.release_context != ''
+        env:
+          RELEASE_CONTEXT: ${{ inputs.release_context }}
+        run: bun scripts/release/context.ts apply
       - run: bun ci --ignore-scripts
         if: inputs.recovery_tag == ''
       - uses: actions/download-artifact@v8
         if: inputs.recovery_tag == ''
         with:
-          pattern: standalone-bun-*
+          pattern: ${{ inputs.artifact_prefix }}standalone-bun-*
           path: ${{ runner.temp }}
+      - name: Normalize the channel-specific artifact directories
+        if: inputs.recovery_tag == '' && inputs.artifact_prefix != ''
+        shell: bash
+        env:
+          PREFIX: ${{ inputs.artifact_prefix }}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          for archive in "${PREFIX}"standalone-bun-*; do
+            mv "$archive" "${archive#"$PREFIX"}"
+          done
       - name: Restore exact published standalone and npm archives
         if: inputs.recovery_tag != ''
         env:
@@ -169,7 +194,7 @@ jobs:
         run: bun scripts/build/pack-npm.ts root "$RUNNER_TEMP/native-npm-pr-root/ast-mcp.tgz"
       - uses: actions/upload-artifact@v7
         with:
-          name: standalone-release-matrix
+          name: ${{ inputs.artifact_prefix }}standalone-release-matrix
           path: ${{ runner.temp }}/standalone-*/*
           if-no-files-found: error
           compression-level: 0
@@ -207,11 +232,16 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version-file: package.json
+      - name: Bind the qualified package version
+        if: inputs.release_context != ''
+        env:
+          RELEASE_CONTEXT: ${{ inputs.release_context }}
+        run: bun scripts/release/context.ts apply
       - run: bun ci --ignore-scripts
       - uses: actions/download-artifact@v8
         if: inputs.registry_version == ''
         with:
-          name: standalone-release-matrix
+          name: ${{ inputs.artifact_prefix }}standalone-release-matrix
           path: ${{ runner.temp }}/standalone-matrix
       - name: Verify and extract the target archive
         if: inputs.registry_version == ''

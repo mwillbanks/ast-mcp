@@ -1,5 +1,6 @@
 import path from "node:path";
 
+import { parseReleaseContext } from "./context.ts";
 import { renderReleaseNotes } from "./render-release-notes.ts";
 
 const tagPattern = /^ast-mcp-v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
@@ -40,16 +41,17 @@ function compareVersions(left: string, right: string): number {
 
 export function previousStable(
   releases: CandidateRelease[],
-  tag: string,
+  tag?: string,
 ): CandidateRelease {
-  const version = releaseVersion(tag);
+  const version = tag === undefined ? undefined : releaseVersion(tag);
   const candidates = releases
     .filter(
       (release) =>
         !release.draft &&
         !release.prerelease &&
         tagPattern.test(release.tag_name) &&
-        compareVersions(releaseVersion(release.tag_name), version) < 0,
+        (version === undefined ||
+          compareVersions(releaseVersion(release.tag_name), version) < 0),
     )
     .sort((a, b) =>
       compareVersions(releaseVersion(b.tag_name), releaseVersion(a.tag_name)),
@@ -397,6 +399,22 @@ export async function candidateCommand(
   }
 
   async function benchmark(matrix: string, directory: string): Promise<void> {
+    if (io.env.RELEASE_CONTEXT !== undefined) {
+      const context = parseReleaseContext(io.env.RELEASE_CONTEXT);
+      if (
+        (await command(["git", "rev-parse", "HEAD"])).trim() !==
+        context.sourceSha
+      )
+        throw new Error("Benchmark checkout mismatch");
+      await command(["mkdir", "-p", directory]);
+      return measure(
+        matrix,
+        directory,
+        "ast-mcp-v" + context.version,
+        context.sourceSha,
+        context.channel === "canary",
+      );
+    }
     const draft = io.env.RELEASE_DRAFT;
     if (draft !== "true" && draft !== "false")
       throw new Error("Missing or invalid resolved release draft status");
@@ -413,7 +431,18 @@ export async function candidateCommand(
       await benchmarkTool(["verify", report, tag, sha]);
       return;
     }
-    const previous = previousStable(await releases(), tag);
+    return measure(matrix, directory, tag, sha, false);
+  }
+
+  async function measure(
+    matrix: string,
+    directory: string,
+    tag: string,
+    sha: string,
+    canary: boolean,
+  ) {
+    const report = path.join(directory, "release-benchmarks.json");
+    const previous = previousStable(await releases(), canary ? undefined : tag);
     const previousSha = await tagCommit(previous.tag_name);
     if (!previousSha || previous.target_commitish !== previousSha)
       throw new Error("Previous release target and tag differ");
