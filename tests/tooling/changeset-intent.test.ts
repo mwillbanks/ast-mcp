@@ -44,6 +44,7 @@ test("requires new intent against the merge base, but only validates staged stru
     const git = (...args: string[]) => {
       const result = Bun.spawnSync(["git", ...args], { cwd: root, env });
       if (result.exitCode !== 0) throw new Error(result.stderr.toString());
+      return result.stdout.toString();
     };
     const write = (name: string, source: string) =>
       writeFileSync(join(root, ".changeset", name), source);
@@ -83,6 +84,16 @@ test("requires new intent against the merge base, but only validates staged stru
 
     git("rm", ".changeset/renamed.md");
     git("commit", "-m", "delete intent");
+    expect(() => checkReleaseIntent(root, "main")).toThrow(
+      "Add a new changeset",
+    );
+
+    write("replacement.md", empty);
+    git("add", ".");
+    git("commit", "-m", "rewrite and rename intent");
+    const status = git("diff", "--name-status", "-M", "main", "HEAD");
+    expect(status).toContain("D\t.changeset/existing.md");
+    expect(status).toContain("A\t.changeset/replacement.md");
     expect(() => checkReleaseIntent(root, "main")).toThrow(
       "Add a new changeset",
     );

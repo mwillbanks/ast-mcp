@@ -53,12 +53,16 @@ export function checkReleaseIntent(cwd: string, base?: string, head = "HEAD") {
     "--",
   ).split("\0");
   let added = false;
+  let netChangesets = 0;
   for (let index = 0; index < fields.length - 1; index++) {
     const [, mode, , , status] = fields[index]!.split(" ");
-    let path = fields[++index]!;
-    if (status?.startsWith("R") || status?.startsWith("C"))
-      path = fields[++index]!;
+    const from = fields[++index]!;
+    const renamed = status?.startsWith("R");
+    const copied = status?.startsWith("C");
+    const path = renamed || copied ? fields[++index]! : from;
+    if ((renamed || status === "D") && isChangeset(from)) netChangesets--;
     if (status === "D" || !isChangeset(path)) continue;
+    if (renamed || copied || status === "A") netChangesets++;
     try {
       if (mode !== "100644" && mode !== "100755")
         throw new Error("Expected a regular Markdown file");
@@ -68,7 +72,8 @@ export function checkReleaseIntent(cwd: string, base?: string, head = "HEAD") {
     }
     added ||= status === "A";
   }
-  if (!staged && !added)
+  // Git can represent a heavily rewritten rename as a deletion and an addition.
+  if (!staged && (!added || netChangesets <= 0))
     throw new Error(
       "Add a new changeset with bun run changeset or bun run changeset --empty.",
     );
