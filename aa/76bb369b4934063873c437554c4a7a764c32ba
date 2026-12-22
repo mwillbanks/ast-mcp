@@ -1,0 +1,43 @@
+tests/tooling/release-workflows.test.ts
+  s_023905bd97e354::t_de4c2b4de8c6b1 689
+  s_023905bd97e354::t_c9233796bd50e6 1264-1265,1270,1272,1285,1289-1292
+  s_023905bd97e354::t_ecdc1626cddebb 1266-1269,1273-1284,1286-1288
+  s_023905bd97e354::t_e267d45877493f 1271
+tests/tooling/release-candidate.test.ts
+  s_023905bd97e354::t_524fecf985c9fa 28,153,159,397,399,402,404-405,409,464,466,470,533,536,540,767,775,788
+  s_023905bd97e354::t_ecdc1626cddebb 154-158,216,326-329,468-469,537-538,549
+scripts/release/candidate-policy.ts
+  s_023905bd97e354::t_ecdc1626cddebb 310-313,315-321
+  s_023905bd97e354::t_524fecf985c9fa 197,229-230,309,603
+.github/workflows/standalone.yml
+  s_023905bd97e354::t_524fecf985c9fa 41,122,156
+  s_023905bd97e354::t_ecdc1626cddebb 167
+docs/ci.md
+  s_023905bd97e354::t_ecdc1626cddebb 51,62,66,72,74,76,78,80-87
+website/content/docs/getting-started/installation.mdx
+  s_023905bd97e354::t_ecdc1626cddebb 17-18
+.changeset/README.md
+  s_023905bd97e354::t_9a61512c284c43 11-23
+CONTRIBUTING.md
+  s_023905bd97e354::t_651a093b45fb4c 111,123-125,127
+README.md
+  s_023905bd97e354::t_18afb4335261f7 73-74
+bun.lock
+  s_023905bd97e354::t_8b0f17836dffb4 462,746,758,764,766
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "aa76bb369b4934063873c437554c4a7a764c32ba",
+  "prompts": {},
+  "sessions": {
+    "s_023905bd97e354": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a29e5f-2d86-72c2-8389-3ac63a4347d0",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Mike Willbanks <me@mike.engineer>"
+    }
+  }
+}
