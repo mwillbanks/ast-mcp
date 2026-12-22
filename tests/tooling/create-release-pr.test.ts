@@ -99,6 +99,11 @@ for (const previous of [pull, null]) {
     },
   );
 }
+test("do not refresh an open PR from a stale base even with a valid lease", async () => {
+  const { run, writes } = fixture(pull, prior, head, head);
+  await run();
+  expect(writes).toEqual([]);
+});
 test("do not replace a candidate from newer history", async () => {
   const { run, writes } = fixture(pull, head);
   await run();

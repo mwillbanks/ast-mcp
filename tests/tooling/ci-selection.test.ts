@@ -607,7 +607,11 @@ describe("conservative CI scope selection", () => {
       input({
         history: [],
         historyComplete: true,
-        diff: () => ["docs/ci.md", "website/docs/page.md"],
+        diff: () => [
+          "docs/ci.md",
+          "website/docs/page.md",
+          ".changeset/docs-only.md",
+        ],
       }),
     );
     expect(selected.package).toBeFalse();
@@ -618,6 +622,21 @@ describe("conservative CI scope selection", () => {
     expect(
       selectCi(input({ history: [], diff: () => ["docs/ci.md"] })).package,
     ).toBeTrue();
+    for (const file of [
+      ".changeset/config.json",
+      ".changeset/README.md",
+      ".changeset/nested/page.md",
+    ]) {
+      expect(
+        selectCi(
+          input({
+            history: [],
+            historyComplete: true,
+            diff: () => ["docs/ci.md", file],
+          }),
+        ).full,
+      ).toBeTrue();
+    }
     const partial = selectedRun(1, "a");
     partial.jobs = [
       {

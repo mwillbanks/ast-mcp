@@ -668,7 +668,7 @@ describe("release workflow contracts", () => {
     expect(ci.on.workflow_dispatch).toEqual({
       inputs: {
         expected_sha: {
-          description: "Exact release PR commit to validate",
+          description: "Exact branch or tag commit to validate",
           required: false,
           type: "string",
         },
@@ -710,6 +710,8 @@ describe("release workflow contracts", () => {
     const other = head === "a".repeat(40) ? "b".repeat(40) : "a".repeat(40);
     for (const [event, expected, recovery, ref, exitCode] of [
       [head, head, "", "refs/heads/main", 0],
+      [head, head, "", "refs/heads/feature", 0],
+      [head, head, "", "refs/tags/qualification", 0],
       [other, head, "", "refs/heads/main", 1],
       [other, other, "", "refs/heads/main", 1],
       [head, "", head, "refs/heads/main", 0],
@@ -897,7 +899,28 @@ describe("release workflow contracts", () => {
     expect(
       job(ci, "changes").steps?.find((step) => step.run?.includes("stable.ts"))
         ?.if,
-    ).toBe("inputs.expected_sha != ''");
+    ).toBe(
+      "github.event_name == 'workflow_dispatch' && inputs.expected_sha != '' && github.ref == 'refs/heads/chore/changesets-release'",
+    );
+    const steps = job(ci, "changes").steps!;
+    expect(
+      steps.find(
+        (step) => step.name === "Verify trusted Changesets release dispatch",
+      )?.if,
+    ).toBe(
+      "github.event_name == 'workflow_dispatch' && inputs.expected_sha != '' && github.ref == 'refs/heads/chore/changesets-release'",
+    );
+    const intent = steps.find(
+      (step) => step.name === "Check PR release intent",
+    );
+    expect(intent?.if).toBe(
+      "github.event_name == 'pull_request' || (inputs.expected_sha != '' && github.ref != 'refs/heads/chore/changesets-release')",
+    );
+    expect(intent?.env?.BASE_SHA).toContain("refs/remotes/origin/main");
+    expect(intent?.env?.HEAD_SHA).toContain("inputs.expected_sha");
+    expect(intent?.run).toContain(
+      'git merge-base --is-ancestor "$HEAD_SHA" "$BASE_SHA"',
+    );
     const proof = job(ci, "release-proof");
     expect(proof.needs).toEqual(["ci-acceptance", "release"]);
     const historical = proof.steps!.findIndex(
@@ -1263,10 +1286,12 @@ describe("release workflow contracts", () => {
 });
 
 const publisherCommand =
-  /publish-npm\.ts|(?:\b(?:npm|bun|pnpm|yarn|changeset)|@changesets\/cli\/bin\.js)\s+publish\b/g;
+  /publish-npm\.ts|(?:\b(?:npm|bun|pnpm|yarn|changeset)|@changesets\/cli\/bin\.js)(?:[ \t]+--?[\w-]+(?:[= \t]+[^\s;&|]+)?)*[ \t]+publish\b/g;
 
 test.each([
   "npm publish --access public",
+  "npm --registry https://registry.npmjs.org publish",
+  "npm --registry=https://registry.npmjs.org --provenance publish",
   "bun run build && bun publish",
   "bun run changeset publish",
   "bun node_modules/@changesets/cli/bin.js publish",

@@ -78,18 +78,15 @@ export async function updateVersionPr(
   if (pulls.length > 1) throw new Error("Unexpected version PR count");
   const existing = pulls[0];
   if (existing) checkPull(existing, repository, lease);
-  else {
-    // A merged PR can disappear along with its branch. Do not recreate it
-    // when an older workflow is retried after main has advanced.
-    const main = (await request("git/ref/heads/main")) as {
-      object: { sha: string };
-    };
-    if (main.object.sha !== candidate.base) return;
-    if (lease !== undefined) {
-      const previous = (await list("closed"))[0];
-      if (!previous) throw new Error("Unexpected version PR ownership");
-      checkPull(previous, repository, lease, "closed");
-    }
+  // A historical retry must neither replace an open PR nor recreate a merged one.
+  const main = (await request("git/ref/heads/main")) as {
+    object: { sha: string };
+  };
+  if (main.object.sha !== candidate.base) return;
+  if (!existing && lease !== undefined) {
+    const previous = (await list("closed"))[0];
+    if (!previous) throw new Error("Unexpected version PR ownership");
+    checkPull(previous, repository, lease, "closed");
   }
   if (lease !== undefined) {
     if (!sha.test(lease)) throw new Error("Invalid version branch");

@@ -1,4 +1,5 @@
 import { parseReleaseSummary } from "./markdown.ts";
+import { isChangeset } from "./path.ts";
 
 export function validateChangeset(source: string) {
   const match = /^---\n([\s\S]*?)^---[ \t]*$([\s\S]*)/mu.exec(
@@ -29,13 +30,6 @@ function git(cwd: string, ...args: string[]) {
   if (result.exitCode !== 0)
     throw new Error(result.stderr.toString().trim() || "Git command failed");
   return result.stdout.toString();
-}
-
-function isChangeset(path: string) {
-  return (
-    /^\.changeset\/[^./][^/]*\.md$/u.test(path) &&
-    !/^\.changeset\/(?:readme|agents|claude|gemini)\.md$/iu.test(path)
-  );
 }
 
 export function checkReleaseIntent(cwd: string, base?: string, head = "HEAD") {

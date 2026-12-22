@@ -4,7 +4,10 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 
 import { releaseContext } from "../../scripts/release/context.ts";
-import { publishNpmRelease as publish } from "../../scripts/release/npm-publication.ts";
+import {
+  npmEnvironment,
+  publishNpmRelease as publish,
+} from "../../scripts/release/npm-publication.ts";
 import { removeTempDirectory } from "../support/temp-directory.ts";
 
 const base = "@mwillbanks/ast-mcp";
@@ -12,6 +15,21 @@ const version = "1.2.3";
 const sha = "a".repeat(40);
 const tree = "d".repeat(40);
 const stable = releaseContext("stable", sha, tree, version);
+test("historical npm provenance identifies the qualified source without changing the workflow identity or receipt SHA", () => {
+  const dispatch = "b".repeat(40);
+  const env = {
+    GITHUB_SHA: dispatch,
+    GITHUB_WORKFLOW_SHA: dispatch,
+    GITHUB_WORKFLOW_REF: "owner/repo/.github/workflows/ci.yml@refs/heads/main",
+  };
+  for (const context of [
+    stable,
+    releaseContext("canary", sha, tree, "0.0.0-canary-g" + sha),
+  ]) {
+    expect(npmEnvironment(context, env)).toEqual({ ...env, GITHUB_SHA: sha });
+    expect(env.GITHUB_SHA).toBe(dispatch);
+  }
+});
 function publishNpmRelease(args: string[], io: Parameters<typeof publish>[1]) {
   return publish(args, io, stable, new Set(), "");
 }

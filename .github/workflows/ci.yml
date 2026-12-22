@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       expected_sha:
-        description: Exact release PR commit to validate
+        description: Exact branch or tag commit to validate
         required: false
         type: string
       stable_sha:
@@ -99,7 +99,7 @@ jobs:
             git rev-list --first-parent "$GITHUB_SHA" | grep -Fx "$CANARY_SHA"
           fi
       - name: Verify trusted Changesets release dispatch
-        if: github.event_name == 'workflow_dispatch' && inputs.expected_sha != ''
+        if: github.event_name == 'workflow_dispatch' && inputs.expected_sha != '' && github.ref == 'refs/heads/chore/changesets-release'
         uses: actions/github-script@v9
         env:
           EXPECTED_SHA: ${{ inputs.expected_sha }}
@@ -123,7 +123,7 @@ jobs:
         with:
           bun-version-file: package.json
       - name: Regenerate and authenticate the current release candidate
-        if: inputs.expected_sha != ''
+        if: github.event_name == 'workflow_dispatch' && inputs.expected_sha != '' && github.ref == 'refs/heads/chore/changesets-release'
         env:
           GH_TOKEN: ${{ github.token }}
           GITHUB_TOKEN: ${{ github.token }}
@@ -132,11 +132,14 @@ jobs:
           bun ci --ignore-scripts
           bun scripts/release/stable.ts
       - name: Check PR release intent
-        if: github.event_name == 'pull_request'
+        if: github.event_name == 'pull_request' || (inputs.expected_sha != '' && github.ref != 'refs/heads/chore/changesets-release')
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || 'refs/remotes/origin/main' }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || inputs.expected_sha }}
         run: |
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]] && git merge-base --is-ancestor "$HEAD_SHA" "$BASE_SHA"; then
+            exit 0
+          fi
           bun install --frozen-lockfile --ignore-scripts
           bun scripts/release/changesets/intent.ts --range "$BASE_SHA" "$HEAD_SHA"
       - uses: dorny/paths-filter@v4

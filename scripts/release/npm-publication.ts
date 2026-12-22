@@ -7,6 +7,15 @@ import { validateReleaseVersion } from "./render-release-notes.ts";
 export const packageName = "@mwillbanks/ast-mcp";
 const registry = "https://registry.npmjs.org";
 
+// npm reads GITHUB_SHA for the signed source dependency. The dispatch and
+// workflow identity remain those of the trusted runner, even on recovery.
+export function npmEnvironment(
+  context: ReleaseContext,
+  env: NodeJS.ProcessEnv,
+) {
+  return { ...env, GITHUB_SHA: context.sourceSha };
+}
+
 type PublicationIo = {
   fetch: (url: string) => Promise<Response>;
   publish: (command: string[]) => Promise<number>;

@@ -4,7 +4,7 @@ import { api } from "./canary-controller.ts";
 import { publicationMode } from "./canary-state.ts";
 import { parseReleaseContext } from "./context.ts";
 import { evidenceDigest, type Evidence } from "./evidence.ts";
-import { publishNpmRelease } from "./npm-publication.ts";
+import { npmEnvironment, publishNpmRelease } from "./npm-publication.ts";
 import { verifyReleaseBenchmarks } from "./release-benchmarks.ts";
 
 const context = parseReleaseContext(process.env.RELEASE_CONTEXT ?? "");
@@ -37,7 +37,11 @@ const packages = await publishNpmRelease(
         signal: AbortSignal.timeout(15_000),
       }),
     publish: (command) =>
-      Bun.spawn(command, { stdout: "inherit", stderr: "inherit" }).exited,
+      Bun.spawn(command, {
+        env: npmEnvironment(context, process.env),
+        stdout: "inherit",
+        stderr: "inherit",
+      }).exited,
     delay: Bun.sleep,
   },
   context,

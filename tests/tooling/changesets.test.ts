@@ -88,7 +88,20 @@ for (const { files, nextVersion, changesetIds, emptyChangesetIds } of [
       emptyChangesetIds,
     };
     expect(await readReleasePlan(root)).toEqual(plan);
+    const sourceBytes = async () => {
+      const paths = [
+        "package.json",
+        ...(await readdir(join(root, ".changeset")))
+          .sort()
+          .map((name) => join(".changeset", name)),
+      ];
+      return Promise.all(
+        paths.map(async (path) => [path, await readFile(join(root, path))]),
+      );
+    };
+    const original = await sourceBytes();
     const version = await createCanarySnapshot(root, sha);
+    expect(await sourceBytes()).toEqual(original);
     assertArchiveVersion(version);
     expect(version).toBe("0.0.0-canary-g" + sha);
     expect(await readReleasePlan(root)).toEqual(plan);
