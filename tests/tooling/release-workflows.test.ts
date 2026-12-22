@@ -672,6 +672,12 @@ describe("release workflow contracts", () => {
           required: false,
           type: "string",
         },
+        stable_sha: {
+          description:
+            "Recover an approved release merge after its verified canary",
+          required: false,
+          type: "string",
+        },
         canary_sha: {
           description: "Recover an exact main commit as a canary",
           required: false,
@@ -886,6 +892,34 @@ describe("release workflow contracts", () => {
       group: "ast-mcp-release",
       queue: "max",
     });
+  });
+  test("only proven merges pass through stable qualification to assets and documentation", () => {
+    expect(
+      job(ci, "changes").steps?.find((step) => step.run?.includes("stable.ts"))
+        ?.if,
+    ).toBe("inputs.expected_sha != ''");
+    const proof = job(ci, "release-proof");
+    expect(proof.needs).toEqual(["ci-acceptance", "release"]);
+    expect(proof.if).toContain("needs.release.result == 'success'");
+    expect(proof.if).toContain("inputs.stable_sha != ''");
+    expect(job(ci, "stable")).toMatchObject({
+      needs: "release-proof",
+      uses: job(ci, "release").uses,
+      with: {
+        channel: "stable",
+        source_sha: "${{ needs.release-proof.outputs.approved }}",
+      },
+    });
+    const assets = job(ci, "github-release");
+    expect(assets.needs).toBe("stable");
+    expect(assets.if).toContain("needs.stable.outputs.evidence_url != ''");
+    expect(assets.steps?.map((step) => step.run).join(" ")).toMatch(
+      /draft[\s\S]*attach[\s\S]*promote/u,
+    );
+    expect(job(ci, "benchmark-docs").needs).toEqual([
+      "stable",
+      "github-release",
+    ]);
   });
   test("the registered CI workflow resolves one immutable context", () => {
     expect(job(ci, "release").uses).toBe("./.github/workflows/release.yml");

@@ -311,6 +311,10 @@ function runtime() {
             }
             return ok(JSON.stringify(current));
           }
+          if (method === "POST" && endpoint.endsWith("/releases")) {
+            state.bodies.push(JSON.parse(options.input!));
+            return ok(JSON.stringify(current));
+          }
           if (method === "POST") return ok();
           if (endpoint.includes("/git/tags/"))
             return ok(
@@ -390,6 +394,45 @@ function runtime() {
 }
 
 describe("release orchestration", () => {
+  test("stable drafts bind the exact commit, retry and verify published assets", async () => {
+    const fixture = runtime();
+    const { state, io, run } = fixture;
+    io.env.RELEASE_CONTEXT = JSON.stringify({
+      channel: "stable",
+      sourceSha: first,
+      sourceTree: second,
+      version: "0.9.2",
+      distributionTag: "latest",
+    });
+    state.all = [state.previous];
+    await run(["draft"]);
+    expect(state.bodies).toEqual([
+      {
+        name: "ast-mcp 0.9.2",
+        tag_name: state.current.tag_name,
+        target_commitish: first,
+        draft: true,
+      },
+    ]);
+    state.all.push(state.current);
+    await run(["draft"]);
+    expect(state.bodies).toHaveLength(1);
+    expect(state.files.get("/outputs")).toContain("release_id=123");
+    await run(["attach", matrix, report, rootPackage]);
+    await run(["promote", matrix, report, rootPackage]);
+    await run(["promote", matrix, report, rootPackage]);
+    fixture.asset(state.current, "extra", "untrusted");
+    await expect(run(["promote", matrix, report, rootPackage])).rejects.toThrow(
+      "Unexpected stable release assets",
+    );
+    state.current.target_commitish = second;
+    await expect(run(["draft"])).rejects.toThrow("identity");
+    state.all.push(state.current);
+    await expect(run(["draft"])).rejects.toThrow("Ambiguous");
+    io.env.CANDIDATE_SHA = second;
+    await expect(run(["draft"])).rejects.toThrow("context");
+    await expect(run(["draft", "extra"])).rejects.toThrow("arguments");
+  });
   test("resolves new candidates and published recoveries with immutable outputs", async () => {
     const fixture = runtime();
     await fixture.run(["resolve"]);

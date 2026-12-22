@@ -193,6 +193,43 @@ export async function candidateCommand(
     return result.code === 0 ? result.output.trim() : undefined;
   }
 
+  async function stableDraft() {
+    const context = parseReleaseContext(io.env.RELEASE_CONTEXT ?? "");
+    const tag = "ast-mcp-v" + context.version;
+    const sha = context.sourceSha;
+    if (
+      context.channel !== "stable" ||
+      io.env.RELEASE_TAG !== tag ||
+      io.env.CANDIDATE_SHA !== sha ||
+      io.env.GITHUB_REF !== "refs/heads/main"
+    )
+      throw new Error("Invalid stable release context");
+    const matches = (await releases()).filter((item) => item.tag_name === tag);
+    if (matches.length > 1) throw new Error("Ambiguous release");
+    const release =
+      matches[0] ??
+      (await api<CandidateRelease>(
+        "repos/" + repository() + "/releases",
+        "POST",
+        {
+          name: "ast-mcp " + context.version,
+          tag_name: tag,
+          target_commitish: sha,
+          draft: true,
+        },
+      ));
+    if (
+      release.tag_name !== tag ||
+      release.target_commitish !== sha ||
+      release.prerelease ||
+      !Number.isSafeInteger(release.id) ||
+      release.id <= 0 ||
+      (!matches.length && !release.draft)
+    )
+      throw new Error("Unexpected stable release identity");
+    await output({ release_id: String(release.id) });
+  }
+
   async function resolveCandidate(): Promise<void> {
     if (io.env.GITHUB_REF !== "refs/heads/main")
       throw new Error("Releases require main");
@@ -638,7 +675,7 @@ export async function candidateCommand(
     const initial = await identity();
     const { tag, sha } = initial;
     if (!legacyRelease(tag)) await benchmarkTool(["verify", report, tag, sha]);
-    if (!initial.release.draft) return;
+    if (!initial.release.draft && !io.env.RELEASE_CONTEXT) return;
     const body = await notes(report);
     const files: string[] = [];
     const npmFiles = [rootPackage, rootPackage + ".sha256"];
@@ -697,7 +734,7 @@ export async function candidateCommand(
     }
     const { release } = await identity();
     if (
-      !release.draft ||
+      release.draft !== initial.release.draft ||
       release.id !== initial.release.id ||
       release.target_commitish !== initial.release.target_commitish
     )
@@ -714,6 +751,9 @@ export async function candidateCommand(
       if (assets.length !== 1 || assets[0]!.digest !== digest)
         throw new Error("Qualified release asset digest mismatch: " + name);
     }
+    if (io.env.RELEASE_CONTEXT && release.assets.length !== qualified.size)
+      throw new Error("Unexpected stable release assets");
+    if (!release.draft) return;
     const published = await api<CandidateRelease>(
       "repos/" + repository() + "/releases/" + release.id,
       "PATCH",
@@ -777,6 +817,9 @@ export async function candidateCommand(
   if (extra.length || (third && action !== "attach" && action !== "promote"))
     throw new Error("Unexpected release candidate arguments");
   switch (action) {
+    case "draft":
+      if (first || second) throw new Error("draft accepts no arguments");
+      return stableDraft();
     case "resolve":
       if (first || second) throw new Error("resolve accepts no arguments");
       return resolveCandidate();

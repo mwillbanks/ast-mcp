@@ -9,6 +9,10 @@ on:
         description: Exact release PR commit to validate
         required: false
         type: string
+      stable_sha:
+        description: Recover an approved release merge after its verified canary
+        required: false
+        type: string
       canary_sha:
         description: Recover an exact main commit as a canary
         required: false
@@ -79,8 +83,13 @@ jobs:
         env:
           EXPECTED_SHA: ${{ inputs.expected_sha }}
           CANARY_SHA: ${{ inputs.canary_sha }}
+          STABLE_SHA: ${{ inputs.stable_sha }}
         run: |
           set -euo pipefail
+          if [[ -n "${STABLE_SHA:-}" ]]; then
+            test -z "$CANARY_SHA"
+            CANARY_SHA="$STABLE_SHA"
+          fi
           if [[ -n "$EXPECTED_SHA" && -n "$CANARY_SHA" ]] || [[ -z "$EXPECTED_SHA" && -z "$CANARY_SHA" ]]; then exit 1; fi
           if [[ -n "$EXPECTED_SHA" ]]; then
             test "$GITHUB_SHA" = "$EXPECTED_SHA" && test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
@@ -111,9 +120,18 @@ jobs:
               throw new Error("Expected one bot-created release PR at the exact dispatched commit");
             }
       - uses: oven-sh/setup-bun@v2
-        if: github.event_name == 'pull_request'
+        if: github.event_name == 'pull_request' || inputs.expected_sha != ''
         with:
           bun-version-file: package.json
+      - name: Regenerate and authenticate the current release candidate
+        if: inputs.expected_sha != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_TOKEN: ${{ github.token }}
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
+        run: |
+          bun ci --ignore-scripts
+          bun scripts/release/stable.ts
       - name: Check PR release intent
         if: github.event_name == 'pull_request'
         env:
@@ -582,3 +600,117 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GITHUB_TOKEN: ${{ github.token }}
         run: bun scripts/release/create-release-pr.ts
+
+  release-proof:
+    needs: [ci-acceptance, release]
+    if: ${{ !cancelled() && github.ref == 'refs/heads/main' && needs.ci-acceptance.result == 'success' && (needs.release.result == 'success' || (inputs.stable_sha != '' && needs.release.result == 'skipped')) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    outputs:
+      approved: ${{ steps.proof.outputs.approved }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha || inputs.expected_sha || github.sha }}
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: package.json
+      - run: bun ci --ignore-scripts
+      - id: proof
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_TOKEN: ${{ github.token }}
+          CANARY_SHA: ${{ inputs.canary_sha }}
+          STABLE_SHA: ${{ inputs.stable_sha }}
+        run: bun scripts/release/stable.ts
+
+  stable:
+    needs: release-proof
+    if: ${{ !cancelled() && needs.release-proof.result == 'success' && needs.release-proof.outputs.approved != '' }}
+    uses: ./.github/workflows/release.yml
+    with:
+      channel: stable
+      source_sha: ${{ needs.release-proof.outputs.approved }}
+    permissions:
+      actions: read
+      contents: write
+      id-token: write
+
+  github-release:
+    needs: stable
+    if: ${{ !cancelled() && needs.stable.result == 'success' && needs.stable.outputs.evidence_url != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    outputs:
+      release_id: ${{ steps.draft.outputs.release_id }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RELEASE_CONTEXT: ${{ needs.stable.outputs.context }}
+      RELEASE_TAG: ast-mcp-v${{ fromJSON(needs.stable.outputs.context).version }}
+      CANDIDATE_SHA: ${{ fromJSON(needs.stable.outputs.context).sourceSha }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha || inputs.expected_sha || github.sha }}
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: package.json
+      - uses: actions/download-artifact@v8
+        with:
+          name: stable-standalone-release-matrix
+          path: standalone-matrix
+      - uses: actions/download-artifact@v8
+        with:
+          name: stable-release-benchmark-evidence
+          path: release-benchmarks
+      - uses: actions/download-artifact@v8
+        with:
+          name: stable-release-candidate
+          path: package-artifact
+      - id: draft
+        run: bun scripts/release/release-candidate.ts draft
+      - name: Publish verified archives and authored benchmark notes
+        env:
+          RELEASE_ID: ${{ steps.draft.outputs.release_id }}
+        run: |
+          bun scripts/release/release-candidate.ts attach standalone-matrix release-benchmarks/release-benchmarks.json package-artifact/ast-mcp.tgz
+          bun scripts/release/release-candidate.ts promote standalone-matrix release-benchmarks/release-benchmarks.json package-artifact/ast-mcp.tgz
+
+  benchmark-docs:
+    needs: [stable, github-release]
+    if: ${{ !cancelled() && needs.github-release.result == 'success' && needs.stable.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha || inputs.expected_sha || github.sha }}
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: package.json
+      - uses: actions/download-artifact@v8
+        with:
+          name: stable-release-benchmark-evidence
+          path: release-benchmarks
+      - name: Refresh published documentation
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ast-mcp-v${{ fromJSON(needs.stable.outputs.context).version }}
+          CANDIDATE_SHA: ${{ fromJSON(needs.stable.outputs.context).sourceSha }}
+          RELEASE_ID: ${{ needs.github-release.outputs.release_id }}
+        run: bun scripts/release/release-candidate.ts notes release-benchmarks/release-benchmarks.json
