@@ -560,6 +560,11 @@ test.each([...new Set<NodeJS.Platform>([process.platform, "win32"])])(
       const previousNative = windows
         ? native.replace(/\.exe$/u, ".EXE")
         : native;
+      // Upgrade removes the prior binary before the installer refreshes its hooks.
+      const retiredNative = previousNative.replace(
+        "ast-mcp-aot",
+        "ast-mcp-bytecode",
+      );
       for (const entry of [shim, bun, native]) {
         const executable = path.resolve(root, entry);
         await mkdir(path.dirname(executable), { recursive: true });
@@ -605,12 +610,15 @@ test.each([...new Set<NodeJS.Platform>([process.platform, "win32"])])(
       const custom = [
         factory(quotedHook("/custom/ast-mcp-bun")),
         factory(quotedHook("/custom/ast-mcp-aot.exe")),
+        factory(quotedHook("/custom/ast-mcp-bytecode.exe")),
+        { ...factory(quotedHook(retiredNative)), matcher: "user-defined" },
         ...(!windows ? [factory(quotedHook(bun.replace(/bun$/u, "BUN")))] : []),
       ];
       const factoryHooks = [
         factory('bun "/legacy/ast-mcp.ts" hook'),
         factory(quotedHook(previousBun)),
         factory(quotedHook(previousNative)),
+        factory(quotedHook(retiredNative)),
       ];
       await writeFile(
         file,
@@ -629,7 +637,11 @@ test.each([...new Set<NodeJS.Platform>([process.platform, "win32"])])(
         expected,
       );
 
-      current.hooks[event] = [...custom, factory(quotedHook(previousNative))];
+      current.hooks[event] = [
+        ...custom,
+        factory(quotedHook(previousNative)),
+        factory(quotedHook(retiredNative)),
+      ];
       await writeFile(file, JSON.stringify(current));
       await uninstall(installation);
       expect(JSON.parse(await readFile(file, "utf8")).hooks[event]).toEqual(

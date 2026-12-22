@@ -244,7 +244,16 @@ function installerHookOwnership(
       const paths = [
         ...aliases("ast-mcp-bun"),
         ...aliases("ast-mcp").flatMap((alias) =>
-          npmNativeBinaries(alias, platform),
+          npmNativeBinaries(alias, platform).flatMap((binary) => [
+            binary,
+            // Only a verified current package can own its retired sibling hook.
+            path.join(
+              path.dirname(binary),
+              platform === "win32"
+                ? "ast-mcp-bytecode.exe"
+                : "ast-mcp-bytecode",
+            ),
+          ]),
         ),
       ];
       entries = new Set(

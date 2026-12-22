@@ -16,6 +16,9 @@ const packageHookNames = [
   "ast-mcp-bun.cmd",
   "ast-mcp-aot",
   "ast-mcp-aot.exe",
+  // Recognize retired package hooks for ownership-checked migration only.
+  "ast-mcp-bytecode",
+  "ast-mcp-bytecode.exe",
 ];
 
 function hookBasename(entry: string) {
