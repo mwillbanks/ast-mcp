@@ -1,0 +1,20 @@
+fallow.toml
+  s_023905bd97e354::t_8a6fcd9e8d5e99 17-18
+  s_023905bd97e354::t_bcd81747db3299 19
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "40fdcdb7495d490487ab9b870062220da8afb8c0",
+  "prompts": {},
+  "sessions": {
+    "s_023905bd97e354": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a29e5f-2d86-72c2-8389-3ac63a4347d0",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Mike Willbanks <me@mike.engineer>"
+    }
+  }
+}
