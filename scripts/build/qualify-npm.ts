@@ -279,7 +279,7 @@ try {
     target,
   );
   const globalPlatform = resolveInstalledNative(global, version, target);
-  const binaryName = windows ? "ast-mcp-aot.exe" : "ast-mcp-aot";
+  const binaryName = windows ? "ast-mcp.exe" : "ast-mcp";
   const localBinary = path.join(platformDirectory, binaryName);
   const globalBinary = path.join(globalPlatform, binaryName);
   for (const executable of [localShim, globalShim, localBinary, globalBinary])

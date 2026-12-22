@@ -278,7 +278,7 @@ export async function candidateCommand(
       throw new Error("Unsafe standalone archive paths");
     // A verified previous release can use a different executable name.
     const binaries = entries.filter((entry) =>
-      /^ast-mcp-[a-z0-9-]+$/u.test(entry),
+      /^ast-mcp(?:-[a-z0-9-]+)?$/u.test(entry),
     );
     if (binaries.length !== 1 || !binaries[0])
       throw new Error("Expected one standalone executable");
@@ -354,7 +354,7 @@ export async function candidateCommand(
     await verifyLocalArchive(currentArchive);
     const candidateDirectory = path.resolve(directory, "candidate");
     const candidate = await extract(currentArchive, candidateDirectory);
-    if (path.basename(candidate) !== "ast-mcp-aot")
+    if (path.basename(candidate) !== "ast-mcp")
       throw new Error("Expected trimmed AOT executable");
     const candidateCommand = JSON.stringify([
       candidate,

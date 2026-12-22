@@ -119,7 +119,7 @@ function runtime() {
     bodies: [] as Record<string, unknown>[],
     printed: [] as string[],
     deleted: [] as number[],
-    tarEntries: "ast-mcp-aot\nruntime/addon.node",
+    tarEntries: "ast-mcp\nruntime/addon.node",
     verifyFailure: false,
     benchmarkCode: 0,
     collectCode: 0,
@@ -480,9 +480,12 @@ describe("release orchestration", () => {
     expect(measure.args.find((arg) => arg.startsWith("--command="))).toContain(
       "ast-mcp-previous",
     );
+    const compare = measure.args.find((arg) =>
+      arg.startsWith("--compare-command="),
+    )!;
     expect(
-      measure.args.find((arg) => arg.startsWith("--compare-command=")),
-    ).toContain("ast-mcp-aot");
+      path.basename(JSON.parse(compare.slice("--compare-command=".length))[0]),
+    ).toBe("ast-mcp");
     const collect = fixture.state.calls.find(
       ({ args }) => args[2] === "collect",
     )!;
@@ -571,7 +574,7 @@ describe("release orchestration", () => {
     }
     for (const entries of [
       "ast-mcp-wrong",
-      "ast-mcp-aot\nast-mcp-other",
+      "ast-mcp\nast-mcp-other",
       "runtime/only",
     ]) {
       const fixture = runtime();

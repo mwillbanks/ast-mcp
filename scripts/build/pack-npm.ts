@@ -140,7 +140,7 @@ async function platformArchive(
   assertArchiveVersion(sourceManifest.version);
   const executable = path.join(
     packageDirectory,
-    platform === "windows-x64" ? "ast-mcp-aot.exe" : "ast-mcp-aot",
+    platform === "windows-x64" ? "ast-mcp.exe" : "ast-mcp",
   );
   await chmod(executable, 0o755);
   await copyFile(

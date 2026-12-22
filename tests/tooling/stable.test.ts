@@ -53,6 +53,7 @@ test("authenticate the exact generated candidate before merge, after squash or m
       "fixture/package.json",
       JSON.stringify({ name: "fixture", version: "1.0.0" }),
     );
+    await file(".gitattributes", "* text=auto eol=lf\n");
     await file(".gitignore", "node_modules/\n");
     await Bun.$`${process.execPath} install --lockfile-only --ignore-scripts`
       .cwd(root)

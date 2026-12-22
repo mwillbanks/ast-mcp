@@ -30,10 +30,18 @@ test("standalone compilation uses trimmed AOT without ambient configuration", ()
     autoloadBunfig: false,
     autoloadDotenv: false,
     aotAllowCodeFromDisk: true,
-    trim: { allow: expect.arrayContaining(["cli", "run", "install", "ffi"]) },
+    trim: {
+      allow: expect.arrayContaining(["cli", "run", "install", "ffi"]),
+    },
   });
+  expect(standaloneCompileOptions("output", "bun-linux-x64").outfile).toMatch(
+    /[/\\]ast-mcp$/u,
+  );
   const windows = standaloneCompileOptions("output", "bun-windows-x64");
-  expect(windows.outfile).toEndWith("ast-mcp-aot.exe");
+  expect(windows.outfile).toMatch(/[/\\]ast-mcp\.exe$/u);
+  expect(windows.trim).toMatchObject({
+    allow: expect.arrayContaining(["jit", "interpreter"]),
+  });
   expect(windows.target).toBe("bun-windows-x64");
 });
 

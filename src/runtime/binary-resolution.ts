@@ -135,7 +135,7 @@ export function npmNativeBinaries(
             continue;
           const executable = path.join(
             path.dirname(manifest),
-            platform === "win32" ? "ast-mcp-aot.exe" : "ast-mcp-aot",
+            platform === "win32" ? "ast-mcp.exe" : "ast-mcp",
           );
           if (isExecutable(executable, platform)) binaries.add(executable);
         } catch {

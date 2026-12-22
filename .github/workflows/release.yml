@@ -115,6 +115,12 @@ jobs:
         env:
           RELEASE_CONTEXT: ${{ needs.release.outputs.context }}
         run: bun scripts/release/context.ts apply
+      - name: Cache embedding model for native qualification
+        if: runner.os == 'Linux'
+        uses: actions/cache@v6
+        with:
+          path: node_modules/@huggingface/transformers/.cache
+          key: embeddings-${{ runner.arch }}-${{ hashFiles('bun.lock', 'scripts/validation/qualify-intelligence-deps.ts') }}
       - name: Qualify native dependencies
         env:
           AST_MCP_QUALIFY_EMBEDDINGS: ${{ runner.os == 'Linux' && '1' || '0' }}

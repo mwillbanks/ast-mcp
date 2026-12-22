@@ -104,7 +104,7 @@ jobs:
             bun ci
             bun run build --standalone "$build" --target "$target"
           fi
-          executable=ast-mcp-aot
+          executable=ast-mcp
           if [[ "$target" == bun-windows-* ]]; then executable+=.exe; fi
           cd "$RUNNER_TEMP"
           COPYFILE_DISABLE=1 tar -czf "ast-mcp-$TARGET.tar.gz" -C "build-$target" "$executable" runtime

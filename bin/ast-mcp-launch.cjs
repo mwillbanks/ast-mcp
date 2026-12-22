@@ -55,7 +55,7 @@ function nativeCommand(rootManifest) {
   const directory = dirname(manifestFile);
   const command = join(
     directory,
-    process.platform === "win32" ? "ast-mcp-aot.exe" : "ast-mcp-aot",
+    process.platform === "win32" ? "ast-mcp.exe" : "ast-mcp",
   );
   try {
     const metadata = statSync(command);

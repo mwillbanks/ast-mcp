@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { fileURLToPath } from "node:url";
 
 const root = new URL("../../", import.meta.url);
 
@@ -39,7 +40,7 @@ test("active Bun pins follow the root package manager", async () => {
 
   let setupSteps = 0;
   for await (const path of new Bun.Glob(".github/workflows/*.y*ml").scan(
-    root.pathname,
+    fileURLToPath(root),
   )) {
     const workflow = Bun.YAML.parse(await repositoryText(path)) as {
       jobs: Record<

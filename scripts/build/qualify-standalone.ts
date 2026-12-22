@@ -33,7 +33,7 @@ const forms = [
     name: "bundle",
     argv: [process.execPath, path.join(root, "dist/ast-mcp.js")],
   },
-  { name: "aot", argv: [executable("ast-mcp-aot")] },
+  { name: "aot", argv: [executable("ast-mcp")] },
 ];
 interface PackProof {
   language: string;

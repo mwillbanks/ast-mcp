@@ -210,13 +210,15 @@ export function standaloneCompileOptions(
   const windows = target
     ? target.startsWith("bun-windows-")
     : process.platform === "win32";
-  const name = "ast-mcp-aot";
+  const name = "ast-mcp";
+  const allow: Bun.Build.TrimFeature[] = ["cli", "run", "install", "ffi"];
+  // Windows probes DLLs in a separate interpreter. Its bun:ffi requires the JIT.
+  if (windows) allow.push("jit", "interpreter");
   const outfile = path.join(output, windows ? `${name}.exe` : name);
   return {
     aot: true,
     functionSource: false,
-    // Account and ABI probes use piped Bun scripts; language packs use offline install.
-    trim: { allow: ["cli", "run", "install", "ffi"] },
+    trim: { allow },
     // The runtime sidecar supplies native grammars and dynamically required packages.
     aotAllowCodeFromDisk: true,
     autoloadBunfig: false,
@@ -298,7 +300,7 @@ export async function buildStandalones(
       target: "bun",
     });
     if (!result.success)
-      throw new AggregateError(result.logs, "ast-mcp-aot build failed");
+      throw new AggregateError(result.logs, "ast-mcp build failed");
     await rm(stage, { force: true, recursive: true });
   } catch (error) {
     await rm(output, { force: true, recursive: true });

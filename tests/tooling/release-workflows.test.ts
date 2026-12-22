@@ -80,7 +80,7 @@ describe("standalone release contracts", () => {
       step.name?.startsWith("Compile trimmed AOT executable"),
     )?.run;
     expect(compile).toContain('--target "$target"');
-    expect(compile).toContain("ast-mcp-aot");
+    expect(compile).toMatch(/^ *executable=ast-mcp$/mu);
     expect(compile).toContain("oven/bun:");
     expect(compile).toContain('Bun.CryptoHasher("sha256")');
     expect(native.strategy).toEqual(job(standalone, "qualify").strategy);
@@ -1366,10 +1366,51 @@ describe("release workflow contracts", () => {
   });
 });
 
-const publisherCommand =
-  /publish-npm\.ts|(?:\b(?:npm|bun|pnpm|yarn|changeset)|@changesets\/cli\/bin\.js)(?:[ \t]+--?[\w-]+(?:[= \t]+[^\s;&|]+)?)*[ \t]+publish\b/g;
+function publisherCommands(source: string) {
+  const matches: string[] = [];
+  for (const segment of source.split(/[\r\n;&|]/u)) {
+    const words = segment.split(/[ \t"'()`]+/u).filter(Boolean);
+    for (const [index, word] of words.entries()) {
+      if (word.endsWith("publish-npm.ts")) {
+        matches.push("publish-npm.ts");
+        continue;
+      }
+      if (
+        !/\b(?:npm|bun|pnpm|yarn|changeset)$/u.test(word) &&
+        !word.endsWith("@changesets/cli/bin.js")
+      )
+        continue;
+      let next = index + 1;
+      while (words[next]?.startsWith("-")) {
+        const flag = words[next++]!;
+        const value = words[next];
+        if (
+          !flag.includes("=") &&
+          value &&
+          !value.startsWith("-") &&
+          value !== "publish"
+        )
+          next++;
+      }
+      if (words[next] === "publish") matches.push(word + " publish");
+    }
+  }
+  return matches;
+}
+
+test("publisher detection distinguishes long option lists from other commands", () => {
+  const flags = "--flag ".repeat(10000);
+  expect(publisherCommands("npm " + flags + "install")).toEqual([]);
+  expect(publisherCommands("npm " + flags + "publish")).toEqual([
+    "npm publish",
+  ]);
+});
 
 test.each([
+  'run: "npm publish"',
+  "/usr/bin/npm publish",
+  "(npm publish)",
+  'bun "scripts/release/publish-npm.ts"',
   "npm publish --access public",
   "npm --registry https://registry.npmjs.org publish",
   "npm --registry=https://registry.npmjs.org --provenance publish",
@@ -1378,7 +1419,7 @@ test.each([
   "bun node_modules/@changesets/cli/bin.js publish",
   "bun scripts/release/publish-npm.ts",
 ])("detects indirect publication through a package script: %s", (command) => {
-  expect([...command.matchAll(publisherCommand)]).toHaveLength(1);
+  expect(publisherCommands(command)).toHaveLength(1);
 });
 
 test("only the shared release workflow publishes packages and no former integration remains", async () => {
@@ -1408,14 +1449,11 @@ test("only the shared release workflow publishes packages and no former integrat
           scripts: Record<string, string>;
         };
         for (const [name, command] of Object.entries(scripts))
-          expect(
-            [...command.matchAll(publisherCommand)],
-            `${file}:${name}`,
-          ).toEqual([]);
+          expect(publisherCommands(command), `${file}:${name}`).toEqual([]);
       }
       if (!file.startsWith(".github")) continue;
-      for (const match of source.matchAll(publisherCommand))
-        publishers.push(file.replaceAll("\\", "/") + ":" + match[0]);
+      for (const match of publisherCommands(source))
+        publishers.push(file.replaceAll("\\", "/") + ":" + match);
     }
   }
   expect(publishers).toEqual([".github/workflows/release.yml:publish-npm.ts"]);

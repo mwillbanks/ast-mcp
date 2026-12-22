@@ -207,6 +207,7 @@ test("regenerate the same complete tree and ignore empty intent", async () => {
     );
     await writeFile(join(root, "CHANGELOG.md"), "# Changelog\n");
     await writeFile(join(root, ".changeset/empty.md"), "---\n---\n");
+    await writeFile(join(root, ".gitattributes"), "* text=auto eol=lf\n");
     await Bun.$`git init -b main`.cwd(root).quiet();
     const commit = async () =>
       Bun.$`git add -A && git -c core.hooksPath=/dev/null -c commit.gpgSign=false -c user.name=test -c user.email=test@example.org commit -m test`

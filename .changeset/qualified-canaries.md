@@ -8,7 +8,7 @@ Bundle Bun 1.5 with ahead-of-time compilation and trimmed builds. Publish fully 
 
 ## Native builds
 
-Standalone builds use Bun 1.5.0 ahead-of-time compilation and trim unused runtime features. The installer updates hooks that still reference the previous packaged executable. Available since NEXT_RELEASE.
+Standalone builds use Bun 1.5.0 ahead-of-time compilation and trim unused runtime features. The executable is `ast-mcp` on macOS and Linux, and `ast-mcp.exe` on Windows. The installer updates hooks that still reference the previous packaged executable. Available since NEXT_RELEASE.
 
 ## Continuous canary releases
 

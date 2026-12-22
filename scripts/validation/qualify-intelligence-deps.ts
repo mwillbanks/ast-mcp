@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 
 import { Lang, parse } from "@ast-grep/napi";
-import { pipeline } from "@huggingface/transformers";
+import { env as transformers, pipeline } from "@huggingface/transformers";
 import * as lancedb from "@lancedb/lancedb";
 import {
   Field,
@@ -17,6 +17,7 @@ import {
 import { defaultLanguageRegistry } from "../../src/intelligence/parser/registry.ts";
 import { normalizeEmbedding as normalizeRuntimeEmbedding } from "../../src/intelligence/retrieval/embedding.ts";
 import { toLanceSchema } from "../../src/intelligence/storage/arrow.ts";
+import { modelFetch } from "./model-fetch.ts";
 
 const VECTOR_SIZE = 3;
 const DEFAULT_MODEL = "onnx-community/granite-embedding-30m-english-ONNX";
@@ -238,6 +239,7 @@ export async function qualifyIntelligenceDependencies(
 }
 
 if (import.meta.main) {
+  transformers.fetch = modelFetch(transformers.fetch, (ms) => Bun.sleep(ms));
   const result = await qualifyIntelligenceDependencies();
   console.log(JSON.stringify(result, null, 2));
 }

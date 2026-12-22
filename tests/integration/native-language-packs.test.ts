@@ -346,24 +346,34 @@ test.skipIf(!nativePackDescriptor("go"))(
   },
 );
 
-test("classifies an ABI probe timeout without exposing child output", () => {
-  const descriptor = nativePackDescriptor("go", "win32", "x64")!;
-  const libraryPath = path.resolve("unopened fixture grammar.so");
-  // The probe reads only exit metadata from this result.
-  const child = spyOn(Bun, "spawnSync").mockReturnValue({
-    success: false,
-    exitCode: null,
-    signalCode: "SIGTERM",
-    exitedDueToTimeout: true,
-  } as unknown as ReturnType<typeof Bun.spawnSync>);
-  try {
-    expect(() => probeNativePackAbi(libraryPath, descriptor)).toThrow(
-      /^Language pack ABI probe failed for go: child timed out$/,
-    );
-  } finally {
-    child.mockRestore();
-  }
-});
+test.each([
+  { exitCode: null, exitedDueToTimeout: true, reason: "child timed out" },
+  {
+    exitCode: 5,
+    exitedDueToTimeout: false,
+    reason: "Bun FFI requires JIT support",
+  },
+])(
+  "classifies ABI probe failures without exposing child output: $reason",
+  ({ exitCode, exitedDueToTimeout, reason }) => {
+    const descriptor = nativePackDescriptor("go", "win32", "x64")!;
+    const libraryPath = path.resolve("unopened fixture grammar.so");
+    // The probe reads only exit metadata from this result.
+    const child = spyOn(Bun, "spawnSync").mockReturnValue({
+      success: false,
+      exitCode,
+      signalCode: exitedDueToTimeout ? "SIGTERM" : null,
+      exitedDueToTimeout,
+    } as unknown as ReturnType<typeof Bun.spawnSync>);
+    try {
+      expect(() => probeNativePackAbi(libraryPath, descriptor)).toThrow(
+        new Error(`Language pack ABI probe failed for go: ${reason}`),
+      );
+    } finally {
+      child.mockRestore();
+    }
+  },
+);
 
 test.skipIf(!nativePackDescriptor("go"))(
   "publishes a verified native pack while a coalesced waiter can cancel independently",
