@@ -130,6 +130,8 @@ jobs:
             templates:
               - 'templates/**'
             website:
+              - '.changeset/**'
+              - 'scripts/release/changesets/**'
               - 'package.json'
               - 'bun.lock'
               - '.github/workflows/ci.yml'
@@ -367,6 +369,8 @@ jobs:
         with:
           path: ~/.bun/install/cache
           key: website-bun-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('package.json', 'website/package.json', 'website/bun.lock') }}-v1
+      - name: Install release preview dependencies
+        run: bun ci --ignore-scripts
       - name: Install website dependencies
         run: bun ci --cwd website
       - uses: actions/cache/save@v6

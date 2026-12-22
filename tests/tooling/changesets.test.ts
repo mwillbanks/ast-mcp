@@ -14,8 +14,14 @@ import { join } from "node:path";
 
 import { assertArchiveVersion } from "../../scripts/build/pack-npm.ts";
 import { runChangesetsVersion } from "../../scripts/release/changesets/config.ts";
+import {
+  buildPreview,
+  prepareVersion,
+} from "../../scripts/release/changesets/documents.ts";
+import { parseReleaseSummary } from "../../scripts/release/changesets/markdown.ts";
 import { readReleasePlan } from "../../scripts/release/changesets/plan.ts";
 import { createCanarySnapshot } from "../../scripts/release/changesets/snapshot.ts";
+import { renderReleaseNotes } from "../../scripts/release/render-release-notes.ts";
 
 const sha = "abc12345".repeat(5);
 const roots: string[] = [];
@@ -123,4 +129,79 @@ test("Bun runs stable Changesets version with the repository TypeScript formatte
   expect(await readFile(join(root, "CHANGELOG.md"), "utf8")).toContain(
     "https://github.com/mwillbanks/ast-mcp/issues/42",
   );
+});
+
+const rich =
+  "# Feature\n\n| Example | Value |\n| --- | --- |\n| Value | 2 |\n\n~~~mermaid\nflowchart LR\nA --> B\n~~~";
+test("parse only a root Details marker and preserve code and tables", () => {
+  expect(parseReleaseSummary("One\nline.\n\n## Details\n\n" + rich)).toEqual({
+    summary: "One line.",
+    details: "#" + rich,
+  });
+  expect(parseReleaseSummary("Use `{code}`.")).toEqual({
+    summary: "Use `{code}`.",
+    details: "",
+  });
+  for (const input of [
+    "# Change",
+    "One\n\nTwo",
+    "One\n\n> ## Details",
+    "One\n\n## Details",
+    "One\n\n## Details\n\n## Details\n\nMore",
+    "Use {call()}.",
+    "Use <Component />.",
+    "One\n\n## Details\n\nexport const foo = 1",
+  ])
+    expect(() => parseReleaseSummary(input)).toThrow();
+});
+test("preview, stable page, attributed changelog and GitHub notes preserve distinct representations", async () => {
+  const root = await fixture({
+    small:
+      bump("patch") +
+      "\n## Details\n\n" +
+      rich +
+      "\n\nAvailable since NEXT_RELEASE.",
+  });
+  await symlink(
+    join(import.meta.dir, "../../scripts"),
+    join(root, "scripts"),
+    "junction",
+  );
+  const releases = join(root, "website/content/docs/releases");
+  await mkdir(releases, { recursive: true });
+  const history = "# Changelog\n\n## 1.2.3\n\n- Historical note.\n";
+  await writeFile(join(root, "CHANGELOG.md"), history);
+  await writeFile(join(root, "README.md"), "Available since NEXT_RELEASE.");
+  const preview = join(releases, "NEXT_RELEASE.mdx");
+  await buildPreview(root);
+  expect(await readFile(preview, "utf8")).toContain("#" + rich);
+  expect(await prepareVersion(root)).toBe("1.2.4");
+  expect(await Bun.file(preview).exists()).toBe(false);
+  const page = await readFile(join(releases, "1.2.4.mdx"), "utf8");
+  const log = await readFile(join(root, "CHANGELOG.md"), "utf8");
+  expect(log).toContain("## 1.2.4");
+  expect(log).not.toContain("flowchart");
+  expect(log).toEndWith(history.slice(12));
+  for (const output of [log, page, renderReleaseNotes(page, "1.2.4")])
+    expect(output).toContain("https://github.com/mwillbanks/ast-mcp/issues/42");
+  const github = renderReleaseNotes(page, "1.2.4");
+  expect(github).toContain("## Feature");
+  expect(github).toMatch(/\| Value +\| 2 +\|/u);
+  expect(github).toContain("mermaid\nflowchart LR\nA --> B");
+  expect(github).toContain("Available since 1.2.4.");
+  expect(await readFile(join(root, "README.md"), "utf8")).toBe(
+    "Available since 1.2.4.\n",
+  );
+  expect(await prepareVersion(root)).toBeNull();
+});
+test("reject duplicate summaries and never overwrite published pages", async () => {
+  const duplicate = await fixture({ a: bump("patch"), b: bump("minor") });
+  await expect(buildPreview(duplicate)).rejects.toThrow("Duplicate");
+  const root = await fixture({ a: bump("patch") });
+  const releases = join(root, "website/content/docs/releases");
+  await mkdir(releases, { recursive: true });
+  const existing = join(releases, "1.2.4.mdx");
+  await writeFile(existing, "Released.");
+  await expect(prepareVersion(root)).rejects.toThrow("already exists");
+  expect(await readFile(existing, "utf8")).toBe("Released.");
 });

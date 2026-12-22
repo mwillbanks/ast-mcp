@@ -518,7 +518,7 @@ describe("authored release content", () => {
 
 describe("GitHub release notes renderer", () => {
   const delimiter = String.fromCharCode(96).repeat(3);
-  test("keeps prose, links, tables and ordinary code while linking diagrams to the website", () => {
+  test("keeps prose, links, tables and ordinary code and diagrams", () => {
     const notes =
       '---\ntitle: "AST-MCP 0.9.0"\n---\n\n' +
       "See [configuration](/docs/reference/configuration/#index) or [npm](https://npmjs.com/).\n\n" +
@@ -538,7 +538,7 @@ describe("GitHub release notes renderer", () => {
     expect(output).toContain("[npm](https://npmjs.com/)");
     expect(output).toContain("| Exact lookup | 43 ms |");
     expect(output).toContain("[example](/docs/)");
-    expect(output).not.toContain("flowchart");
+    expect(output).toContain("flowchart");
     expect(output).not.toContain("title:");
     expect(output).toEndWith(
       "(https://mwillbanks.github.io/ast-mcp/docs/releases/0.9.0/).\n",

@@ -21,3 +21,4 @@ tsconfig.bun-check.tsbuildinfo
 /docs/plans/
 docs/superpowers/
 reports/
+/website/content/docs/releases/NEXT_RELEASE.mdx

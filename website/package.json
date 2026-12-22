@@ -14,6 +14,7 @@
     "format": "bun fmt .",
     "format:check": "bun fmt --check .",
     "lint": "bun run format:check && bun run typecheck && bun lint --no-script --report-unused-disable-directives",
+    "prebuild": "bun ../scripts/release/changesets/documents.ts",
     "preview": "bun run scripts/preview.ts",
     "prepare": "bun run scripts/generate.ts",
     "test": "bun test --bail tests",

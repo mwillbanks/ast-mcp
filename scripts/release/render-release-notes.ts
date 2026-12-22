@@ -86,33 +86,21 @@ export function renderReleaseNotes(
 ): string {
   const version = validateReleaseVersion(inputVersion);
   const lines: string[] = [];
-  let fence: { delimiter: string; mermaid?: string[] } | undefined;
+  let fence: string | undefined;
   for (const line of releaseBody(source, version, sourcePath).split("\n")) {
     if (fence) {
       const trimmed = line.trim();
       const closing =
-        trimmed.startsWith(fence.delimiter) &&
-        [...trimmed].every((character) => character === fence!.delimiter[0]);
-      if (fence.mermaid) {
-        fence.mermaid.push(line);
-        if (closing) {
-          const diagram = fence.mermaid.slice(1, -1).find((row) => row.trim());
-          if (diagram && /^xychart(?:-beta)?(?:\s|$)/.test(diagram.trim()))
-            lines.push(...fence.mermaid);
-        }
-      } else {
-        lines.push(line);
-      }
+        trimmed.startsWith(fence) &&
+        [...trimmed].every((character) => character === fence![0]);
+      lines.push(line);
       if (closing) fence = undefined;
       continue;
     }
     const opening = fenceOpening.exec(line);
     if (opening) {
-      fence = {
-        delimiter: opening[1]!,
-        mermaid: opening[2] === "mermaid" ? [line] : undefined,
-      };
-      if (!fence.mermaid) lines.push(line);
+      fence = opening[1]!;
+      lines.push(line);
       continue;
     }
     if (/^(?:import|export)\s|<\/?[A-Z][A-Za-z0-9]*(?:\s|\/?>)/.test(line))

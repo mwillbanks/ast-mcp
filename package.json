@@ -61,7 +61,11 @@
     "onnxruntime-node": "~1.31.1",
     "posthog-node": "~6.9.2",
     "release-please": "~17.12.0",
-    "typescript": "~7.0.2"
+    "remark-gfm": "~4.0.1",
+    "remark-mdx": "~3.1.1",
+    "remark-parse": "~11.0.0",
+    "typescript": "~7.0.2",
+    "unified": "~11.0.5"
   },
   "files": [
     "dist",
@@ -125,6 +129,7 @@
     "lean:measure": "bun run scripts/benchmark/benchmark-lean-surface.ts",
     "tests:timing:check": "bun run scripts/validation/check-unit-timing.ts",
     "prepack": "bun run build",
+    "release:preview": "bun scripts/release/changesets/documents.ts",
     "skill:check": "bunx skills-ref validate templates/skills/ast-mcp",
     "smoke:hosts": "bun run scripts/testing/host-smoke.ts",
     "start": "bun run src/index.ts",
