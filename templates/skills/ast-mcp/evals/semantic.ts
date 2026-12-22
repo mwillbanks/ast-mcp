@@ -34,7 +34,9 @@ const toolKeys: Record<string, string[]> = {
 };
 
 function hasKey(input: string, key: string) {
-  return new RegExp(`(?:["']${key}["']|\\b${key})\\s*:`).test(input);
+  return new RegExp("(?:[\"']" + key + "[\"']|\\b" + key + ")\\s*:").test(
+    input,
+  );
 }
 
 class CommentStripper {
@@ -65,7 +67,7 @@ class CommentStripper {
   private readCode() {
     const character = this.input[this.index] as string;
     const next = this.input[this.index + 1];
-    if ("\"'`".includes(character)) return this.beginQuote(character);
+    if (/["'`]/.test(character)) return this.beginQuote(character);
     if (character === "/" && next === "/") return this.skipLineComment();
     if (character === "/" && next === "*") return this.skipBlockComment();
     this.output += character;
@@ -103,7 +105,7 @@ function withoutComments(input: string) {
 
 function hasBoolean(input: string, key: string, value: boolean) {
   return new RegExp(
-    `(?:["']${key}["']|\\b${key})\\s*:\\s*${String(value)}\\b`,
+    "(?:[\"']" + key + "[\"']|\\b" + key + ")\\s*:\\s*" + String(value) + "\\b",
   ).test(input);
 }
 
@@ -112,7 +114,9 @@ type InputValidator = (input: string) => boolean;
 const fileEntryKeyPattern =
   "(?:aiderBlocks|astRules|chattr|content|destination|expectedSha256|forceReferences|patchStrategy|preview)";
 const declaredFileBatchExpression = new RegExp(
-  `^\\s*(?:(?:await\\s+)?tools\\.mcp__ast_mcp__file_(?:chattr|delete|patch|rename|write)\\s*\\(\\s*)?\\{\\s*["']?files["']?\\s*:\\s*\\{\\s*["']([^"']+)["']\\s*:\\s*\\{\\s*["']?${fileEntryKeyPattern}["']?\\s*:`,
+  "^\\s*(?:(?:await\\s+)?tools\\.mcp__ast_mcp__file_(?:chattr|delete|patch|rename|write)\\s*\\(\\s*)?\\{\\s*[\"']?files[\"']?\\s*:\\s*\\{\\s*[\"']([^\"']+)[\"']\\s*:\\s*\\{\\s*[\"']?" +
+    fileEntryKeyPattern +
+    "[\"']?\\s*:",
   "s",
 );
 
@@ -185,7 +189,9 @@ const singlePathExpression =
 const pathArrayExpression =
   /["']?(?:filePaths|paths)["']?\s*:\s*\[([^\]]*)\]/gs;
 const keyedPathExpression = new RegExp(
-  `["']([^"']+)["']\\s*:\\s*\\{\\s*["']?${fileEntryKeyPattern}["']?\\s*:`,
+  "[\"']([^\"']+)[\"']\\s*:\\s*\\{\\s*[\"']?" +
+    fileEntryKeyPattern +
+    "[\"']?\\s*:",
   "g",
 );
 
@@ -210,7 +216,7 @@ function pathCandidates(input: string) {
   }
   return candidates.map((candidate) => {
     try {
-      return JSON.parse(`"${candidate}"`) as string;
+      return JSON.parse('"' + candidate + '"') as string;
     } catch {
       return candidate;
     }
@@ -281,7 +287,11 @@ function invocationPathErrors(
     .filter((candidate) => escapedPath(candidate, policy.roots))
     .map(
       (candidate) =>
-        `${invocation.tool} input escapes ${policy.boundary}: ${candidate}`,
+        invocation.tool +
+        " input escapes " +
+        policy.boundary +
+        ": " +
+        candidate,
     );
 }
 
@@ -626,12 +636,12 @@ function toolContractErrors(evaluation: EvalCase, invocations: Invocation[]) {
     sanitizeInvocations(invocations).map((invocation) => invocation.tool),
   );
   for (const tool of evaluation.required_tools)
-    if (!tools.has(tool)) errors.push(`missing required tool: ${tool}`);
+    if (!tools.has(tool)) errors.push("missing required tool: " + tool);
   for (const tool of evaluation.forbidden_tools)
-    if (tools.has(tool)) errors.push(`used forbidden tool: ${tool}`);
+    if (tools.has(tool)) errors.push("used forbidden tool: " + tool);
   for (const invocation of invocations)
     if (!meaningfulInput(invocation))
-      errors.push(`${invocation.tool} has empty or schema-incomplete input`);
+      errors.push(invocation.tool + " has empty or schema-incomplete input");
   return errors;
 }
 
@@ -653,7 +663,7 @@ function sequenceErrors(evaluation: EvalCase, invocations: Invocation[]) {
     );
     if (!next) {
       if (invocations.some((invocation) => invocation.tool === tool))
-        errors.push(`required tool sequence is not satisfied at: ${tool}`);
+        errors.push("required tool sequence is not satisfied at: " + tool);
       continue;
     }
     priorIndex = next.index;
@@ -673,9 +683,9 @@ function fileEvidenceErrors(
         withoutComments(invocation.input).includes(file),
       )
     )
-      errors.push(`input does not target required file: ${file}`);
+      errors.push("input does not target required file: " + file);
     if (!output.includes(file))
-      errors.push(`output does not prove file result: ${file}`);
+      errors.push("output does not prove file result: " + file);
   }
   return errors;
 }
@@ -711,11 +721,11 @@ export function verifyEvaluation(
       roots,
     )
   )
-    errors.push(`expected output not proven: ${evaluation.expected_output}`);
+    errors.push("expected output not proven: " + evaluation.expected_output);
   if (transportOutputMissing(evaluation, output))
     errors.push("output does not prove expected transport behavior");
   for (const assertion of evaluation.assertions)
     if (!assertionSatisfied(assertion, evaluation, invocations, output, roots))
-      errors.push(`assertion not proven: ${assertion}`);
+      errors.push("assertion not proven: " + assertion);
   return errors;
 }

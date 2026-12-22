@@ -228,8 +228,14 @@ describe("agent hook", () => {
     const write = spyOn(process.stdout, "write").mockImplementation(() => true);
     try {
       expect(await runHook(Promise.resolve({ tool_name: "Write" }))).toBe(0);
-      expect(await runHook(Promise.reject(new Error("bad input")))).toBe(2);
+      const message = 'bad input\n"second line"';
+      expect(await runHook(Promise.reject(new Error(message)))).toBe(2);
       expect(write).toHaveBeenCalledTimes(2);
+      const denial = decisionPayload({
+        denied: true,
+        reason: "Invalid hook input: Error: " + message,
+      });
+      expect(write.mock.calls[1]).toEqual([JSON.stringify(denial) + "\n"]);
     } finally {
       write.mockRestore();
     }

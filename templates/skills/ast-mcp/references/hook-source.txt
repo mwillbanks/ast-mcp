@@ -168,20 +168,23 @@ export function decisionPayload(
     permissionDecisionReason: decision.reason,
   };
 }
+function writeDecision(decision: HookDecision) {
+  process.stdout.write(JSON.stringify(decisionPayload(decision)) + "\n");
+}
+
 export async function runHook(
   input: Promise<Record<string, unknown>> = Bun.stdin.json(),
 ): Promise<number> {
   try {
     const event = await input;
     const policy = (await currentConfig()).safety.hook;
-    process.stdout.write(
-      `${JSON.stringify(decisionPayload(evaluateHook(event, policy)))}\n`,
-    );
+    writeDecision(evaluateHook(event, policy));
     return 0;
   } catch (error) {
-    process.stdout.write(
-      `${JSON.stringify(decisionPayload({ denied: true, reason: `Invalid hook input: ${String(error)}` }))}\n`,
-    );
+    writeDecision({
+      denied: true,
+      reason: "Invalid hook input: " + String(error),
+    });
     return 2;
   }
 }

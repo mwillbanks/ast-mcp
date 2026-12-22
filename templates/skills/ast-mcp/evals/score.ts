@@ -128,7 +128,7 @@ class TranscriptCollector {
     try {
       record = JSON.parse(line) as TranscriptRecord;
     } catch {
-      this.errors.push(`line ${index + 1}: invalid JSON`);
+      this.errors.push("line " + (index + 1) + ": invalid JSON");
       return;
     }
     this.processRecord(record);
@@ -159,7 +159,7 @@ class TranscriptCollector {
       return;
     this.knownCallIds.add(payload.call_id);
     if (this.calls.has(payload.call_id)) {
-      this.errors.push(`duplicate call ID: ${payload.call_id}`);
+      this.errors.push("duplicate call ID: " + payload.call_id);
       return;
     }
     const source = inputText(payload.input);
@@ -170,7 +170,7 @@ class TranscriptCollector {
       index: this.invocationIndex++,
     }));
     const evalIds = markerIds(source, this.activeEvalIds);
-    this.validateIsolated(evalIds, `call ${payload.call_id}`);
+    this.validateIsolated(evalIds, "call " + payload.call_id);
     this.calls.set(payload.call_id, {
       evalIds,
       id: payload.call_id,
@@ -184,14 +184,15 @@ class TranscriptCollector {
   recordOutput(payload: RecordPayload) {
     if (typeof payload.call_id !== "string") return;
     if (this.outputs.has(payload.call_id))
-      this.errors.push(`duplicate output ID: ${payload.call_id}`);
+      this.errors.push("duplicate output ID: " + payload.call_id);
     else this.outputs.set(payload.call_id, payload);
   }
 
   private validateIsolated(evalIds: number[], source: string) {
     if (evalIds.length > 1)
       this.errors.push(
-        `${source} carries multiple eval markers; evidence must be isolated per case`,
+        source +
+          " carries multiple eval markers; evidence must be isolated per case",
       );
   }
 }
@@ -261,10 +262,10 @@ function validateCallOutput(
   errors: string[],
 ) {
   if (outputFailed(output) && !acceptedRenameFailure({ ...call, output }))
-    errors.push(`failed call ID: ${call.id}`);
+    errors.push("failed call ID: " + call.id);
   const text = outputText(output.output);
   if (call.tools.length > 0 && text.length === 0)
-    errors.push(`empty output for ast-mcp call ID: ${call.id}`);
+    errors.push("empty output for ast-mcp call ID: " + call.id);
   return text.length;
 }
 
@@ -281,7 +282,7 @@ function bindOutputs(
   for (const call of collector.calls.values()) {
     const output = collector.outputs.get(call.id);
     if (!output) {
-      collector.errors.push(`missing output for call ID: ${call.id}`);
+      collector.errors.push("missing output for call ID: " + call.id);
       continue;
     }
     call.output = output;
@@ -290,7 +291,7 @@ function bindOutputs(
   }
   for (const outputId of collector.outputs.keys()) {
     if (!collector.knownCallIds.has(outputId))
-      collector.errors.push(`unmatched output ID: ${outputId}`);
+      collector.errors.push("unmatched output ID: " + outputId);
   }
   return outputChars;
 }
@@ -351,12 +352,14 @@ function evaluateCase(
   errors: string[],
 ) {
   if (!evaluation) {
-    errors.push(`unknown eval ID: ${evalId}`);
+    errors.push("unknown eval ID: " + evalId);
     return 0;
   }
   if (calls.some((call) => !call.verifiable)) {
     errors.push(
-      `eval ${evalId} uses nested exec evidence that cannot be bound to individual MCP results`,
+      "eval " +
+        evalId +
+        " uses nested exec evidence that cannot be bound to individual MCP results",
     );
     return 0;
   }
@@ -364,7 +367,7 @@ function evaluateCase(
     callExecutionFailed(call, evaluation),
   );
   if (executionFailed)
-    errors.push(`eval ${evalId} has no successful execution output`);
+    errors.push("eval " + evalId + " has no successful execution output");
   const semanticErrors = verifyEvaluation(
     evaluation,
     evaluationInvocations(calls),
@@ -372,7 +375,8 @@ function evaluateCase(
     roots,
     fileOperationPolicy,
   );
-  for (const error of semanticErrors) errors.push(`eval ${evalId} ${error}`);
+  for (const error of semanticErrors)
+    errors.push("eval " + evalId + " " + error);
   return !executionFailed && semanticErrors.length === 0
     ? evaluation.assertions.length
     : 0;
@@ -416,7 +420,8 @@ function validateStrictMatrix(
   for (const evaluation of cases.values()) {
     if (!evaluations.has(evaluation.id))
       errors.push(
-        `strict scoring requires complete evaluation matrix; missing eval ${evaluation.id}`,
+        "strict scoring requires complete evaluation matrix; missing eval " +
+          evaluation.id,
       );
   }
 }

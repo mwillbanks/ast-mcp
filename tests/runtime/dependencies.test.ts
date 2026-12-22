@@ -108,6 +108,16 @@ test("recognizes matching npm native commands and ignores stale or unavailable o
   ]);
   expectNativeBinaries(localShim, "linux", "x64", []);
   expectNativeBinaries(localShim, "win32", "arm64", []);
+  // An upgrade in the same process must not reuse cached manifest ownership.
+  await npmManifest(modules, windows, "1.2.4");
+  expectNativeBinaries(localShim, "win32", "x64", []);
+  await npmManifest(modules, windows, "1.2.3");
+  expectNativeBinaries(localShim, "win32", "x64", [windowsNative]);
+  await writeFile(path.join(main, "package.json"), "not JSON");
+  expectNativeBinaries(localShim, "win32", "x64", []);
+  await npmManifest(modules, "@mwillbanks/ast-mcp", "1.2.3", {
+    [windows]: "1.2.3",
+  });
   await rm(windowsNative);
   expectNativeBinaries(localShim, "win32", "x64", []);
 });

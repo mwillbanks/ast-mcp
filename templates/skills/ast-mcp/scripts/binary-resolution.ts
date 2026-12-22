@@ -1,4 +1,4 @@
-import { readdirSync, realpathSync, statSync } from "node:fs";
+import { readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
@@ -21,7 +21,7 @@ function batchArgument(value: string) {
       "Windows batch command arguments cannot contain quotes, expansion characters, or control characters",
     );
   if (/^[A-Za-z0-9_./:\\=-]+$/u.test(value)) return value;
-  return `"${value}"`;
+  return '"' + value + '"';
 }
 
 export function commandForPlatform(
@@ -38,7 +38,7 @@ export function commandForPlatform(
       "/v:off",
       "/s",
       "/c",
-      `call ${[command, ...args].map(batchArgument).join(" ")}`,
+      ["call", ...[command, ...args].map(batchArgument)].join(" "),
     ],
     command: comspec,
     windowsVerbatimArguments: true,
@@ -51,10 +51,10 @@ export function executableNames(name: string, platform: NodeJS.Platform) {
     .split(";")
     .filter(Boolean)
     .map((extension) =>
-      extension.startsWith(".") ? extension : `.${extension}`,
+      extension.startsWith(".") ? extension : "." + extension,
     );
   return [
-    ...new Set([...extensions.map((extension) => `${name}${extension}`), name]),
+    ...new Set([...extensions.map((extension) => name + extension), name]),
   ];
 }
 
@@ -92,24 +92,24 @@ export function npmNativeBinaries(
   }
   const names =
     platform === "win32"
-      ? [`windows-${arch}`]
+      ? ["windows-" + arch]
       : [
-          `${platform}-${arch}`,
-          ...(platform === "linux" ? [`linux-${arch}-musl`] : []),
+          platform + "-" + arch,
+          ...(platform === "linux" ? ["linux-" + arch + "-musl"] : []),
         ];
   const binaries = new Set<string>();
   for (const root of roots) {
     const packageManifest = path.join(root, "package.json");
     try {
       const requireInstalled = createRequire(packageManifest);
-      const installed = requireInstalled(packageManifest) as {
+      const installed = JSON.parse(readFileSync(packageManifest, "utf8")) as {
         name?: string;
         optionalDependencies?: Record<string, string>;
         version?: string;
       };
       if (installed.name !== "@mwillbanks/ast-mcp") continue;
       for (const target of names) {
-        const name = `@mwillbanks/ast-mcp-${target}`;
+        const name = "@mwillbanks/ast-mcp-" + target;
         if (
           !installed.version ||
           installed.optionalDependencies?.[name] !== installed.version
@@ -117,7 +117,7 @@ export function npmNativeBinaries(
           continue;
         try {
           const manifest = realpathSync(
-            requireInstalled.resolve(`${name}/package.json`),
+            requireInstalled.resolve(name + "/package.json"),
           );
           // Versioned pnpm or Yarn paths can change on every upgrade.
           // Those managers retain their existing stable bin aliases.
@@ -127,7 +127,7 @@ export function npmNativeBinaries(
               .some((segment) => segment === ".pnpm" || segment === ".yarn")
           )
             continue;
-          const native = requireInstalled(manifest) as {
+          const native = JSON.parse(readFileSync(manifest, "utf8")) as {
             name?: string;
             version?: string;
           };
@@ -149,9 +149,17 @@ export function npmNativeBinaries(
   return [...binaries];
 }
 
-function commandOutput(command: string, args: string[]) {
+// Keep discovery read-only. A package name is a single argv value, never shell input.
+type ManagerProbe =
+  | ["yarn", "bin", string]
+  | ["bun", "pm", "bin", "-g"]
+  | ["pnpm", "bin", "-g"]
+  | ["yarn", "global", "bin"]
+  | ["npm", "prefix", "-g"];
+
+function managerOutput(argv: ManagerProbe) {
   try {
-    const result = Bun.spawnSync([command, ...args], {
+    const result = Bun.spawnSync(argv, {
       stdin: "ignore",
       stderr: "ignore",
       stdout: "pipe",
@@ -175,7 +183,7 @@ export function globalBinDirectories(
   const add = (value: string | undefined) => {
     if (value) directories.add(path.resolve(value));
   };
-  const yarnBinary = discover ? commandOutput("yarn", ["bin", binaryName]) : "";
+  const yarnBinary = discover ? managerOutput(["yarn", "bin", binaryName]) : "";
   if (yarnBinary) add(path.dirname(yarnBinary));
   add(process.env.BUN_INSTALL && path.join(process.env.BUN_INSTALL, "bin"));
   add(process.env.PNPM_HOME);
@@ -188,10 +196,10 @@ export function globalBinDirectories(
   add(path.join(home, ".bun/bin"));
   add(path.join(home, ".bun/install/global/node_modules/.bin"));
   if (!discover) return [...directories];
-  add(commandOutput("bun", ["pm", "bin", "-g"]));
-  add(commandOutput("pnpm", ["bin", "-g"]));
-  add(commandOutput("yarn", ["global", "bin"]));
-  const npmPrefix = commandOutput("npm", ["prefix", "-g"]);
+  add(managerOutput(["bun", "pm", "bin", "-g"]));
+  add(managerOutput(["pnpm", "bin", "-g"]));
+  add(managerOutput(["yarn", "global", "bin"]));
+  const npmPrefix = managerOutput(["npm", "prefix", "-g"]);
   add(
     npmPrefix &&
       (platform === "win32" ? npmPrefix : path.join(npmPrefix, "bin")),

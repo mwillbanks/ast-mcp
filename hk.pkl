@@ -88,9 +88,23 @@ local prePush = new Mapping<String, Step> {
   }
   ["skill-evaluator"] = new Step {
     glob = List("templates/skills/**")
-    // CLI Tier 1 checks (no LLM) on ranged runs (pre-push/PR); full and
-    // release runs rely on skill-validate above plus the NVIDIA workflow.
-    check = "sh -c 'if [ -z \"$HK_FROM_REF\" ]; then exit 0; fi; if command -v skillevaluator >/dev/null 2>&1; then skillevaluator tier1 templates/skills/ast-mcp --skip security --no-llm -r cli; elif command -v uvx >/dev/null 2>&1; then uvx skillevaluator tier1 templates/skills/ast-mcp --skip security --no-llm -r cli; else echo \"skillevaluator not installed; skipping locally (NVIDIA workflow runs Tier 1)\"; fi'"
+    // Run the full static Tier 1 scan when SkillSpector is installed.
+    // NVIDIA independently requires complete inspection on every skill PR.
+    check = """
+      if [ -z "$HK_FROM_REF" ]; then exit 0; fi
+      set -- tier1 templates/skills/ast-mcp --no-llm -r cli
+      if ! command -v skillspector >/dev/null 2>&1; then
+        echo "SkillSpector unavailable locally; CI runs the security scan"
+        set -- "$@" --skip security
+      fi
+      if command -v skillevaluator >/dev/null 2>&1; then
+        skillevaluator "$@"
+      elif command -v uvx >/dev/null 2>&1; then
+        uvx skillevaluator "$@"
+      else
+        echo "skillevaluator not installed; skipping locally (NVIDIA workflow runs Tier 1)"
+      fi
+      """
   }
 }
 

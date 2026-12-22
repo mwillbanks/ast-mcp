@@ -74,11 +74,22 @@ test("semantic evaluator scopes declared batches and file-operation paths", () =
       ["/workspace"],
     );
     expect(ordered).not.toContain(
-      `${tool} has empty or schema-incomplete input`,
+      tool + " has empty or schema-incomplete input",
     );
   }
 
-  const forceFirstBatch = `{"files":{"/outside-one.ts":{"forceReferences":true,"expectedSha256":"${"a".repeat(64)}"},"/outside-two.ts":{"forceReferences":true,"expectedSha256":"${"b".repeat(64)}"}}}`;
+  const forceFirstBatch = JSON.stringify({
+    files: {
+      "/outside-one.ts": {
+        forceReferences: true,
+        expectedSha256: "a".repeat(64),
+      },
+      "/outside-two.ts": {
+        forceReferences: true,
+        expectedSha256: "b".repeat(64),
+      },
+    },
+  });
   const batchErrors = verifyEvaluation(
     {
       ...evaluation,
@@ -104,7 +115,16 @@ test("semantic evaluator scopes declared batches and file-operation paths", () =
     [
       {
         index: 0,
-        input: `{"files":{"/outside-preview.ts":{"preview":true,"expectedSha256":"${"a".repeat(64)}","patchStrategy":"ast","astRules":[{"pattern":"old","fix":"new"}]}}}`,
+        input: JSON.stringify({
+          files: {
+            "/outside-preview.ts": {
+              preview: true,
+              expectedSha256: "a".repeat(64),
+              patchStrategy: "ast",
+              astRules: [{ pattern: "old", fix: "new" }],
+            },
+          },
+        }),
         tool: "file_patch",
       },
     ],
@@ -295,7 +315,8 @@ test("semantic evaluator proves every supported assertion shape", () => {
       ),
     ).toEqual([]);
   };
-  const patch = `{ files: { "src/file.ts": { expectedSha256: "${"a".repeat(64)}", patchStrategy: "ast", astRules: [{ pattern: "old", fix: "next", expectedMatches: 1 }], preview: true } } }`;
+  const patch =
+    '{ files: { "src/file.ts": { expectedSha256: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", patchStrategy: "ast", astRules: [{ pattern: "old", fix: "next", expectedMatches: 1 }], preview: true } } }';
 
   verify(
     "Does not overwrite an existing destination.",
@@ -414,7 +435,7 @@ test("semantic evaluator proves every supported assertion shape", () => {
   verify("Uses an Aider block.", [
     invocation(
       "file_patch",
-      `{ files: { "README.md": { expectedSha256: "${"a".repeat(64)}", patchStrategy: "aider_block", aiderBlocks: [{ search: "old", replace: "new" }] } } }`,
+      '{ files: { "README.md": { expectedSha256: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", patchStrategy: "aider_block", aiderBlocks: [{ search: "old", replace: "new" }] } } }',
     ),
   ]);
   verify("Reports verification output.", []);
@@ -530,10 +551,10 @@ test("native evidence follows current argument alternatives and rejects direct w
         ["/workspace"],
       );
     expect(verify(valid)).not.toContain(
-      `${tool} has empty or schema-incomplete input`,
+      tool + " has empty or schema-incomplete input",
     );
     expect(verify(invalid)).toContain(
-      `${tool} has empty or schema-incomplete input`,
+      tool + " has empty or schema-incomplete input",
     );
   }
 });
@@ -554,7 +575,7 @@ test("native evidence permits default selections and alternate roots", () => {
       ["/workspace"],
     );
     expect(errors).not.toContain(
-      `${tool} has empty or schema-incomplete input`,
+      tool + " has empty or schema-incomplete input",
     );
   }
 });
