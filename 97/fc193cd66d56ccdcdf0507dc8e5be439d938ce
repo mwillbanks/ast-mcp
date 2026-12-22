@@ -1,0 +1,96 @@
+scripts/release/changesets/markdown.ts
+  s_023905bd97e354::t_6c24934816e7cf 17,20-25
+  s_023905bd97e354::t_91c22df16d72c9 1-7,12-16,18-19,26-28,41-45,47,57,66,71
+  s_023905bd97e354::t_18f439b04ae39b 8-11,29-40,46,48-56,58-65,67-70
+package.json
+  s_023905bd97e354::t_a503d738d291cb 64-68
+  s_023905bd97e354::t_907b65bd5df87d 132
+.changeset/pending-11.md
+  s_023905bd97e354::t_907b65bd5df87d 1-5
+.changeset/pending-14.md
+  s_023905bd97e354::t_6c24934816e7cf 6-11
+  s_023905bd97e354::t_907b65bd5df87d 1-5
+tests/tooling/changesets.test.ts
+  s_023905bd97e354::t_3fe0999db62ff2 187-191
+  s_023905bd97e354::t_8fa5cf0c1bda14 17-21,24,196-206
+  s_023905bd97e354::t_26f941c321f198 193
+  s_023905bd97e354::t_18f439b04ae39b 133-186,192,194-195,207
+.github/workflows/docs.yml
+  s_023905bd97e354::t_907b65bd5df87d 31-32
+.changeset/pending-13.md
+  s_023905bd97e354::t_907b65bd5df87d 1-5
+  s_023905bd97e354::t_6c24934816e7cf 6-13
+.changeset/pending-02.md
+  s_023905bd97e354::t_907b65bd5df87d 1-5
+scripts/release/changesets/changelog.ts
+  s_023905bd97e354::t_91c22df16d72c9 4-5
+  s_023905bd97e354::t_18f439b04ae39b 9-13
+.changeset/pending-05.md
+  s_023905bd97e354::t_907b65bd5df87d 1-5
+website/package.json
+  s_023905bd97e354::t_907b65bd5df87d 17
+.changeset/pending-03.md
+  s_023905bd97e354::t_907b65bd5df87d 1-5
+scripts/release/changesets/documents.ts
+  s_023905bd97e354::t_907b65bd5df87d 3,5,13,16,26-27,40-41,54-55,80,82,129-130
+  s_023905bd97e354::t_26f941c321f198 57,72-76,79,81,125,127
+  s_023905bd97e354::t_6c24934816e7cf 11,35
+  s_023905bd97e354::t_18f439b04ae39b 1-2,4,10,12,17-25,28-34,36-39,42-53,56,78,83-86,91-95,97-124,126,128,131
+  s_023905bd97e354::t_8fa5cf0c1bda14 6-9,14-15,58-71,77,87-90,96
+scripts/release/render-release-notes.ts
+  s_023905bd97e354::t_91c22df16d72c9 89,94,96,102-103
+  s_023905bd97e354::t_d65855b130e786 95
+fallow.toml
+  s_023905bd97e354::t_6c24934816e7cf 5
+.changeset/pending-00.md
+  s_023905bd97e354::t_907b65bd5df87d 1-11
+.changeset/pending-10.md
+  s_023905bd97e354::t_907b65bd5df87d 1-5
+.changeset/qualified-canaries.md
+  s_023905bd97e354::t_26f941c321f198 9-12
+  s_023905bd97e354::t_907b65bd5df87d 1-8,13-17
+.gitignore
+  s_023905bd97e354::t_907b65bd5df87d 24
+.changeset/pending-08.md
+  s_023905bd97e354::t_907b65bd5df87d 1-5
+.changeset/pending-04.md
+  s_023905bd97e354::t_907b65bd5df87d 1-5
+  s_023905bd97e354::t_6c24934816e7cf 6-19
+tests/tooling/release-benchmark-pages.test.ts
+  s_023905bd97e354::t_91c22df16d72c9 189
+  s_023905bd97e354::t_8fa5cf0c1bda14 181
+.changeset/pending-06.md
+  s_023905bd97e354::t_907b65bd5df87d 1-5
+tests/tooling/dispatch-release-ci.test.ts
+  s_023905bd97e354::t_91c22df16d72c9 541
+  s_023905bd97e354::t_8fa5cf0c1bda14 521
+.github/workflows/ci.yml
+  s_023905bd97e354::t_907b65bd5df87d 372-373
+  s_023905bd97e354::t_26f941c321f198 133-134
+.changeset/pending-09.md
+  s_023905bd97e354::t_907b65bd5df87d 1-5
+  s_023905bd97e354::t_6c24934816e7cf 6-13
+.changeset/pending-07.md
+  s_023905bd97e354::t_907b65bd5df87d 1-5
+.changeset/pending-01.md
+  s_023905bd97e354::t_6c24934816e7cf 6-17
+  s_023905bd97e354::t_907b65bd5df87d 1-5
+bun.lock
+  s_023905bd97e354::t_0f55445956fed1 60-62,64,365-374,377-378,387,435-438,463-464,485-486,489-496,533-534,543-544,549-550,587-590,597-598,665-668,675-676,679-680,683,721-722,727-728,735-764,767-838,891-892,929-936,971-972,995-996,1011-1012,1015-1018,1027-1030,1061-1066,1081-1092,1097-1098,1105-1106,1117-1120,1125-1132
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "97fc193cd66d56ccdcdf0507dc8e5be439d938ce",
+  "prompts": {},
+  "sessions": {
+    "s_023905bd97e354": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a29e5f-2d86-72c2-8389-3ac63a4347d0",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Mike Willbanks <me@mike.engineer>"
+    }
+  }
+}
