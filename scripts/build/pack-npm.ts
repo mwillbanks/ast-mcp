@@ -10,15 +10,22 @@ import { bundleOnnx } from "./bundle-onnx";
 const root = path.resolve(import.meta.dir, "../..");
 type Target = keyof typeof platforms;
 
+export function assertArchiveVersion(version: string) {
+  assert.match(
+    version,
+    /^(?:(?:0|[1-9]\d*)(?:\.(?:0|[1-9]\d*)){2}|0\.0\.0-canary-g[a-f0-9]{40})$/u,
+  );
+}
+
 function target(value: string): Target {
   if (!Object.hasOwn(platforms, value))
     throw new Error(`Unknown standalone npm target: ${value}`);
   return value as Target;
 }
 
-async function execute(argv: string[]) {
+async function execute(argv: string[], cwd = root) {
   const child = Bun.spawn(argv, {
-    cwd: root,
+    cwd,
     env: { ...process.env, COPYFILE_DISABLE: "1" },
     stderr: "inherit",
     stdout: "inherit",
@@ -46,19 +53,33 @@ async function packageArchive(
   platformPackage: boolean,
 ) {
   await mkdir(path.dirname(destination), { recursive: true });
-  // Keep runtime/node_modules verbatim. npm packlist normally filters dependency trees.
   const temporary = await mkdtemp(
     path.join(path.dirname(destination), ".npm-pack-"),
   );
   try {
     const archive = path.join(temporary, "package.tgz");
-    await execute(["tar", "-C", stage, "-czf", archive, "package"]);
     if (platformPackage) {
+      // Packlists filter runtime/node_modules, including standalone native addons.
+      await execute(["tar", "-C", stage, "-czf", archive, "package"]);
       const maximumBytes = 200_000_000;
       const bytes = Bun.file(archive).size;
       assert(
         bytes <= maximumBytes,
         `${destination} is ${bytes} bytes, exceeding the ${maximumBytes}-byte npm platform package budget`,
+      );
+    } else {
+      // The first pack ran prepack. Do not rebuild the staged ONNX bundle.
+      await execute(
+        [
+          process.execPath,
+          "pm",
+          "pack",
+          "--ignore-scripts",
+          "--quiet",
+          "--filename",
+          archive,
+        ],
+        path.join(stage, "package"),
       );
     }
     const digest = await sha256(archive);
@@ -76,12 +97,19 @@ async function packageArchive(
 
 async function rootArchive(stage: string, destination: string) {
   const baseArchive = path.join(stage, "fallback.tgz");
-  await execute([process.execPath, "pm", "pack", "--filename", baseArchive]);
+  await execute([
+    process.execPath,
+    "pm",
+    "pack",
+    "--quiet",
+    "--filename",
+    baseArchive,
+  ]);
   await execute(["tar", "-xzf", baseArchive, "-C", stage]);
   const manifestFile = path.join(stage, "package", "package.json");
   const manifest = await Bun.file(manifestFile).json();
   assert.equal(manifest.name, "@mwillbanks/ast-mcp");
-  assert.match(manifest.version, /^\d+\.\d+\.\d+$/u);
+  assertArchiveVersion(manifest.version);
   manifest.optionalDependencies = {
     ...manifest.optionalDependencies,
     ...Object.fromEntries(
@@ -107,6 +135,7 @@ async function platformArchive(
   await mkdir(packageDirectory);
   await execute(["tar", "-xzf", standaloneArchive, "-C", packageDirectory]);
   const sourceManifest = await Bun.file(path.join(root, "package.json")).json();
+  assertArchiveVersion(sourceManifest.version);
   const executable = path.join(
     packageDirectory,
     platform === "windows-x64" ? "ast-mcp-bytecode.exe" : "ast-mcp-bytecode",

@@ -1,4 +1,4 @@
-import { chmod, copyFile, mkdir, rm } from "node:fs/promises";
+import { chmod, copyFile, mkdir, mkdtemp, rm } from "node:fs/promises";
 import path from "node:path";
 
 import type { BunPlugin } from "bun";
@@ -225,25 +225,72 @@ await Promise.all([
 ]);
 await chmod(launcher, 0o755);
 
-async function buildWorkers(
-  directory: string,
-  standalone = false,
-): Promise<void> {
+// Library mode typechecks and bundles the worker graph together. Publish only
+// the runtime entries and maps, not its inferred exports or declarations.
+// The CLI and standalone workers need Bun.build's URL and native asset plugins.
+async function buildWorkerLibrary(): Promise<void> {
+  const stage = await mkdtemp(path.join(outdir, ".worker-library-"));
+  try {
+    const child = Bun.spawn(
+      [
+        process.execPath,
+        "build",
+        "--library",
+        "--target=bun",
+        "--format=esm",
+        "--minify",
+        "--sourcemap=external",
+        "--root",
+        "src",
+        "--outdir",
+        stage,
+        "--define",
+        `AST_MCP_WASM_PROVIDER_VERSIONS=${providerMetadata.AST_MCP_WASM_PROVIDER_VERSIONS}`,
+        ...nativeExternals.flatMap((name) => ["--external", name]),
+        ...workers.map((worker) => worker.entrypoint),
+      ],
+      { cwd: root, stdout: "ignore", stderr: "inherit" },
+    );
+    if ((await child.exited) !== 0)
+      throw new Error("Worker library build failed");
+    await mkdir(workerOutdir, { recursive: true });
+    for (const worker of workers) {
+      const entry = path
+        .relative("src", worker.entrypoint)
+        .replace(/\.ts$/u, ".js");
+      const source = path.join(stage, entry);
+      const destination = path.join(workerOutdir, worker.output);
+      await copyFile(source, destination);
+      // Flattening the library output changes each map's base directory.
+      const map = await Bun.file(source + ".map").json();
+      map.sources = map.sources.map((file: string) =>
+        path
+          .relative(workerOutdir, path.resolve(path.dirname(source), file))
+          .split(path.sep)
+          .join("/"),
+      );
+      await Bun.write(destination + ".map", JSON.stringify(map));
+    }
+  } finally {
+    await rm(stage, { recursive: true, force: true });
+  }
+}
+
+async function buildStandaloneWorkers(directory: string): Promise<void> {
   for (const worker of workers) {
     assertBuild(
       worker.output,
       await Bun.build({
         entrypoints: [path.join(root, worker.entrypoint)],
-        external: standalone ? standaloneExternals : nativeExternals,
+        external: standaloneExternals,
         define: providerMetadata,
         format: "esm",
         minify: true,
         naming: worker.output,
         outdir: directory,
-        plugins:
-          standalone && assets
-            ? [packagedWorkerPlugin("."), standaloneAssetsPlugin(assets)]
-            : [],
+        plugins: assets
+          ? [packagedWorkerPlugin("."), standaloneAssetsPlugin(assets)]
+          : [],
         sourcemap: "external",
         target: "bun",
       }),
@@ -251,7 +298,7 @@ async function buildWorkers(
   }
 }
 
-await buildWorkers(workerOutdir);
+await buildWorkerLibrary();
 
 // Inspect executable JavaScript only; source maps retain original source paths.
 for (const artifact of [
@@ -296,7 +343,7 @@ if (destination && assets) {
     workers.map((worker) => worker.output),
     async (stage) => {
       await buildCli(stage, true);
-      await buildWorkers(path.join(stage, "workers"), true);
+      await buildStandaloneWorkers(path.join(stage, "workers"));
     },
     assets,
   );

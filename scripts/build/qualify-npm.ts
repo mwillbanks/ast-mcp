@@ -14,7 +14,7 @@ import path from "node:path";
 
 import platforms from "../../bin/npm-platforms.json";
 import { commandForPlatform } from "../../src/runtime/subprocess";
-import { verifyArchive } from "./pack-npm";
+import { assertArchiveVersion, verifyArchive } from "./pack-npm";
 
 const packageName = "@mwillbanks/ast-mcp";
 type Target = keyof typeof platforms;
@@ -83,7 +83,7 @@ async function candidateRegistry(
     ),
   ]);
   const version = artifacts[0]?.manifest.version;
-  assert.match(version, /^\d+\.\d+\.\d+$/u);
+  assertArchiveVersion(version);
   assert(artifacts.every((artifact) => artifact.manifest.version === version));
   const names = new Map(
     artifacts.map((artifact) => [artifact.manifest.name, artifact]),
@@ -172,10 +172,13 @@ try {
     );
   }
   const version = registry?.version ?? input;
+  if (!registry) assertArchiveVersion(version);
   // The last published build before shared stdio was 0.9.0. Candidate archives
   // can still carry that version until the release workflow stamps them.
   const sharedStdio =
-    registry !== undefined || Bun.semver.order(version, "0.9.0") > 0;
+    registry !== undefined ||
+    version.startsWith("0.0.0-canary-g") ||
+    Bun.semver.order(version, "0.9.0") > 0;
   const launchArgs = sharedStdio ? ["mcp", "--shared-stdio"] : ["mcp"];
   const bin = path.join(cwd, "path");
   await mkdir(bin);
