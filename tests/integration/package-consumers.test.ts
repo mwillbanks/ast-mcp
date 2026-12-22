@@ -5,6 +5,7 @@ import {
   mkdtemp,
   readFile,
   realpath,
+  rename,
   stat,
   writeFile,
 } from "node:fs/promises";
@@ -653,6 +654,27 @@ async function exerciseConsumer(installer: string) {
     ).find(Boolean);
     if (!launcher)
       throw new Error("Consumer installation omitted the ast-mcp launcher");
+    // A PR can reuse a published version. Its registry binaries are not this
+    // candidate. Exercise the root fallback here; qualify-npm tests paired archives.
+    for (const platform of Object.keys(platforms)) {
+      const name = `${packageJson.name}-${platform}`;
+      for (const base of [consumer, installedPackage]) {
+        const directory = path.join(base, "node_modules", name);
+        const sibling = Bun.file(path.join(directory, "package.json"));
+        if (!(await sibling.exists())) continue;
+        expect(await sibling.json()).toMatchObject({
+          name,
+          version: manifest.version,
+        });
+        await rename(
+          directory,
+          path.join(owned, path.basename(base) + "-" + platform),
+        );
+      }
+    }
+    expect(await command([launcher, "--version"], fixture)).toBe(
+      manifest.version,
+    );
     // An ignored stdin reproduces startup with immediate EOF through the real launcher.
     expect(await command([launcher, "mcp"], fixture)).toBe("");
     const executable = path.join(installedPackage, "dist", "ast-mcp.js");
