@@ -563,10 +563,48 @@ jobs:
       contents: write
       id-token: write
 
-  version-pr:
-    name: Update Changesets release PR
+  capture-attribution:
+    name: Freeze Changesets attribution
     needs: release
     if: ${{ needs.release.result == 'success' && github.ref == 'refs/heads/main' && (!inputs.canary_sha || inputs.canary_sha == github.sha) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: read
+      actions: read
+    outputs:
+      snapshot: ${{ steps.capture.outputs.snapshot }}
+      digest: ${{ steps.capture.outputs.digest }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha || inputs.expected_sha || github.sha }}
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: package.json
+      - run: bun ci --ignore-scripts
+      - id: capture
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: bun scripts/release/attribution.ts
+
+  attest-attribution:
+    needs: capture-attribution
+    if: needs.capture-attribution.outputs.digest != ''
+    name: Attribution ${{ needs.capture-attribution.outputs.digest }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions: {}
+    steps:
+      - run: echo "Recorded release attribution"
+
+  version-pr:
+    name: Update Changesets release PR
+    needs: [capture-attribution, attest-attribution]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     concurrency:
@@ -589,7 +627,7 @@ jobs:
       - name: Verify published canary and generate release tree
         env:
           GH_TOKEN: ${{ github.token }}
-          GITHUB_TOKEN: ${{ github.token }}
+          AST_MCP_ATTRIBUTION: ${{ needs.capture-attribution.outputs.snapshot }}
         run: bun scripts/release/create-release-pr.ts
 
   release-proof:
@@ -656,6 +694,7 @@ jobs:
     timeout-minutes: 20
     permissions:
       contents: write
+      actions: read
     outputs:
       release_id: ${{ steps.draft.outputs.release_id }}
     env:
@@ -674,16 +713,26 @@ jobs:
           bun-version-file: package.json
       - uses: actions/download-artifact@v8
         with:
+          github-token: ${{ github.token }}
+          run-id: ${{ fromJSON(needs.stable.outputs.receipt).runId }}
           name: stable-standalone-release-matrix
           path: standalone-matrix
       - uses: actions/download-artifact@v8
         with:
+          github-token: ${{ github.token }}
+          run-id: ${{ fromJSON(needs.stable.outputs.receipt).runId }}
           name: stable-release-benchmark-evidence
           path: release-benchmarks
       - uses: actions/download-artifact@v8
         with:
+          github-token: ${{ github.token }}
+          run-id: ${{ fromJSON(needs.stable.outputs.receipt).runId }}
           name: stable-release-candidate
           path: package-artifact
+      - name: Verify original stable assets inputs
+        env:
+          RECEIPT: ${{ needs.stable.outputs.receipt }}
+        run: bun scripts/release/recovery.ts assets
       - id: draft
         run: bun scripts/release/release-candidate.ts draft
       - name: Publish verified archives and authored benchmark notes
@@ -712,8 +761,14 @@ jobs:
           bun-version-file: package.json
       - uses: actions/download-artifact@v8
         with:
+          github-token: ${{ github.token }}
+          run-id: ${{ fromJSON(needs.stable.outputs.receipt).runId }}
           name: stable-release-benchmark-evidence
           path: release-benchmarks
+      - name: Verify original stable docs inputs
+        env:
+          RECEIPT: ${{ needs.stable.outputs.receipt }}
+        run: bun scripts/release/recovery.ts docs
       - name: Refresh published documentation
         env:
           GH_TOKEN: ${{ github.token }}

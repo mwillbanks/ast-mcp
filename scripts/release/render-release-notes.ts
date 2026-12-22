@@ -1,14 +1,12 @@
-const stableVersion = /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)$/;
+import { hasReleasePlaceholder } from "./changesets/placeholder.ts";
+import { validateReleaseVersion } from "./identity.ts";
+
+export { validateReleaseVersion } from "./identity.ts";
+
 const documentationRoot = "https://mwillbanks.github.io/ast-mcp";
 const fenceOpening = /^ {0,3}(\x60{3,}|~{3,})[ \t]*(\S*)/;
 const relativeDestination =
   /(\]\(|^ {0,3}\[[^\]]+\]:[ \t]+)(\/docs(?:\/|(?=[)#?\s]))[^\s)>]*)/;
-
-export function validateReleaseVersion(value: unknown): string {
-  if (typeof value !== "string" || !stableVersion.test(value))
-    throw new Error("Invalid AST-MCP release version");
-  return value;
-}
 
 export function usesHostedBenchmarks(inputVersion: string): boolean {
   const [major, minor, patch] = validateReleaseVersion(inputVersion)
@@ -51,7 +49,7 @@ function releaseBody(
   version: string,
   sourcePath: string,
 ): string {
-  if (/\bNEXT_RELEASE\b/.test(source))
+  if (hasReleasePlaceholder(source))
     throw new Error(
       sourcePath + ": Release notes require versioned MDX front matter",
     );

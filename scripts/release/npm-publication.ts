@@ -2,7 +2,7 @@ import path from "node:path";
 
 import platforms from "../../bin/npm-platforms.json";
 import type { ReleaseContext } from "./context.ts";
-import { validateReleaseVersion } from "./render-release-notes.ts";
+import { parseCanaryVersion, validateReleaseVersion } from "./identity.ts";
 
 export const packageName = "@mwillbanks/ast-mcp";
 const registry = "https://registry.npmjs.org";
@@ -105,11 +105,9 @@ async function publicationTag(
     archives.map(async ({ name }) => {
       const tags = await registryTags(name, fetchRegistry);
       if (tags.canary === undefined) return false;
-      const match = /^0\.0\.0-canary-g([a-f0-9]{40})$/u.exec(
-        typeof tags.canary === "string" ? tags.canary : "",
-      );
-      if (!match) throw new Error(`Unexpected npm canary for ${name}`);
-      return !history.has(match[1]!);
+      const source = parseCanaryVersion(tags.canary);
+      if (!source) throw new Error(`Unexpected npm canary for ${name}`);
+      return !history.has(source);
     }),
   );
   return advanced.includes(true)
@@ -171,6 +169,24 @@ async function verifyPublished(
   }
 }
 
+export async function verifyNpmArchives(rootArchive: string, matrix: string) {
+  const root = await verifyArchive(packageName, rootArchive);
+  const archives = [];
+  for (const target of Object.keys(platforms))
+    archives.push(
+      await verifyArchive(
+        `${packageName}-${target}`,
+        path.join(
+          matrix,
+          `standalone-bun-${target}`,
+          `ast-mcp-npm-${target}.tgz`,
+        ),
+      ),
+    );
+  archives.push(root);
+  return { root, archives };
+}
+
 export async function publishNpmRelease(
   args: readonly string[],
   io: PublicationIo,
@@ -191,20 +207,7 @@ export async function publishNpmRelease(
     );
 
   const version = tag.slice("ast-mcp-v".length);
-  const root = await verifyArchive(packageName, rootArchive);
-  const archives = [];
-  for (const target of Object.keys(platforms))
-    archives.push(
-      await verifyArchive(
-        `${packageName}-${target}`,
-        path.join(
-          matrix,
-          `standalone-bun-${target}`,
-          `ast-mcp-npm-${target}.tgz`,
-        ),
-      ),
-    );
-  archives.push(root);
+  const { root, archives } = await verifyNpmArchives(rootArchive, matrix);
   const existing = await Promise.all(
     archives.map((archive) => verifyRegistry(archive, version, io.fetch)),
   );

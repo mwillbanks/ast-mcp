@@ -5,6 +5,10 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 
 import platforms from "../../bin/npm-platforms.json";
+import {
+  parseCanaryVersion,
+  validateReleaseVersion,
+} from "../release/identity";
 import { bundleOnnx } from "./bundle-onnx";
 import { standaloneLancePackage } from "./standalone";
 
@@ -12,10 +16,7 @@ const root = path.resolve(import.meta.dir, "../..");
 type Target = keyof typeof platforms;
 
 export function assertArchiveVersion(version: string) {
-  assert.match(
-    version,
-    /^(?:(?:0|[1-9]\d*)(?:\.(?:0|[1-9]\d*)){2}|0\.0\.0-canary-g[a-f0-9]{40})$/u,
-  );
+  if (!parseCanaryVersion(version)) validateReleaseVersion(version);
 }
 
 function target(value: string): Target {

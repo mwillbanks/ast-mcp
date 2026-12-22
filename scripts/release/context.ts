@@ -1,7 +1,11 @@
 import { appendFile } from "node:fs/promises";
 import { join } from "node:path";
 
-import { validateReleaseVersion } from "./render-release-notes.ts";
+import {
+  isReleaseSource,
+  parseCanaryVersion,
+  validateReleaseVersion,
+} from "./identity.ts";
 
 export type ReleaseContext = {
   sourceSha: string;
@@ -18,13 +22,9 @@ export function releaseContext(
   sourceTree: string,
   version: string,
 ): ReleaseContext {
-  if (
-    ![sourceSha, sourceTree].every(
-      (id) => typeof id === "string" && /^[0-9a-f]{40}$/u.test(id),
-    )
-  )
+  if (!isReleaseSource(sourceSha) || !isReleaseSource(sourceTree))
     throw new Error("Expected immutable release source and tree");
-  if (channel === "canary" && version === "0.0.0-canary-g" + sourceSha)
+  if (channel === "canary" && parseCanaryVersion(version) === sourceSha)
     return {
       channel,
       sourceSha,

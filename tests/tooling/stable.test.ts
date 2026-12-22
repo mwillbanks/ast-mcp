@@ -3,9 +3,18 @@ import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import {
+  attributionDigest,
+  attributionTrailer,
+  captureAttribution,
+} from "../../scripts/release/attribution.ts";
 import type { Api } from "../../scripts/release/canary-state.ts";
 import { generateVersionTree } from "../../scripts/release/create-release-pr.ts";
 import { proveCandidate, runProof } from "../../scripts/release/stable.ts";
+import {
+  formatterFixture,
+  frozenFixture,
+} from "../support/release-attribution.ts";
 
 test("authenticate the exact generated candidate before merge, after squash or merge, and on later recovery", async () => {
   const root = await mkdtemp(join(tmpdir(), "stable-test-"));
@@ -26,13 +35,10 @@ test("authenticate the exact generated candidate before merge, after squash or m
       JSON.stringify({
         baseBranch: "main",
         commit: false,
-        changelog: "../formatter.ts",
+        changelog: ["../formatter.ts", { repo: "owner/repo" }],
       }),
     );
-    await file(
-      "formatter.ts",
-      'export default {getReleaseLine: async ({summary})=>"- "+summary,getDependencyReleaseLine:async()=>""}',
-    );
+    await file("formatter.ts", formatterFixture());
     await file(
       "package.json",
       JSON.stringify({
@@ -72,8 +78,8 @@ test("authenticate the exact generated candidate before merge, after squash or m
     await file(
       generator,
       `import {generateVersionTree as generate} from ${JSON.stringify(implementation)};
-export async function generateVersionTree(root) {
-  const result = await generate(root);
+export async function generateVersionTree(root, snapshot) {
+  const result = await generate(root,snapshot);
   await Bun.write("base-marker", "generated only at base");
   await Bun.$\`git add base-marker\`;
   return {...result,tree:(await Bun.$\`git write-tree\`.text()).trim()};
@@ -83,7 +89,18 @@ export async function generateVersionTree(root) {
     await git("add", "-A");
     await git("commit", "-m", "base");
     const base = await git("rev-parse", "HEAD");
-    const candidate = await generateVersionTree(root);
+    await git("update-ref", "refs/remotes/origin/main", base);
+    const snapshot = await frozenFixture(root);
+    const changed = await frozenFixture(root, {
+      login: "renamed",
+      number: 987,
+    });
+    expect(changed).not.toBe(snapshot);
+    const candidate = await generateVersionTree(root, snapshot);
+    const notes = await Bun.file(join(root, "CHANGELOG.md")).text();
+    expect(notes).toContain("[#123](https://github.com/owner/repo/pull/123)");
+    expect(notes).toContain("[@original](https://github.com/original)");
+    expect(notes).toContain("Fix handling.");
     await file("base-marker", "generated only at base");
     await git("add", "base-marker");
     const tree = await git("write-tree");
@@ -102,10 +119,40 @@ export async function generateVersionTree(root) {
     };
     let pulls: unknown[] = [open];
     let main = base;
-    const commit = { sha: head, tree: { sha: tree }, parents: [{ sha: base }] };
+    const message = "release\n\n" + attributionTrailer("42", snapshot);
+    const commit = {
+      message,
+      sha: head,
+      tree: { sha: tree },
+      parents: [{ sha: base }],
+    };
     const request: Api = async (path) => {
       if (path === "git/ref/heads/main") return { object: { sha: main } };
       if (path.startsWith("git/commits/")) return commit;
+      if (path.startsWith("git/matching-refs/"))
+        return [
+          { ref: "refs/heads/chore/changesets-release", object: { sha: head } },
+        ];
+      if (path === "actions/runs/42")
+        return {
+          id: 42,
+          head_branch: "main",
+          head_sha: base,
+          repository: repo,
+          head_repository: repo,
+          event: "push",
+          path: ".github/workflows/ci.yml",
+        };
+      if (path.startsWith("actions/runs/42/jobs?"))
+        return {
+          jobs: [
+            {
+              name: "Attribution " + attributionDigest(snapshot),
+              conclusion: "success",
+              head_sha: base,
+            },
+          ],
+        };
       return pulls;
     };
     const seen: string[] = [];
@@ -127,6 +174,15 @@ export async function generateVersionTree(root) {
     await expect(run("a".repeat(40), "recover")).rejects.toThrow("history");
     expect(await run(head, "open")).toBe(head);
     expect(seen.splice(0)).toEqual([base]);
+    expect(await captureAttribution(root, request, repository, base)).toBe(
+      snapshot,
+    );
+    commit.message = attributionTrailer("42", changed);
+    await expect(run(head, "open")).rejects.toThrow("Missing verified");
+    await expect(
+      captureAttribution(root, request, repository, base),
+    ).rejects.toThrow("Missing verified");
+    commit.message = message;
     await expect(
       run(head, "open", async () => {
         main = head;
@@ -153,9 +209,10 @@ export async function generateVersionTree(root) {
     };
     for (const source of [merge, squash]) {
       await git("switch", "--detach", source);
+      await git("update-ref", "refs/remotes/origin/main", source);
       pulls = [{ ...merged, merge_commit_sha: source }];
       seen.length = 0;
-      expect(await run(source, "auto", async () => candidate)).toBe(source);
+      expect(await run(source, "auto")).toBe(source);
       expect(seen).toEqual([base, source]);
     }
     await file(generator, 'throw new Error("wrong generator");');
@@ -166,6 +223,7 @@ export async function generateVersionTree(root) {
     await git("add", "-A");
     await git("commit", "-m", "newer main");
     const tip = await git("rev-parse", "HEAD");
+    await git("update-ref", "refs/remotes/origin/main", tip);
     expect(await run(tip, "auto")).toBeUndefined();
     const output = join(root, "outputs");
     const env = {

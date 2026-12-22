@@ -163,7 +163,10 @@ describe("standalone release contracts", () => {
       "verify-registry",
     ]) {
       const gate = job(release, name);
-      expect(gate.if).toBeUndefined();
+      if (name === "validate" || name === "build") {
+        expect(gate.needs).toEqual(["release", "recovery"]);
+        expect(gate.if).toBe("needs.recovery.outputs.mode == 'qualify'");
+      } else expect(gate.if).toBeUndefined();
       if (gate.uses) expect(gate.with?.release_context).toBe(context);
       else
         expect(
@@ -997,8 +1000,9 @@ describe("release workflow contracts", () => {
         (step) => step.uses === candidateAction,
       );
       expect(selection).toBeGreaterThan(0);
-      expect(steps[selection - 1]?.uses).toStartWith("actions/checkout@");
-      expect(steps[selection - 1]?.with).toMatchObject({
+      const checkout = name === "benchmarks" ? steps[0] : steps[selection - 1];
+      expect(checkout?.uses).toStartWith("actions/checkout@");
+      expect(checkout?.with).toMatchObject({
         ref: "${{ github.sha }}",
         "fetch-depth": 0,
         "persist-credentials": false,
@@ -1051,6 +1055,48 @@ describe("release workflow contracts", () => {
       /git merge-base --is-ancestor[^\n]*[\s\S]+git switch --detach/,
     );
   });
+  test("reruns authenticate evidence before qualification and pin downstream downloads to the verified run", () => {
+    const recovery = job(release, "recovery");
+    expect(recovery.permissions).toEqual({ actions: "read", contents: "read" });
+    expect(recovery.steps?.[0]?.with?.ref).toBe("${{ github.sha }}");
+    expect(recovery.steps?.at(-1)?.run).toBe(
+      "bun scripts/release/record-evidence.ts lookup",
+    );
+    expect(
+      (
+        release.on.workflow_call as {
+          outputs: Record<string, { value: string }>;
+        }
+      ).outputs.receipt?.value,
+    ).toBe(
+      "${{ jobs.recovery.outputs.receipt || jobs.benchmarks.outputs.receipt || jobs.evidence.outputs.receipt }}",
+    );
+    for (const [name, action, count] of [
+      ["github-release", "assets", 3],
+      ["benchmark-docs", "docs", 1],
+    ] as const) {
+      const steps = job(ci, name).steps!;
+      const downloads = steps.filter((step) =>
+        step.uses?.startsWith("actions/download-artifact@"),
+      );
+      expect(downloads).toHaveLength(count);
+      for (const step of downloads)
+        expect(step.with).toMatchObject({
+          "github-token": "${{ github.token }}",
+          "run-id": "${{ fromJSON(needs.stable.outputs.receipt).runId }}",
+        });
+      const verify = steps.findIndex(
+        (step) => step.run === "bun scripts/release/recovery.ts " + action,
+      );
+      expect(verify).toBeGreaterThan(steps.indexOf(downloads.at(-1)!));
+      expect(steps[verify]?.env?.RECEIPT).toBe(
+        "${{ needs.stable.outputs.receipt }}",
+      );
+      expect(verify).toBeLessThan(
+        steps.findIndex((step) => step.run?.includes("release-candidate.ts")),
+      );
+    }
+  });
   test("benchmarks gate every publication and preserve failure evidence", () => {
     const benchmark = job(release, "benchmarks");
     expect(benchmark.needs).toEqual([
@@ -1060,10 +1106,28 @@ describe("release workflow contracts", () => {
       "consumers",
       "standalone",
     ]);
-    expect(benchmark.permissions).toEqual({ contents: "read" });
+    expect(benchmark.permissions).toEqual({
+      actions: "read",
+      contents: "read",
+    });
+    const retry = benchmark.steps!.findIndex((step) => step.id === "retry");
+    expect(retry).toBeGreaterThan(0);
+    expect(benchmark.steps![retry]).toMatchObject({
+      if: "github.run_attempt != '1'",
+      run: "bun scripts/release/record-evidence.ts lookup",
+    });
+    expect(retry).toBeLessThan(
+      benchmark.steps!.findIndex((step) =>
+        step.uses?.includes("checkout-release-candidate"),
+      ),
+    );
+    expect(job(release, "reserve").if).toBe(
+      "needs.benchmarks.outputs.evidence_url == ''",
+    );
     const measure = benchmark.steps?.find((step) =>
       step.run?.includes("release-candidate.ts benchmark"),
     );
+    expect(measure?.if).toBe("steps.retry.outputs.mode != 'reuse'");
     expect(measure?.env?.RELEASE_CONTEXT).toBe(
       "${{ needs.release.outputs.context }}",
     );
@@ -1071,7 +1135,7 @@ describe("release workflow contracts", () => {
       benchmark.steps?.find((step) =>
         step.uses?.startsWith("actions/upload-artifact@"),
       )?.if,
-    ).toBe("always()");
+    ).toBe("always() && steps.retry.outputs.mode != 'reuse'");
     const failure = benchmark.steps?.find((step) =>
       step.run?.includes("Release benchmark gate failed"),
     );
@@ -1080,18 +1144,35 @@ describe("release workflow contracts", () => {
     expect(failure?.run).toContain("release-benchmark-evidence");
     expect(benchmark.steps?.at(-1)).toBe(failure);
     expect(job(release, "publish").needs).toContain("benchmarks");
+    expect(job(release, "pending")).toMatchObject({
+      needs: ["release", "publish"],
+      permissions: { actions: "read", contents: "write" },
+    });
+    expect(job(release, "pending").steps?.at(-1)?.run).toBe(
+      "bun scripts/release/record-evidence.ts reserve",
+    );
     expect(job(release, "verified")).toMatchObject({
       name: "Verified ${{ needs.publish.outputs.digest }}",
-      needs: ["publish", "verify-registry"],
+      needs: ["publish", "pending", "verify-registry"],
       permissions: {},
     });
     expect(job(release, "evidence")).toMatchObject({
-      needs: ["release", "publish", "verified"],
-      permissions: { actions: "read", contents: "write" },
+      needs: ["release", "verified"],
+      permissions: { actions: "read", contents: "read" },
     });
     expect(release.permissions).toEqual({});
     for (const [name, gate] of Object.entries(release.jobs))
-      if (!["publish", "reserve", "verified", "evidence"].includes(name))
+      if (
+        ![
+          "publish",
+          "reserve",
+          "verified",
+          "pending",
+          "evidence",
+          "recovery",
+          "benchmarks",
+        ].includes(name)
+      )
         expect(gate.permissions).toEqual({ contents: "read" });
   });
   test("packed qualification uses checkout Bun on each platform and installer", () => {

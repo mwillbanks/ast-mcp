@@ -25,6 +25,7 @@ test("validates empty intent and portable release summaries", () => {
   ).not.toThrow();
   for (const invalid of [
     "Fix a regression.",
+    empty + "Substantive summary.\n",
     patch.replace("patch", "build"),
     patch.replace("@mwillbanks/ast-mcp", "other"),
     patch.replace("Fix a regression.", ""),
@@ -63,6 +64,11 @@ test("requires new intent against the merge base, but only validates staged stru
 
     write("config.json", "{}");
     write("README.md", "Guide");
+    mkdirSync(join(root, ".changeset", "pre"));
+    write("pre/ReadMe.md", "Guide");
+    write("pre/AGENTS.md", "Agent guidance");
+    write("pre/CLAUDE.md", "Agent guidance");
+    write("pre/GEMINI.md", "Agent guidance");
     write("existing.md", patch.replace("Fix", "Resolve"));
     git("add", ".");
     expect(() => checkReleaseIntent(root)).not.toThrow();
@@ -98,6 +104,11 @@ test("requires new intent against the merge base, but only validates staged stru
       "Add a new changeset",
     );
 
+    write("new.md", empty + "Substantive summary.\n");
+    git("add", ".");
+    expect(() => checkReleaseIntent(root)).toThrow("must not contain");
+    git("commit", "-m", "add invalid empty intent");
+    expect(() => checkReleaseIntent(root, "main")).toThrow("must not contain");
     write("new.md", "invalid");
     git("add", ".");
     write("new.md", empty);
@@ -107,6 +118,21 @@ test("requires new intent against the merge base, but only validates staged stru
     git("commit", "-m", "add explicit empty intent");
     write("new.md", "invalid");
     expect(() => checkReleaseIntent(root, "main")).not.toThrow();
+    write("new.md", empty);
+
+    for (const file of ["agents.md", "Claude.md", "gemini.md", "pre/next.md"]) {
+      write(file, empty + "Substantive summary.\n");
+      git("add", ".");
+      const error = `.changeset/${file}: Empty changeset must not contain`;
+      expect(() => checkReleaseIntent(root)).toThrow(error);
+      git("commit", "-m", "add invalid changeset alongside valid intent");
+      expect(() => checkReleaseIntent(root, "main")).toThrow(error);
+      write(file, empty);
+      git("add", ".");
+      expect(() => checkReleaseIntent(root)).not.toThrow();
+      git("commit", "-m", "correct changeset");
+      expect(() => checkReleaseIntent(root, "main")).not.toThrow();
+    }
   } finally {
     rmSync(root, { force: true, recursive: true });
   }

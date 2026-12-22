@@ -9,6 +9,7 @@ import {
   reconcileCanaries,
   reserveCanary,
 } from "../../scripts/release/canary-state.ts";
+import { evidenceHistory } from "../../scripts/release/evidence.ts";
 import { removeTempDirectory } from "../support/temp-directory.ts";
 
 const [newest, middle, oldest] = [
@@ -165,6 +166,13 @@ test("the first main commit containing the reconciler bounds catch-up", async ()
     const first = await commit();
     const second = await commit();
     expect(await mainHistory(root)).toEqual([second, first]);
+    // An earlier controller reruns after a later main workflow qualified its source.
+    await Bun.$`git update-ref refs/remotes/origin/main ${second}`
+      .cwd(root)
+      .quiet();
+    await Bun.$`git switch --detach ${first}`.cwd(root).quiet();
+    expect(await evidenceHistory(root)).toEqual([second, first]);
+    expect(await mainHistory(root)).toEqual([first]);
   } finally {
     await removeTempDirectory(root);
   }

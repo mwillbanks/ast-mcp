@@ -82,9 +82,12 @@ export async function reconcileCanaries(
   await cursor.advance(pending.at(-1)!);
 }
 
-export async function mainHistory(root: string) {
+export async function mainHistory(
+  root: string,
+  ref: "HEAD" | "refs/remotes/origin/main" = "HEAD",
+) {
   const cutover = (
-    await Bun.$`git log --first-parent --diff-filter=A --format=%H -- .github/workflows/canary-reconcile.yml`
+    await Bun.$`git log --first-parent --diff-filter=A --format=%H ${ref} -- .github/workflows/canary-reconcile.yml`
       .cwd(root)
       .quiet()
       .text()
@@ -94,7 +97,7 @@ export async function mainHistory(root: string) {
     .at(-1)!;
   if (!shaPattern.test(cutover)) throw new Error("Missing canary cutover");
   const history = (
-    await Bun.$`git rev-list --first-parent HEAD`.cwd(root).quiet().text()
+    await Bun.$`git rev-list --first-parent ${ref}`.cwd(root).quiet().text()
   )
     .trim()
     .split("\n");

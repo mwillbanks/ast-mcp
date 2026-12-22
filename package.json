@@ -112,7 +112,7 @@
   "scripts": {
     "audit:deps": "bun audit && bun audit --cwd website",
     "build": "bun run scripts/build/build.ts",
-    "changeset": "bun node_modules/@changesets/cli/bin.js",
+    "changeset": "bun scripts/release/changesets/cli.ts",
     "dev": "bun run --watch src/index.ts",
     "dev:http": "bun run --watch src/http/entry.ts",
     "evals:check": "bun run templates/skills/ast-mcp/evals/validate.ts",

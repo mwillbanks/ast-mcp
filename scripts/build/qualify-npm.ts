@@ -14,6 +14,7 @@ import path from "node:path";
 
 import platforms from "../../bin/npm-platforms.json";
 import { commandForPlatform } from "../../src/runtime/subprocess";
+import { parseCanaryVersion } from "../release/identity";
 import { assertArchiveVersion, verifyArchive } from "./pack-npm";
 import { standaloneLancePackage } from "./standalone";
 
@@ -184,7 +185,7 @@ try {
   // can still carry that version until the release workflow stamps them.
   const sharedStdio =
     registry !== undefined ||
-    version.startsWith("0.0.0-canary-g") ||
+    parseCanaryVersion(version) !== undefined ||
     Bun.semver.order(version, "0.9.0") > 0;
   const launchArgs = sharedStdio ? ["mcp", "--shared-stdio"] : ["mcp"];
   const bin = path.join(cwd, "path");

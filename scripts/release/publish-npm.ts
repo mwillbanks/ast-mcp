@@ -5,6 +5,7 @@ import { publicationMode } from "./canary-state.ts";
 import { parseReleaseContext } from "./context.ts";
 import { evidenceDigest, type Evidence } from "./evidence.ts";
 import { npmEnvironment, publishNpmRelease } from "./npm-publication.ts";
+import { standaloneDigest } from "./recovery.ts";
 import { verifyReleaseBenchmarks } from "./release-benchmarks.ts";
 
 const context = parseReleaseContext(process.env.RELEASE_CONTEXT ?? "");
@@ -23,11 +24,18 @@ const history = new Set(
 );
 const report = await Bun.file(
   "benchmark-evidence/release-benchmarks.json",
-).text();
-verifyReleaseBenchmarks(JSON.parse(report), {
-  tag: "ast-mcp-v" + context.version,
-  sha: context.sourceSha,
-});
+).bytes();
+verifyReleaseBenchmarks(
+  JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(report)),
+  {
+    tag: "ast-mcp-v" + context.version,
+    sha: context.sourceSha,
+  },
+);
+const standaloneSha256 =
+  context.channel === "stable"
+    ? await standaloneDigest(Bun.argv[4]!)
+    : undefined;
 const packages = await publishNpmRelease(
   Bun.argv.slice(2),
   {
@@ -61,6 +69,7 @@ const receipt: Evidence = {
   workflowSha: process.env.GITHUB_SHA!,
   context,
   packages,
+  standaloneSha256,
   benchmarkSha256: new Bun.CryptoHasher("sha256").update(report).digest("hex"),
 };
 await appendFile(

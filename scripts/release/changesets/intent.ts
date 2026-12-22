@@ -1,6 +1,13 @@
 import { parseReleaseSummary } from "./markdown.ts";
 import { isChangeset } from "./path.ts";
 
+export function validateEmptyChangeset(summary: string, id?: string) {
+  if (summary.trim()) {
+    const label = id ? `Empty changeset ${id}` : "Empty changeset";
+    throw new Error(label + " must not contain a summary or details");
+  }
+}
+
 export function validateChangeset(source: string) {
   const match = /^---\n([\s\S]*?)^---[ \t]*$([\s\S]*)/mu.exec(
     source.replaceAll("\r\n", "\n"),
@@ -11,7 +18,7 @@ export function validateChangeset(source: string) {
   const frontmatter = match[1]!.trim();
   const summary = match[2]!.trim();
   if (frontmatter === "" || frontmatter === "{}") {
-    if (summary) parseReleaseSummary(summary);
+    validateEmptyChangeset(summary);
     return;
   }
   if (

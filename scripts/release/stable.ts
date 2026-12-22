@@ -2,13 +2,20 @@ import { appendFile, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { authenticateAttribution } from "./attribution.ts";
 import { api } from "./canary-controller.ts";
 import { type Api, mainHistory } from "./canary-state.ts";
 import { releaseContext } from "./context.ts";
 import type { generateVersionTree } from "./create-release-pr.ts";
-import { readEvidence } from "./evidence.ts";
+import { evidenceHistory, readEvidence } from "./evidence.ts";
+import {
+  canaryVersion,
+  isReleaseSource,
+  releaseBotId,
+  releaseBranch as branch,
+  releaseBranchRef,
+} from "./identity.ts";
 
-const branch = "chore/changesets-release";
 type Pull = {
   user: { id: number };
   base: { ref: string; repo: { full_name: string } };
@@ -18,12 +25,13 @@ type Pull = {
   state: string;
 };
 type Commit = {
+  message: string;
   sha: string;
   tree: { sha: string };
   parents: { sha: string }[];
 };
 
-async function regenerate(root: string, base: string) {
+async function regenerate(root: string, base: string, snapshot: string) {
   const temp = await mkdtemp(join(tmpdir(), "ast-mcp-proof-"));
   const checkout = join(temp, "base");
   try {
@@ -40,8 +48,9 @@ async function regenerate(root: string, base: string) {
       // Load the generator and its dependency graph in the authenticated
       // checkout, not from the potentially newer proof controller.
       const script =
-        'import {generateVersionTree} from "./scripts/release/create-release-pr.ts"; console.log(JSON.stringify(await generateVersionTree(process.cwd())))';
+        'import {generateVersionTree} from "./scripts/release/create-release-pr.ts"; console.log(JSON.stringify(await generateVersionTree(process.cwd(), process.env.AST_MCP_ATTRIBUTION)))';
       return (await Bun.$`${bun} -e ${script}`
+        .env({ ...process.env, AST_MCP_ATTRIBUTION: snapshot })
         .cwd(checkout)
         .quiet()
         .json()) as Awaited<ReturnType<typeof generateVersionTree>>;
@@ -98,11 +107,11 @@ export async function proveCandidate(
   if (
     matches.length !== 1 ||
     !pr ||
-    pr.user.id !== 41898282 ||
+    pr.user.id !== releaseBotId ||
     pr.base.ref !== "main" ||
     pr.base.repo.full_name !== repository ||
     pr.head.repo.full_name !== repository ||
-    !/^[a-f0-9]{40}$/u.test(pr.head.sha) ||
+    !isReleaseSource(pr.head.sha) ||
     (open
       ? pr.state !== "open" || pr.merged_at !== null || pr.head.sha !== source
       : pr.state !== "closed" || !pr.merged_at)
@@ -127,16 +136,23 @@ export async function proveCandidate(
     (
       await Bun.$`git rev-parse ${sha + "^{tree}"}`.cwd(root).quiet().text()
     ).trim();
+  const trusted = await evidenceHistory(root);
   const canary = async (sha: string) =>
     verify(
       request,
       repository,
-      releaseContext("canary", sha, await tree(sha), "0.0.0-canary-g" + sha),
-      history,
+      releaseContext("canary", sha, await tree(sha), canaryVersion(sha)),
+      trusted,
     );
   await canary(base);
   if (!open) await canary(source);
-  const candidate = await generate(root, base);
+  const snapshot = await authenticateAttribution(
+    request,
+    repository,
+    base,
+    head.message,
+  );
+  const candidate = await generate(root, base, snapshot);
   if (
     !candidate ||
     candidate.tree !== head.tree.sha ||
@@ -169,7 +185,7 @@ export async function runProof(
   const mode = EXPECTED_SHA ? "open" : STABLE_SHA ? "recover" : "auto";
   if (
     [EXPECTED_SHA, STABLE_SHA, CANARY_SHA].filter(Boolean).length > 1 ||
-    GITHUB_REF !== "refs/heads/" + (EXPECTED_SHA ? branch : "main") ||
+    GITHUB_REF !== (EXPECTED_SHA ? releaseBranchRef : "refs/heads/main") ||
     GITHUB_SHA !==
       (await Bun.$`git rev-parse HEAD`.cwd(root).quiet().text()).trim()
   )

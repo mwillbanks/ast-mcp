@@ -1,19 +1,28 @@
+import { attributionTrailer, authenticateAttribution } from "./attribution.ts";
 import { api } from "./canary-controller.ts";
 import { type Api, mainHistory } from "./canary-state.ts";
 import { prepareVersion } from "./changesets/documents.ts";
 import { releaseContext } from "./context.ts";
-import { readEvidence } from "./evidence.ts";
-
-const branch = "chore/changesets-release";
-const ref = "refs/heads/" + branch;
-const sha = /^[0-9a-f]{40}$/u;
+import { evidenceHistory, readEvidence } from "./evidence.ts";
+import {
+  canaryVersion,
+  isReleaseSource,
+  releaseBotEmail,
+  releaseBotId,
+  releaseBotName,
+  releaseBranch as branch,
+  releaseBranchRef as ref,
+} from "./identity.ts";
 
 // Both creation and merge verification run on a disposable checkout of the
 // qualified base. Compare Git trees, not timestamps or PR descriptions.
-export async function generateVersionTree(root: string) {
+export async function generateVersionTree(root: string, snapshot?: string) {
   if ((await Bun.$`git status --porcelain`.cwd(root).quiet().text()).trim())
     throw new Error("Expected clean version checkout");
-  const version = await prepareVersion(root);
+  const version = await prepareVersion(
+    root,
+    snapshot ? { AST_MCP_ATTRIBUTION: snapshot } : undefined,
+  );
   if (!version) return null;
   await Bun.$`git add -A`.cwd(root).quiet();
   const tree = (await Bun.$`git write-tree`.cwd(root).quiet().text()).trim();
@@ -36,14 +45,13 @@ function checkPull(
   state = "open",
 ) {
   if (
-    !expected ||
-    !sha.test(expected) ||
+    !isReleaseSource(expected) ||
     pr.head.sha !== expected ||
     pr.head.ref !== branch ||
     pr.head.repo.full_name !== repository ||
     pr.state !== state ||
     pr.base.ref !== "main" ||
-    pr.user.id !== 41898282 ||
+    pr.user.id !== releaseBotId ||
     !Number.isSafeInteger(pr.number) ||
     pr.number <= 0
   )
@@ -54,7 +62,13 @@ export async function updateVersionPr(
   request: Api,
   repository: string,
   history: string[],
-  candidate: { base: string; version: string; url: string; runId: string },
+  candidate: {
+    base: string;
+    version: string;
+    url: string;
+    runId: string;
+    snapshot: string;
+  },
   push: (
     lease: string | undefined,
     title: string,
@@ -89,14 +103,27 @@ export async function updateVersionPr(
     checkPull(previous, repository, lease, "closed");
   }
   if (lease !== undefined) {
-    if (!sha.test(lease)) throw new Error("Invalid version branch");
-    const { parents } = (await request("git/commits/" + lease)) as {
+    if (!isReleaseSource(lease)) throw new Error("Invalid version branch");
+    const { parents, message } = (await request("git/commits/" + lease)) as {
+      message: string;
       parents: { sha: string }[];
     };
     if (parents.length !== 1)
       throw new Error("Unexpected version branch history");
     // An older workflow cannot see a newer base in its first-parent history.
     if (!history.includes(parents[0]!.sha)) return;
+    // Capture can overlap another run. Check the actual leased head inside
+    // the serialized writer before replacing a same-base candidate.
+    if (
+      parents[0]!.sha === candidate.base &&
+      (await authenticateAttribution(
+        request,
+        repository,
+        candidate.base,
+        message,
+      )) !== candidate.snapshot
+    )
+      throw new Error("Conflicting release attribution");
   }
   const title = "chore(release): release ast-mcp " + candidate.version;
   const body = [
@@ -167,18 +194,25 @@ export async function refreshVersionPr(
   const tree = (
     await Bun.$`git rev-parse HEAD^{tree}`.cwd(root).quiet().text()
   ).trim();
-  const context = releaseContext("canary", base, tree, "0.0.0-canary-g" + base);
-  const { receipt, url } = await verify(request, repository, context, history);
-  const candidate = await generateVersionTree(root);
+  const context = releaseContext("canary", base, tree, canaryVersion(base));
+  const { receipt, url } = await verify(
+    request,
+    repository,
+    context,
+    await evidenceHistory(root),
+  );
+  const snapshot = env.AST_MCP_ATTRIBUTION!;
+  const trailer = attributionTrailer(env.GITHUB_RUN_ID!, snapshot);
+  const candidate = await generateVersionTree(root, snapshot);
   if (candidate) {
     await updateVersionPr(
       request,
       repository,
       history,
-      { base, version: candidate.version, url, runId: receipt.runId },
+      { base, version: candidate.version, url, runId: receipt.runId, snapshot },
       async (lease, title) => {
         const head = (
-          await Bun.$`git -c 'user.name=github-actions[bot]' -c 'user.email=41898282+github-actions[bot]@users.noreply.github.com' commit-tree ${candidate.tree} -p ${base} -m ${title}`
+          await Bun.$`git -c ${"user.name=" + releaseBotName} -c ${"user.email=" + releaseBotEmail} commit-tree ${candidate.tree} -p ${base} -m ${title} -m ${trailer}`
             .cwd(root)
             .quiet()
             .text()

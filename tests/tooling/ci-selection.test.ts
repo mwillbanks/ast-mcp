@@ -611,6 +611,8 @@ describe("conservative CI scope selection", () => {
           "docs/ci.md",
           "website/docs/page.md",
           ".changeset/docs-only.md",
+          ".changeset/agents.md",
+          ".changeset/pre/next.md",
         ],
       }),
     );
@@ -625,6 +627,8 @@ describe("conservative CI scope selection", () => {
     for (const file of [
       ".changeset/config.json",
       ".changeset/README.md",
+      ".changeset/AGENTS.md",
+      ".changeset/pre/ReadMe.md",
       ".changeset/nested/page.md",
     ]) {
       expect(

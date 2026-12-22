@@ -1,5 +1,6 @@
+import { canaryVersion, isReleaseSource } from "./identity.ts";
+
 const releaseTag = /^ast-mcp-v(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)$/;
-const commitSha = /^[a-f0-9]{40}$/;
 const clients = [1, 4, 16] as const;
 const layouts = ["same", "mixed"] as const;
 const workloads = ["read", "write", "indexed"] as const;
@@ -85,11 +86,10 @@ function identity(value: unknown, allowSnapshot = false): ReleaseIdentity {
   const input = object(value, "release identity");
   if (
     typeof input.tag !== "string" ||
-    typeof input.sha !== "string" ||
-    !commitSha.test(input.sha) ||
+    !isReleaseSource(input.sha) ||
     !(
       releaseTag.test(input.tag) ||
-      (allowSnapshot && input.tag === "ast-mcp-v0.0.0-canary-g" + input.sha)
+      (allowSnapshot && input.tag === "ast-mcp-v" + canaryVersion(input.sha))
     )
   )
     throw new Error("Invalid release tag or commit");

@@ -11,7 +11,9 @@ on:
         type: string
     outputs:
       evidence_url:
-        value: ${{ jobs.evidence.outputs.evidence_url }}
+        value: ${{ jobs.recovery.outputs.evidence_url || jobs.benchmarks.outputs.evidence_url || jobs.evidence.outputs.evidence_url }}
+      receipt:
+        value: ${{ jobs.recovery.outputs.receipt || jobs.benchmarks.outputs.receipt || jobs.evidence.outputs.receipt }}
       context:
         value: ${{ jobs.release.outputs.context }}
 
@@ -49,10 +51,37 @@ jobs:
           RELEASE_CHANNEL: ${{ inputs.channel }}
         run: bun scripts/release/context.ts resolve
 
+  recovery:
+    needs: release
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      mode: ${{ steps.lookup.outputs.mode }}
+      evidence_url: ${{ steps.lookup.outputs.evidence_url }}
+      receipt: ${{ steps.lookup.outputs.receipt }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: package.json
+      - id: lookup
+        env:
+          RELEASE_CONTEXT: ${{ needs.release.outputs.context }}
+          GH_TOKEN: ${{ github.token }}
+        run: bun scripts/release/record-evidence.ts lookup
+
   validate:
     permissions:
       contents: read
-    needs: release
+    needs: [release, recovery]
+    if: needs.recovery.outputs.mode == 'qualify'
     strategy:
       fail-fast: false
       matrix:
@@ -98,7 +127,8 @@ jobs:
   build:
     permissions:
       contents: read
-    needs: release
+    needs: [release, recovery]
+    if: needs.recovery.outputs.mode == 'qualify'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -163,35 +193,56 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 55
     permissions:
+      actions: read
       contents: read
+    outputs:
+      receipt: ${{ steps.retry.outputs.receipt }}
+      evidence_url: ${{ steps.retry.outputs.evidence_url }}
     steps:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
           ref: ${{ github.sha }}
           persist-credentials: false
+      # A failed-job rerun can retain a successful lookup from before another dispatch.
+      - uses: oven-sh/setup-bun@v2
+        if: github.run_attempt != '1'
+        with:
+          bun-version-file: package.json
+      - id: retry
+        if: github.run_attempt != '1'
+        env:
+          RELEASE_CONTEXT: ${{ needs.release.outputs.context }}
+          GH_TOKEN: ${{ github.token }}
+        run: bun scripts/release/record-evidence.ts lookup
       - uses: ./.github/actions/checkout-release-candidate
+        if: steps.retry.outputs.mode != 'reuse'
         with:
           sha: ${{ needs.release.outputs.candidate_sha }}
       - uses: oven-sh/setup-bun@v2
+        if: steps.retry.outputs.mode != 'reuse'
         with:
           bun-version-file: package.json
       - name: Bind the qualified package version
+        if: steps.retry.outputs.mode != 'reuse'
         env:
           RELEASE_CONTEXT: ${{ needs.release.outputs.context }}
         run: bun scripts/release/context.ts apply
       - run: bun ci
+        if: steps.retry.outputs.mode != 'reuse'
       - uses: actions/download-artifact@v8
+        if: steps.retry.outputs.mode != 'reuse'
         with:
           name: ${{ inputs.channel }}-standalone-release-matrix
           path: standalone-matrix
       - name: Measure and gate the qualified release binary
+        if: steps.retry.outputs.mode != 'reuse'
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_CONTEXT: ${{ needs.release.outputs.context }}
         run: bun scripts/release/release-candidate.ts benchmark standalone-matrix "${RUNNER_TEMP}/release-benchmarks"
       - uses: actions/upload-artifact@v7
-        if: always()
+        if: always() && steps.retry.outputs.mode != 'reuse'
         with:
           name: ${{ inputs.channel }}-release-benchmark-evidence
           path: ${{ runner.temp }}/release-benchmarks/*.json
@@ -204,6 +255,7 @@ jobs:
           echo 'Publication is blocked. Inspect the failed step logs and release-benchmark-evidence artifact for workload, report, or archive diagnostics.' >> "$GITHUB_STEP_SUMMARY"
 
   reserve:
+    if: needs.benchmarks.outputs.evidence_url == ''
     needs: [release, validate, build, consumers, standalone, benchmarks]
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -291,9 +343,32 @@ jobs:
       release_context: ${{ needs.release.outputs.context }}
       registry_version: ${{ needs.publish.outputs.registry_version }}
 
+  pending:
+    needs: [release, publish]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: package.json
+      - name: Reserve the receipt before verification completes
+        env:
+          RELEASE_CONTEXT: ${{ needs.release.outputs.context }}
+          RECEIPT: ${{ needs.publish.outputs.receipt }}
+          GH_TOKEN: ${{ github.token }}
+        run: bun scripts/release/record-evidence.ts reserve
+
   verified:
     name: Verified ${{ needs.publish.outputs.digest }}
-    needs: [publish, verify-registry]
+    needs: [publish, pending, verify-registry]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions: {}
@@ -307,14 +382,15 @@ jobs:
           test "$(printf '%s' "$RECEIPT" | sha256sum | cut -d ' ' -f 1)" = "$DIGEST"
 
   evidence:
-    needs: [release, publish, verified]
+    needs: [release, verified]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
       actions: read
-      contents: write
+      contents: read
     outputs:
       evidence_url: ${{ steps.record.outputs.evidence_url }}
+      receipt: ${{ steps.record.outputs.receipt }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -327,6 +403,5 @@ jobs:
       - id: record
         env:
           RELEASE_CONTEXT: ${{ needs.release.outputs.context }}
-          RECEIPT: ${{ needs.publish.outputs.receipt }}
           GH_TOKEN: ${{ github.token }}
-        run: bun scripts/release/record-evidence.ts
+        run: bun scripts/release/record-evidence.ts verify

@@ -1,4 +1,7 @@
 import { expect, test } from "bun:test";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { basename, join } from "node:path";
 
 import platforms from "../../bin/npm-platforms.json";
 import type { Api } from "../../scripts/release/canary-state.ts";
@@ -6,9 +9,14 @@ import { releaseContext } from "../../scripts/release/context.ts";
 import {
   type Evidence,
   evidenceDigest,
+  findEvidence,
   readEvidence,
-  recordEvidence,
+  reserveEvidence,
 } from "../../scripts/release/evidence.ts";
+import {
+  standaloneDigest,
+  verifyOriginalArtifacts,
+} from "../../scripts/release/recovery.ts";
 
 const repository = "owner/repo";
 const source = "a".repeat(40);
@@ -41,6 +49,7 @@ function fixture(context = canary) {
       ]),
     ),
     benchmarkSha256: "f".repeat(64),
+    standaloneSha256: context.channel === "stable" ? "a".repeat(64) : undefined,
   };
   const run = {
     id: 123,
@@ -111,7 +120,9 @@ function fixture(context = canary) {
     run,
     receipt,
     writes,
-    record: () => recordEvidence(api, repository, context, receipt, history),
+    find: (candidate = context) =>
+      findEvidence(api, repository, candidate, history),
+    record: () => reserveEvidence(api, repository, context, receipt, history),
     read: (commits = history) =>
       readEvidence(api, repository, context, commits),
   };
@@ -198,10 +209,12 @@ test("rejects tampering with stored identity, benchmark or package digests", asy
 });
 
 test("rejects conflicting independently verified benchmark and package evidence", async () => {
-  for (const conflict of ["benchmark", "packages"]) {
-    const f = fixture();
+  for (const conflict of ["benchmark", "packages", "standalone"]) {
+    const f = fixture(stable);
     await f.record();
     if (conflict === "benchmark") f.receipt.benchmarkSha256 = "e".repeat(64);
+    else if (conflict === "standalone")
+      f.receipt.standaloneSha256 = "d".repeat(64);
     else f.receipt.packages[name] = Object.values(f.receipt.packages)[1]!;
     f.receipt.runId = "124";
     f.jobs.push({
@@ -210,5 +223,89 @@ test("rejects conflicting independently verified benchmark and package evidence"
     });
     await expect(f.record()).rejects.toThrow("Conflicting published");
     expect(f.writes).toHaveLength(3);
+  }
+});
+
+test("pending reservations survive interrupted verification without authorizing reuse", async () => {
+  for (const context of [canary, stable]) {
+    const f = fixture(context);
+    f.job.conclusion = "cancelled";
+    await f.record();
+    await expect(f.find()).rejects.toThrow(
+      "Re-run failed jobs on the original run 123",
+    );
+    await f.record();
+    expect(f.writes).toHaveLength(3);
+    // Verified succeeds on the original run; the output job never starts.
+    f.job.conclusion = "success";
+    expect((await f.find())?.receipt).toEqual(f.receipt);
+    expect(f.writes).toHaveLength(3);
+  }
+});
+
+test("only an absent channel and source permits fresh qualification", async () => {
+  for (const context of [canary, stable]) {
+    const f = fixture(context);
+    expect(await f.find()).toBeUndefined();
+    f.state.exists = true;
+    expect(await f.find()).toBeUndefined();
+    await f.record();
+    expect(await f.find(context === stable ? canary : stable)).toBeUndefined();
+    expect((await f.find())?.receipt).toEqual(f.receipt);
+    f.job.conclusion = "cancelled";
+    await expect(f.find()).rejects.toThrow("Missing verified release job");
+    f.state.truncated = true;
+    await expect(f.find()).rejects.toThrow("Incomplete evidence index");
+    expect(f.writes).toHaveLength(3);
+  }
+});
+
+test("stable recovery verifies original benchmark and archives even when replacement checksums match", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "release-recovery-"));
+  const report = join(directory, "release-benchmarks.json");
+  const packages = { root: join(directory, "ast-mcp.tgz"), matrix: directory };
+  const { receipt } = fixture(stable);
+  async function archive(file: string, content: string) {
+    await Bun.write(file, content);
+    const digest = new Bun.CryptoHasher("sha256").update(content).digest("hex");
+    await Bun.write(file + ".sha256", digest + "  " + basename(file) + "\n");
+  }
+  try {
+    await Bun.write(report, "original");
+    receipt.benchmarkSha256 = new Bun.CryptoHasher("sha256")
+      .update("original")
+      .digest("hex");
+    await verifyOriginalArtifacts(receipt, report);
+    await expect(
+      verifyOriginalArtifacts(receipt, report, packages),
+    ).rejects.toThrow();
+    await archive(packages.root, name);
+    const native = [];
+    for (const target of Object.keys(platforms)) {
+      const folder = join(directory, "standalone-bun-" + target);
+      await archive(
+        join(folder, "ast-mcp-npm-" + target + ".tgz"),
+        name + "-" + target,
+      );
+      const file = join(folder, "ast-mcp-" + target + ".tar.gz");
+      native.push(file);
+      await archive(file, target);
+    }
+    receipt.standaloneSha256 = await standaloneDigest(directory);
+    await verifyOriginalArtifacts(receipt, report, packages);
+    await archive(native[0]!, "replacement");
+    await expect(
+      verifyOriginalArtifacts(receipt, report, packages),
+    ).rejects.toThrow("Standalone matrix");
+    await archive(packages.root, "replacement");
+    await expect(
+      verifyOriginalArtifacts(receipt, report, packages),
+    ).rejects.toThrow("Package");
+    await Bun.write(report, "replacement");
+    await expect(verifyOriginalArtifacts(receipt, report)).rejects.toThrow(
+      "Benchmark",
+    );
+  } finally {
+    await rm(directory, { recursive: true, force: true });
   }
 });

@@ -10,7 +10,7 @@ import {
   symlink,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
 import { assertArchiveVersion } from "../../scripts/build/pack-npm.ts";
 import { runChangesetsVersion } from "../../scripts/release/changesets/config.ts";
@@ -46,8 +46,11 @@ async function fixture(files: Record<string, string>) {
     join(root, "package.json"),
     JSON.stringify({ name: "@mwillbanks/ast-mcp", version: "1.2.3" }),
   );
-  for (const [id, content] of Object.entries(files))
-    await writeFile(join(directory, id + ".md"), content);
+  for (const [id, content] of Object.entries(files)) {
+    const file = join(directory, id + ".md");
+    await mkdir(dirname(file), { recursive: true });
+    await writeFile(file, content);
+  }
   return root;
 }
 const bump = (type: string) =>
@@ -73,6 +76,12 @@ for (const { files, nextVersion, changesetIds, emptyChangesetIds } of [
     changesetIds: ["breaking"],
     emptyChangesetIds: [],
   },
+  {
+    files: { "pre/next": bump("patch"), "pre/noop": empty },
+    nextVersion: "1.2.4",
+    changesetIds: ["pre/next"],
+    emptyChangesetIds: ["pre/noop"],
+  },
 ] satisfies Array<{
   files: Record<string, string>;
   nextVersion: string | null;
@@ -90,13 +99,19 @@ for (const { files, nextVersion, changesetIds, emptyChangesetIds } of [
     expect(await readReleasePlan(root)).toEqual(plan);
     const sourceBytes = async () => {
       const paths = [
-        "package.json",
-        ...(await readdir(join(root, ".changeset")))
-          .sort()
-          .map((name) => join(".changeset", name)),
+        join(root, "package.json"),
+        ...(
+          await readdir(join(root, ".changeset"), {
+            recursive: true,
+            withFileTypes: true,
+          })
+        )
+          .filter((entry) => entry.isFile())
+          .map((entry) => join(entry.parentPath, entry.name))
+          .sort(),
       ];
       return Promise.all(
-        paths.map(async (path) => [path, await readFile(join(root, path))]),
+        paths.map(async (path) => [path, await readFile(path)]),
       );
     };
     const original = await sourceBytes();
@@ -129,8 +144,68 @@ test("invalid intent never becomes a fallback patch", async () => {
     createCanarySnapshot(await fixture({}), "abc"),
   ).rejects.toThrow();
 });
+test("reject substantive empty changesets before planning, preview, or CLI writes", async () => {
+  const root = await fixture({ bad: empty + "Substantive summary.\n" });
+  await expect(readReleasePlan(root)).rejects.toThrow("Empty changeset bad");
+  await expect(buildPreview(root)).rejects.toThrow("Empty changeset bad");
+  const cli = join(import.meta.dir, "../../scripts/release/changesets/cli.ts");
+  const invoke = (...args: string[]) =>
+    Bun.spawnSync([process.execPath, cli, ...args], { cwd: root });
+  for (const args of [
+    ["version"],
+    ["--verbose", "status"],
+    ["--snapshot=test", "version"],
+    ["--empty"],
+  ]) {
+    const result = invoke(...args);
+    expect(result.exitCode, args.join(" ")).toBe(1);
+    expect(result.stderr.toString()).toContain("Empty changeset bad");
+  }
+  const help = invoke("version", "--help");
+  expect(help.exitCode).toBe(0);
+  expect(help.stdout.toString()).toContain("Usage");
+  for (const flag of ["--version", "-v"]) {
+    const version = invoke(flag);
+    expect(version.exitCode).toBe(0);
+    expect(version.stdout.toString().trim()).toMatch(/^\d+\.\d+\.\d+$/u);
+  }
+  await rm(join(root, ".changeset", "bad.md"));
+  for (const args of [
+    ["--empty", "-m", "Substantive summary."],
+    ["add", "--empty", "-m=Substantive summary."],
+    ["add", "--empty", "-mSubstantive"],
+    ["--empty", "--message", "Substantive summary."],
+    ["add", "--empty", "--message=Substantive summary."],
+  ]) {
+    const result = invoke(...args);
+    expect(result.exitCode, args.join(" ")).toBe(1);
+    expect(result.stderr.toString()).toContain("must not contain");
+  }
+  expect(await readdir(join(root, ".changeset"))).toEqual(["config.json"]);
+  expect(invoke("--empty").exitCode).toBe(0);
+  expect(
+    invoke(
+      "--empty",
+      "--empty=false",
+      "--patch",
+      "@mwillbanks/ast-mcp",
+      "-m",
+      "Valid bump.",
+    ).exitCode,
+  ).toBe(0);
+  expect((await readReleasePlan(root)).nextVersion).toBe("1.2.4");
+  const enter = invoke("pre", "enter", "beta");
+  expect(enter.exitCode, enter.stderr.toString()).toBe(0);
+  const exit = invoke("pre", "exit");
+  expect(exit.exitCode, exit.stderr.toString()).toBe(0);
+  expect(
+    await Bun.file(join(root, ".changeset/pre.json")).json(),
+  ).toMatchObject({
+    mode: "exit",
+  });
+});
 test("Bun runs stable Changesets version with the repository TypeScript formatter", async () => {
-  const root = await fixture({ small: bump("patch"), noop: empty });
+  const root = await fixture({ "pre/next": bump("patch"), "pre/noop": empty });
   await symlink(
     join(import.meta.dir, "../../scripts"),
     join(root, "scripts"),
@@ -174,7 +249,10 @@ test("parse only a root Details marker and preserve code and tables", () => {
 test("preview, stable page, attributed changelog and GitHub notes preserve distinct representations", async () => {
   const root = await fixture({
     small:
-      bump("patch") +
+      bump("patch").replace(
+        "Improve handling of #42.",
+        "Improve handling of #42 and `NEXT_RELEASE_TAG` since NEXT_RELEASE.",
+      ) +
       "\n## Details\n\n" +
       rich +
       "\n\nAvailable since NEXT_RELEASE.",
@@ -188,7 +266,10 @@ test("preview, stable page, attributed changelog and GitHub notes preserve disti
   await mkdir(releases, { recursive: true });
   const history = "# Changelog\n\n## 1.2.3\n\n- Historical note.\n";
   await writeFile(join(root, "CHANGELOG.md"), history);
-  await writeFile(join(root, "README.md"), "Available since NEXT_RELEASE.");
+  await writeFile(
+    join(root, "README.md"),
+    "Available since NEXT_RELEASE. Keep `NEXT_RELEASE_TAG`.",
+  );
   const preview = join(releases, "NEXT_RELEASE.mdx");
   await buildPreview(root);
   expect(await readFile(preview, "utf8")).toContain("#" + rich);
@@ -207,9 +288,30 @@ test("preview, stable page, attributed changelog and GitHub notes preserve disti
   expect(github).toContain("mermaid\nflowchart LR\nA --> B");
   expect(github).toContain("Available since 1.2.4.");
   expect(await readFile(join(root, "README.md"), "utf8")).toBe(
-    "Available since 1.2.4.\n",
+    "Available since 1.2.4. Keep `NEXT_RELEASE_TAG`.\n",
   );
   expect(await prepareVersion(root)).toBeNull();
+  for (const output of [log, page, github]) {
+    expect(output).toContain("NEXT_RELEASE_TAG");
+    expect(output).not.toMatch(/\bNEXT_RELEASE\b/u);
+  }
+
+  await writeFile(
+    join(root, ".changeset", "next.md"),
+    bump("patch").replace(
+      "Improve handling of #42.",
+      "Available since NEXT_RELEASE.",
+    ),
+  );
+  await buildPreview(root);
+  expect(await prepareVersion(root)).toBe("1.2.5");
+  expect(await readFile(join(releases, "1.2.4.mdx"), "utf8")).toBe(page);
+  expect(await readFile(join(root, "CHANGELOG.md"), "utf8")).toEndWith(
+    log.slice("# Changelog\n".length),
+  );
+  const second = await readFile(join(releases, "1.2.5.mdx"), "utf8");
+  expect(second).toContain("Available since 1.2.5.");
+  expect(await Bun.file(preview).exists()).toBe(false);
 });
 test("reject duplicate summaries and never overwrite published pages", async () => {
   const duplicate = await fixture({ a: bump("patch"), b: bump("minor") });

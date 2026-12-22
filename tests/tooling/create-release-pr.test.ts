@@ -3,12 +3,17 @@ import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { attributionDigest } from "../../scripts/release/attribution.ts";
 import type { Api } from "../../scripts/release/canary-state.ts";
 import {
   generateVersionTree,
   refreshVersionPr,
   updateVersionPr,
 } from "../../scripts/release/create-release-pr.ts";
+import {
+  formatterFixture,
+  frozenFixture,
+} from "../support/release-attribution.ts";
 
 const base = "1".repeat(40);
 const prior = "2".repeat(40);
@@ -55,7 +60,13 @@ function fixture(
       api,
       repository,
       [base, prior],
-      { base, version: "1.2.4", url: "https://proof", runId: "42" },
+      {
+        base,
+        version: "1.2.4",
+        url: "https://proof",
+        runId: "42",
+        snapshot: "fixture",
+      },
       async (lease, title) => {
         writes.push({ lease, title });
         return {
@@ -181,13 +192,10 @@ test("regenerate the same complete tree and ignore empty intent", async () => {
       JSON.stringify({
         baseBranch: "main",
         commit: false,
-        changelog: "../formatter.ts",
+        changelog: ["../formatter.ts", { repo: "owner/repo" }],
       }),
     );
-    await writeFile(
-      join(root, "formatter.ts"),
-      'export default {getReleaseLine: async ({summary})=>"- "+summary,getDependencyReleaseLine:async()=>""}',
-    );
+    await writeFile(join(root, "formatter.ts"), formatterFixture());
     await writeFile(
       join(root, "package.json"),
       JSON.stringify({ name: "@mwillbanks/ast-mcp", version: "1.2.3" }),
@@ -217,26 +225,67 @@ test("regenerate the same complete tree and ignore empty intent", async () => {
     const clone = await mkdtemp(join(tmpdir(), "version-pr-clone-"));
     try {
       await Bun.$`git clone --local ${root} ${clone}`.quiet();
-      const result = await generateVersionTree(root);
+      const snapshot = await frozenFixture(root);
+      // Both read-only jobs see the base before either writer takes the lease.
+      const queued = await frozenFixture(root, {
+        login: "renamed",
+        number: 987,
+      });
+      expect(queued).not.toBe(snapshot);
+      const result = await generateVersionTree(root, snapshot);
       expect(result?.version).toBe("1.2.4");
       const source = (
         await Bun.$`git rev-parse HEAD`.cwd(clone).quiet().text()
       ).trim();
       const env = {
         GITHUB_SHA: source,
+        GITHUB_RUN_ID: "57",
+        AST_MCP_ATTRIBUTION: snapshot,
         GITHUB_REPOSITORY: repository,
         GITHUB_REF: "refs/heads/main",
       };
       const calls: string[] = [];
       const original = { ...pull, head: { ...pull.head, sha: source } };
+      const previous = (
+        await Bun.$`git rev-parse HEAD^`.cwd(root).quiet().text()
+      ).trim();
+      const repo = { full_name: repository };
       let failDispatch = true;
       const request: Api = async (path, method, body) => {
         calls.push(path);
         if (path === "git/ref/heads/main") return { object: { sha: source } };
         if (path === "git/matching-refs/heads/" + branch)
-          return [{ ref, object: { sha: source } }];
-        if (path.startsWith("git/commits/"))
-          return { parents: [{ sha: source }] };
+          return [{ ref, object: { sha: original.head.sha } }];
+        if (path === "git/commits/" + source)
+          return { parents: [{ sha: previous }] };
+        if (path === "git/commits/" + original.head.sha)
+          return {
+            parents: [{ sha: source }],
+            message: await Bun.$`git log -1 --format=%B ${ref}`
+              .cwd(root)
+              .quiet()
+              .text(),
+          };
+        if (path === "actions/runs/57")
+          return {
+            id: 57,
+            head_branch: "main",
+            head_sha: source,
+            repository: repo,
+            head_repository: repo,
+            event: "push",
+            path: ".github/workflows/ci.yml",
+          };
+        if (path.startsWith("actions/runs/57/jobs?"))
+          return {
+            jobs: [
+              {
+                name: "Attribution " + attributionDigest(snapshot),
+                conclusion: "success",
+                head_sha: source,
+              },
+            ],
+          };
         if (path.startsWith("pulls?")) return [original];
         if (!method) return [];
         const revision = (
@@ -289,6 +338,30 @@ test("regenerate the same complete tree and ignore empty intent", async () => {
       ).trim();
       expect(commit).toBe(source + ":" + result!.tree);
       expect(
+        await Bun.$`git log -1 --format=%B ${ref}`.cwd(root).quiet().text(),
+      ).toContain("Changesets-attribution: 57:" + snapshot);
+      original.head.sha = (
+        await Bun.$`git rev-parse ${ref}`.cwd(root).quiet().text()
+      ).trim();
+      const second = await mkdtemp(join(tmpdir(), "version-pr-queued-"));
+      try {
+        await Bun.$`git clone --local ${root} ${second}`.quiet();
+        await expect(
+          refreshVersionPr(
+            second,
+            { ...env, GITHUB_RUN_ID: "58", AST_MCP_ATTRIBUTION: queued },
+            request,
+            async () => ({ url: "https://proof", receipt: { runId: "42" } }),
+          ),
+        ).rejects.toThrow("Conflicting release attribution");
+        expect(calls.at(-1)).toStartWith("actions/runs/57/jobs?");
+        expect(
+          (await Bun.$`git rev-parse ${ref}`.cwd(root).quiet().text()).trim(),
+        ).toBe(original.head.sha);
+      } finally {
+        await rm(second, { recursive: true, force: true });
+      }
+      expect(
         await Bun.$`git diff --cached --name-only`.cwd(root).quiet().text(),
       ).toContain("website/content/docs/releases/1.2.4.mdx");
     } finally {
@@ -305,9 +378,16 @@ test("only verified main publications can refresh a version PR", async () => {
       new URL("../../.github/workflows/ci.yml", import.meta.url),
     ).text(),
   ) as { jobs: Record<string, unknown> };
-  expect(ci.jobs["version-pr"]).toMatchObject({
+  expect(ci.jobs["capture-attribution"]).toMatchObject({
     needs: "release",
     if: "${{ needs.release.result == 'success' && github.ref == 'refs/heads/main' && (!inputs.canary_sha || inputs.canary_sha == github.sha) }}",
+  });
+  expect(ci.jobs["attest-attribution"]).toMatchObject({
+    needs: "capture-attribution",
+    name: "Attribution ${{ needs.capture-attribution.outputs.digest }}",
+  });
+  expect(ci.jobs["version-pr"]).toMatchObject({
+    needs: ["capture-attribution", "attest-attribution"],
     concurrency: { group: "ast-mcp-version-pr", queue: "max" },
     permissions: {
       contents: "write",
@@ -319,7 +399,8 @@ test("only verified main publications can refresh a version PR", async () => {
         run: "bun scripts/release/create-release-pr.ts",
         env: {
           GH_TOKEN: "${{ github.token }}",
-          GITHUB_TOKEN: "${{ github.token }}",
+          AST_MCP_ATTRIBUTION:
+            "${{ needs.capture-attribution.outputs.snapshot }}",
         },
       }),
     ]),

@@ -14,4 +14,4 @@ Standalone builds use Bun 1.5.0 ahead-of-time compilation and trim unused runtim
 
 Each canary uses the full source commit in its version. Install the latest qualified build with `npm install @mwillbanks/ast-mcp@canary`. Stable installs continue to use `latest`.
 
-Changesets generates the stable release candidate from qualified changes without consuming pending release notes during canary builds. Available since NEXT_RELEASE.
+Canary builds preserve pending release notes. Stable releases retain the original pull request and author links during verification and recovery. Available since NEXT_RELEASE.
