@@ -1,0 +1,20 @@
+tests/integration/package-consumers.test.ts
+  s_023905bd97e354::t_c6fbf4925a788a 8,657-664,673-674
+  s_023905bd97e354::t_4a35865f91d344 665-672,675-677
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "9baf78ffaf82f11a3dfc3e0c6e6cb3966a7fe89a",
+  "prompts": {},
+  "sessions": {
+    "s_023905bd97e354": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a29e5f-2d86-72c2-8389-3ac63a4347d0",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Mike Willbanks <me@mike.engineer>"
+    }
+  }
+}
