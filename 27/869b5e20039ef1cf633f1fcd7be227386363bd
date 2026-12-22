@@ -1,0 +1,34 @@
+tests/tooling/changeset-intent.test.ts
+  s_023905bd97e354::t_4e3d38ef1057cc 1-102
+.github/workflows/ci.yml
+  s_023905bd97e354::t_4468c8e2d15371 75,88-119
+scripts/release/changesets/intent.ts
+  s_023905bd97e354::t_4468c8e2d15371 1-88
+hk.pkl
+  s_023905bd97e354::t_e7938b9daa9b69 129
+  s_023905bd97e354::t_4468c8e2d15371 51-54,126-128,130-131
+.github/PULL_REQUEST_TEMPLATE.md
+  s_023905bd97e354::t_1e516a92866e06 36
+AGENTS.md
+  s_023905bd97e354::t_9c59f6065ed780 78
+CONTRIBUTING.md
+  s_023905bd97e354::t_af204ed853143c 109-112
+fallow.toml
+  s_023905bd97e354::t_02583b0d900e5b 11-12
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "27869b5e20039ef1cf633f1fcd7be227386363bd",
+  "prompts": {},
+  "sessions": {
+    "s_023905bd97e354": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a29e5f-2d86-72c2-8389-3ac63a4347d0",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "Mike Willbanks <me@mike.engineer>"
+    }
+  }
+}
