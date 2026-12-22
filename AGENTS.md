@@ -75,7 +75,7 @@ If references are unavailable, inspect installed `ast-mcp --help` and host diagn
 ## User-facing documentation and release notes
 
 - Update the relevant user guide or reference when public behavior changes.
-- Add a user-facing note to `website/content/release-drafts/NEXT_RELEASE.mdx` and a concise entry under `## NEXT_RELEASE` in `CHANGELOG.md`.
+- Add a new Changesets Markdown file for each pull request. Use `bun run changeset --empty` when there is no release impact. Release automation generates the changelog and release notes.
 - Mark version-dependent behavior with `Available since`, `Deprecated since`, or `Removed since` and the applicable release version. Use `NEXT_RELEASE` for unreleased changes.
 - Keep release notes in Markdown-compatible MDX. Use Mermaid fences for diagrams and pair benchmark charts with data tables.
 

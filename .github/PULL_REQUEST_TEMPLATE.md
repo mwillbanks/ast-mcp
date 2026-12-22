@@ -33,3 +33,4 @@ Related issues: <!-- e.g. #123; remove this line if none -->
 - [ ] I reviewed the change and its affected behavior.
 - [ ] Relevant formatting, lint, and tests pass.
 - [ ] Documentation and examples are updated where needed.
+- [ ] I added a new changeset or used `bun run changeset --empty` for no release impact.

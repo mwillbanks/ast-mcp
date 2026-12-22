@@ -106,8 +106,10 @@ An SSH service may not inherit Bun's Actions PATH. The recipe resolves Bun from 
 - Keep changes focused and explain the user-visible or boundary-level behavior.
 - Add regression coverage for changed security, path, transport, patch, installer, or lifecycle behavior.
 - Update canonical MCP skill resources, evaluation fixtures, and documentation when a public contract changes.
-- Use Conventional Commits so Release Please can determine the next version.
-- Record user-facing changes in the relevant docs, the unreleased notes draft, and the changelog.
+- Use Conventional Commits for commit messages. Changesets determines the release version.
+- Run `bun run changeset` and add a new file for the root package. Use one user-facing summary paragraph and an optional `## Details` section. Update the relevant user guide.
+- Run `bun run changeset --empty` for changes without release impact. Existing, renamed, or deleted changesets do not satisfy the requirement.
+- The commit hook checks staged changeset structure. The push hook and PR CI require a new changeset against the merge base. Only the bot-created release PR can qualify through a trusted exact-head CI dispatch instead.
 - Do not commit generated `dist/`, `website/.output/`, or dependency directories.
 
 ## CI runner capacity recovery

@@ -8,6 +8,8 @@ entry = [
   "website/content/docs/**/*.mdx",
   "scripts/testing/regenerate-document-goldens.ts",
   "scripts/benchmark/shared-runtime-baseline.ts",
+  # Loaded dynamically by Changesets through .changeset/config.json.
+  "scripts/release/changesets/changelog.ts",
   # Spawned collection generation and Tailwind CLI inputs.
   "website/scripts/generate-data.ts",
   "website/src/styles/app.css",

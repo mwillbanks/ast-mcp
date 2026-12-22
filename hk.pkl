@@ -48,6 +48,10 @@ local preCommitBase = new Mapping<String, Step> {
 
 local preCommit = new Mapping<String, Step> {
   ...preCommitBase
+  ["changeset-structure"] = new Step {
+    glob = List(".changeset/**")
+    check = "bun scripts/release/changesets/intent.ts --staged"
+  }
   ["bun-lint"] = bunLint
   ["bun-test"] = bunTestChanged
 }
@@ -119,7 +123,12 @@ hooks {
     }
   }
   ["pre-push"] {
-    steps = prePush
+    steps {
+      ...prePush
+      ["changeset-intent"] = new Step {
+        check = "bun scripts/release/changesets/intent.ts --range origin/main \"${HK_TO_REF:-HEAD}\""
+      }
+    }
   }
   ["check"] {
     steps = checkSteps

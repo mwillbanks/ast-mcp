@@ -72,6 +72,7 @@ jobs:
         with:
           fetch-depth: 0
           ref: ${{ github.event.pull_request.head.sha || inputs.expected_sha || github.sha }}
+          persist-credentials: false
       - name: Verify dispatched request
         if: github.event_name == 'workflow_dispatch'
         env:
@@ -84,6 +85,38 @@ jobs:
           else
             test "$GITHUB_REF" = refs/heads/main && test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           fi
+      - name: Verify trusted Changesets release dispatch
+        if: github.event_name == 'workflow_dispatch' && inputs.expected_sha != ''
+        uses: actions/github-script@v9
+        env:
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
+        with:
+          script: |
+            const botId = 41898282;
+            const branch = "chore/changesets-release";
+            if (context.payload.sender?.id !== botId || context.ref !== "refs/heads/" + branch) {
+              throw new Error("Expected a GitHub Actions release dispatch");
+            }
+            const { data: pulls } = await github.rest.pulls.list({
+              ...context.repo, state: "open", base: "main", head: context.repo.owner + ":" + branch
+            });
+            if (pulls.length !== 1 || pulls[0].user?.id !== botId ||
+                pulls[0].head.repo?.full_name !== context.payload.repository.full_name ||
+                pulls[0].head.sha !== process.env.EXPECTED_SHA) {
+              throw new Error("Expected one bot-created release PR at the exact dispatched commit");
+            }
+      - uses: oven-sh/setup-bun@v2
+        if: github.event_name == 'pull_request'
+        with:
+          bun-version-file: package.json
+      - name: Check PR release intent
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          bun install --frozen-lockfile --ignore-scripts
+          bun scripts/release/changesets/intent.ts --range "$BASE_SHA" "$HEAD_SHA"
       - uses: dorny/paths-filter@v4
         if: github.event_name != 'workflow_dispatch'
         id: filter
