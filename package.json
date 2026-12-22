@@ -44,6 +44,10 @@
   },
   "description": "Zero-trust MCP file writes, native code intelligence, graph retrieval, hooks, and agent skills",
   "devDependencies": {
+    "@changesets/changelog-github": "~2.0.1",
+    "@changesets/cli": "~3.2.0",
+    "@changesets/get-release-plan": "~5.0.3",
+    "@changesets/types": "~7.1.0",
     "@huggingface/transformers": "~4.3.2",
     "@lancedb/lancedb": "~0.42.1",
     "@modelcontextprotocol/client": "~2.5.0",
@@ -105,6 +109,7 @@
   "scripts": {
     "audit:deps": "bun audit && bun audit --cwd website",
     "build": "bun run scripts/build/build.ts",
+    "changeset": "bun node_modules/@changesets/cli/bin.js",
     "dev": "bun run --watch src/index.ts",
     "dev:http": "bun run --watch src/http/entry.ts",
     "evals:check": "bun run templates/skills/ast-mcp/evals/validate.ts",
