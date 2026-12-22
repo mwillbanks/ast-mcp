@@ -61,42 +61,6 @@ export function previousStable(
   return candidates[0];
 }
 
-export function selectCandidate(
-  release: CandidateRelease,
-  head: string,
-  recovery: boolean,
-  tagCommit?: string,
-): string {
-  releaseVersion(release.tag_name);
-  if (
-    !Number.isSafeInteger(release.id) ||
-    release.id <= 0 ||
-    release.prerelease ||
-    head.length !== 40 ||
-    !shaPattern.test(head)
-  )
-    throw new Error("Invalid release candidate");
-  if (
-    release.target_commitish.length !== 40 ||
-    !shaPattern.test(release.target_commitish)
-  )
-    throw new Error("Release target must be an immutable commit");
-  if (release.draft) {
-    if (legacyRelease(release.tag_name))
-      throw new Error("Legacy draft releases require a new version");
-    if (!recovery && release.target_commitish !== head)
-      throw new Error("Draft release belongs to another commit");
-    if (tagCommit && tagCommit !== head)
-      throw new Error("Draft tag already points to another commit");
-    return recovery ? head : release.target_commitish;
-  }
-  if (!tagCommit || release.target_commitish !== tagCommit)
-    throw new Error("Published release target and tag differ");
-  if (!recovery && tagCommit !== head)
-    throw new Error("Published release belongs to another commit");
-  return tagCommit;
-}
-
 export type CandidateIo = {
   executable: string;
   env: Record<string, string | undefined>;
@@ -112,7 +76,6 @@ export type CandidateIo = {
   ) => Promise<{ code: number; output: string; error: string }>;
   file: (filename: string) => {
     text: () => Promise<string>;
-    json: () => Promise<unknown>;
     stream: () => ReadableStream<Uint8Array>;
   };
   append: (filename: string, content: string) => Promise<unknown>;
@@ -231,72 +194,7 @@ export async function candidateCommand(
     await output({ release_id: String(release.id) });
   }
 
-  async function resolveCandidate(): Promise<void> {
-    if (io.env.GITHUB_REF !== "refs/heads/main")
-      throw new Error("Releases require main");
-    const head = io.env.GITHUB_SHA ?? "";
-    if (head.length !== 40 || !shaPattern.test(head))
-      throw new Error("Invalid event commit");
-    const recovery = io.env.RECOVERY_TAG ?? "";
-    const created = io.env.CREATED_TAG ?? "";
-    const tag =
-      recovery ||
-      created ||
-      "ast-mcp-v" +
-        ((await io.file("package.json").json()) as { version: string }).version;
-    releaseVersion(tag);
-    const knownReleases = await releases();
-    const pendingDraft = knownReleases.some(
-      (item) =>
-        item.draft &&
-        !item.prerelease &&
-        tagPattern.test(item.tag_name) &&
-        !legacyRelease(item.tag_name),
-    );
-    const release = knownReleases.find((item) => item.tag_name === tag);
-    if (!release) {
-      if (recovery || created || io.env.RELEASE_OUTCOME === "failure")
-        throw new Error("Release candidate is missing");
-      await output({
-        release_created: "false",
-        pending_draft: String(pendingDraft),
-      });
-      return;
-    }
-    if (!recovery && !created && release.target_commitish !== head) {
-      if (io.env.RELEASE_OUTCOME === "failure")
-        throw new Error("Release Please failed without a matching release");
-      await output({
-        release_created: "false",
-        pending_draft: String(pendingDraft),
-      });
-      return;
-    }
-    const commit = selectCandidate(
-      release,
-      head,
-      Boolean(recovery),
-      await tagCommit(tag),
-    );
-    await command(["git", "merge-base", "--is-ancestor", commit, head]);
-    const manifest = JSON.parse(
-      await command(["git", "show", commit + ":package.json"]),
-    ) as { version: string };
-    if (manifest.version !== releaseVersion(tag))
-      throw new Error("Candidate version does not match the release");
-    await output({
-      release_created: "true",
-      pending_draft: String(pendingDraft),
-      tag_name: tag,
-      candidate_sha: commit,
-      release_id: String(release.id),
-      draft: String(release.draft),
-      legacy: String(legacyRelease(tag)),
-      published_recovery: String(!release.draft && !legacyRelease(tag)),
-    });
-  }
-
-  async function identity(localDraft = false): Promise<{
+  async function identity(): Promise<{
     release: CandidateRelease;
     tag: string;
     sha: string;
@@ -312,31 +210,6 @@ export async function candidateCommand(
       id !== id.trim()
     )
       throw new Error("Invalid candidate identity");
-    if (localDraft) {
-      if (legacyRelease(tag))
-        throw new Error("Legacy draft releases require a new version");
-      if (
-        !Number.isSafeInteger(Number(id)) ||
-        io.env.GITHUB_REF !== "refs/heads/main" ||
-        io.env.GITHUB_SHA !== sha ||
-        (await command(["git", "rev-parse", "HEAD"])) !== sha
-      )
-        throw new Error(
-          "Draft benchmark must match the qualified event commit",
-        );
-      return {
-        release: {
-          id: Number(id),
-          tag_name: tag,
-          target_commitish: sha,
-          draft: true,
-          prerelease: false,
-          assets: [],
-        },
-        tag,
-        sha,
-      };
-    }
     const release = await api<CandidateRelease>(
       "repos/" + repository() + "/releases/" + id,
     );
@@ -353,12 +226,8 @@ export async function candidateCommand(
       (release.target_commitish !== sha || (await tagCommit(tag)) !== sha)
     )
       throw new Error("Published release identity changed");
-    if (
-      release.draft &&
-      release.target_commitish !== sha &&
-      io.env.RECOVERY_TAG !== tag
-    )
-      throw new Error("Draft target changed without explicit recovery");
+    if (release.draft && release.target_commitish !== sha)
+      throw new Error("Draft target changed");
     return { release, tag, sha };
   }
 
@@ -437,39 +306,19 @@ export async function candidateCommand(
   }
 
   async function benchmark(matrix: string, directory: string): Promise<void> {
-    if (io.env.RELEASE_CONTEXT !== undefined) {
-      const context = parseReleaseContext(io.env.RELEASE_CONTEXT);
-      if (
-        (await command(["git", "rev-parse", "HEAD"])).trim() !==
-        context.sourceSha
-      )
-        throw new Error("Benchmark checkout mismatch");
-      await command(["mkdir", "-p", directory]);
-      return measure(
-        matrix,
-        directory,
-        "ast-mcp-v" + context.version,
-        context.sourceSha,
-        context.channel === "canary",
-      );
-    }
-    const draft = io.env.RELEASE_DRAFT;
-    if (draft !== "true" && draft !== "false")
-      throw new Error("Missing or invalid resolved release draft status");
-    const { release, tag, sha } = await identity(draft === "true");
-    if (draft === "false" && release.draft)
-      throw new Error(
-        "Published benchmark recovery requires a published release",
-      );
+    const context = parseReleaseContext(io.env.RELEASE_CONTEXT ?? "");
+    if (
+      (await command(["git", "rev-parse", "HEAD"])).trim() !== context.sourceSha
+    )
+      throw new Error("Benchmark checkout mismatch");
     await command(["mkdir", "-p", directory]);
-    const report = path.join(directory, "release-benchmarks.json");
-    if (!release.draft) {
-      if (legacyRelease(tag)) return;
-      await download(release, "release-benchmarks.json", report);
-      await benchmarkTool(["verify", report, tag, sha]);
-      return;
-    }
-    return measure(matrix, directory, tag, sha, false);
+    return measure(
+      matrix,
+      directory,
+      "ast-mcp-v" + context.version,
+      context.sourceSha,
+      context.channel === "canary",
+    );
   }
 
   async function measure(
@@ -751,7 +600,7 @@ export async function candidateCommand(
       if (assets.length !== 1 || assets[0]!.digest !== digest)
         throw new Error("Qualified release asset digest mismatch: " + name);
     }
-    if (io.env.RELEASE_CONTEXT && release.assets.length !== qualified.size)
+    if (release.assets.length !== qualified.size)
       throw new Error("Unexpected stable release assets");
     if (!release.draft) {
       if (release.body !== body)
@@ -790,34 +639,6 @@ export async function candidateCommand(
     );
   }
 
-  async function restore(directory: string, matrix: boolean): Promise<void> {
-    const { release, tag, sha } = await identity();
-    if (release.draft || legacyRelease(tag))
-      throw new Error("Only managed published releases can reuse artifacts");
-    await command(["mkdir", "-p", directory]);
-    const report = path.join(directory, "release-benchmarks.json");
-    await download(release, "release-benchmarks.json", report);
-    await benchmarkTool(["verify", report, tag, sha]);
-    const entries = matrix
-      ? targets.map((target) => ({
-          directory: path.join(directory, "standalone-bun-" + target),
-          archives: [
-            "ast-mcp-" + target + ".tar.gz",
-            "ast-mcp-npm-" + target + ".tgz",
-          ],
-        }))
-      : [{ directory, archives: ["ast-mcp.tgz"] }];
-    for (const entry of entries) {
-      await command(["mkdir", "-p", entry.directory]);
-      for (const name of entry.archives) {
-        const filename = path.join(entry.directory, name);
-        await download(release, name, filename);
-        await download(release, name + ".sha256", filename + ".sha256");
-        await verifyLocalArchive(filename, name.endsWith(".tar.gz"));
-      }
-    }
-  }
-
   const [action, first, second, third, ...extra] = args;
   if (extra.length || (third && action !== "attach" && action !== "promote"))
     throw new Error("Unexpected release candidate arguments");
@@ -825,9 +646,6 @@ export async function candidateCommand(
     case "draft":
       if (first || second) throw new Error("draft accepts no arguments");
       return stableDraft();
-    case "resolve":
-      if (first || second) throw new Error("resolve accepts no arguments");
-      return resolveCandidate();
     case "benchmark":
       if (!first || !second)
         throw new Error("benchmark requires matrix and report directory");
@@ -840,10 +658,6 @@ export async function candidateCommand(
       if (!first || !second || !third)
         throw new Error("promote requires matrix and report and root package");
       return promote(first, second, third);
-    case "restore-root":
-    case "restore-matrix":
-      if (!first || second) throw new Error("restore requires directory");
-      return restore(first, action === "restore-matrix");
     case "notes":
       if (!first || second) throw new Error("notes requires report");
       return publishNotes(first);

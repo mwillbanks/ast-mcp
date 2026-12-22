@@ -686,7 +686,7 @@ describe("release workflow contracts", () => {
       },
     });
     const changes = job(ci, "changes");
-    for (const cohort of ["package", "release", "templates", "website"])
+    for (const cohort of ["package", "templates", "website"])
       expect(changes.outputs?.[cohort]).toContain(
         "github.event_name == 'workflow_dispatch' && 'true'",
       );
@@ -1261,34 +1261,33 @@ describe("release workflow contracts", () => {
     }
   });
 });
-test("Release Please preserves identity with professional copy", async () => {
-  const config = await Bun.file(
-    new URL("../../release-please-config.json", import.meta.url),
-  ).json();
-  const root = config.packages["."];
-  expect(root["release-type"]).toBe("node");
-  expect(root["pull-request-title-pattern"]).toBe(
-    "chore: release ast-mcp ${version}",
-  );
-  expect(root["pull-request-header"]).toBe("🚀 Release candidate");
-  expect(root["pull-request-footer"]).toContain("📦");
-  expect(JSON.stringify(root)).not.toMatch(/beep|boop/i);
-  expect(
-    root["changelog-sections"].map((s: { type: string }) => s.type),
-  ).toEqual([
-    "feat",
-    "fix",
-    "perf",
-    "refactor",
-    "build",
-    "chore",
-    "ci",
-    "docs",
-    "test",
-  ]);
-  expect(
-    await Bun.file(
-      new URL("../../.release-please-manifest.json", import.meta.url),
-    ).json(),
-  ).toHaveProperty(["."]);
+test("only the shared release workflow publishes packages and no former integration remains", async () => {
+  const root = join(import.meta.dir, "../..");
+  for (const name of [
+    "release-please-config.json",
+    ".release-please-manifest.json",
+  ])
+    expect(await Bun.file(join(root, name)).exists()).toBe(false);
+  expect(job(ci, "changes").outputs).not.toHaveProperty("release");
+  const publishers: string[] = [];
+  for (const pattern of [
+    "package.json",
+    "bun.lock",
+    ".github/workflows/*.{yml,yaml}",
+    ".github/actions/**/action.{yml,yaml}",
+    "scripts/release/**/*.ts",
+  ]) {
+    for (const file of new Bun.Glob(pattern).scanSync({ cwd: root })) {
+      const source = await Bun.file(join(root, file)).text();
+      expect(source, file).not.toMatch(
+        /release[-_ ]?please|recovery_tag|\[skip release\]/i,
+      );
+      if (!file.startsWith(".github")) continue;
+      for (const match of source.matchAll(
+        /publish-npm\.ts|\b(?:npm|bun|changeset)\s+publish\b/g,
+      ))
+        publishers.push(file.replaceAll("\\", "/") + ":" + match[0]);
+    }
+  }
+  expect(publishers).toEqual([".github/workflows/release.yml:publish-npm.ts"]);
 });

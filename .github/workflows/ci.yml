@@ -61,7 +61,6 @@ jobs:
       actions: read
     outputs:
       package: ${{ github.event_name == 'workflow_dispatch' && 'true' || steps.selection.outputs.package }}
-      release: ${{ github.event_name == 'workflow_dispatch' && 'true' || steps.filter.outputs.release }}
       templates: ${{ github.event_name == 'workflow_dispatch' && 'true' || steps.filter.outputs.templates }}
       website: ${{ github.event_name == 'workflow_dispatch' && 'true' || steps.selection.outputs.website == 'true' && 'true' || steps.filter.outputs.website }}
       full: ${{ steps.selection.outputs.full }}
@@ -171,18 +170,7 @@ jobs:
               - '.github/workflows/ci.yml'
               - '.github/workflows/release.yml'
               - '.github/workflows/package-consumers.yml'
-            release:
-              - 'bun.lock'
-              - 'bunfig.toml'
-              - 'release-please-config.json'
-              - '.release-please-manifest.json'
-              - '.github/workflows/release.yml'
               - '.github/actions/checkout-release-candidate/action.yml'
-              - 'bin/**'
-              - 'package.json'
-              - 'scripts/**'
-              - 'src/**'
-              - 'templates/**'
             templates:
               - 'templates/**'
             website:

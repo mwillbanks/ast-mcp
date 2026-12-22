@@ -17,12 +17,6 @@ on:
       package_artifact_name:
         description: Exact main npm package artifact from the release build
         type: string
-      recovery_tag:
-        description: Reuse exact qualified archives from a managed published release
-        type: string
-      recovery_release_id:
-        description: Immutable GitHub release identifier for recovery
-        type: string
       registry_version:
         description: Verify this published version instead of building candidate archives
         type: string
@@ -44,7 +38,7 @@ permissions:
 
 jobs:
   compile:
-    if: inputs.registry_version == '' && inputs.recovery_tag == ''
+    if: inputs.registry_version == ''
     strategy: &native-targets
       fail-fast: false
       matrix:
@@ -125,7 +119,7 @@ jobs:
 
   build:
     needs: compile
-    if: ${{ !cancelled() && inputs.registry_version == '' && (needs.compile.result == 'success' || inputs.recovery_tag != '') }}
+    if: ${{ !cancelled() && inputs.registry_version == '' && needs.compile.result == 'success' }}
     runs-on: macos-15
     timeout-minutes: 30
     steps:
@@ -154,14 +148,12 @@ jobs:
           RELEASE_CONTEXT: ${{ inputs.release_context }}
         run: bun scripts/release/context.ts apply
       - run: bun ci --ignore-scripts
-        if: inputs.recovery_tag == ''
       - uses: actions/download-artifact@v8
-        if: inputs.recovery_tag == ''
         with:
           pattern: ${{ inputs.artifact_prefix }}standalone-bun-*
           path: ${{ runner.temp }}
       - name: Normalize the channel-specific artifact directories
-        if: inputs.recovery_tag == '' && inputs.artifact_prefix != ''
+        if: inputs.artifact_prefix != ''
         shell: bash
         env:
           PREFIX: ${{ inputs.artifact_prefix }}
@@ -171,16 +163,8 @@ jobs:
           for archive in "${PREFIX}"standalone-bun-*; do
             mv "$archive" "${archive#"$PREFIX"}"
           done
-      - name: Restore exact published standalone and npm archives
-        if: inputs.recovery_tag != ''
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ inputs.recovery_tag }}
-          CANDIDATE_SHA: ${{ inputs.ref }}
-          RELEASE_ID: ${{ inputs.recovery_release_id }}
-        run: bun scripts/release/release-candidate.ts restore-matrix "$RUNNER_TEMP"
       - name: Pack the checksummed native archives
-        if: inputs.recovery_tag == '' && (github.event_name == 'pull_request' || inputs.native_npm)
+        if: github.event_name == 'pull_request' || inputs.native_npm
         shell: bash
         run: |
           set -euo pipefail

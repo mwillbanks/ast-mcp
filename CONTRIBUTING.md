@@ -108,7 +108,7 @@ An SSH service may not inherit Bun's Actions PATH. The recipe resolves Bun from 
 - Update canonical MCP skill resources, evaluation fixtures, and documentation when a public contract changes.
 - Use Conventional Commits for commit messages. Changesets determines the release version.
 - Run `bun run changeset` and add a new file for the root package. Use one user-facing summary paragraph and an optional `## Details` section. Update the relevant user guide.
-- Run `bun run changeset --empty` for changes without release impact. Existing, renamed, or deleted changesets do not satisfy the requirement.
+- Run `bun run changeset --empty` for changes without release impact. Add at least one new changeset and increase the total count against the merge base. Editing or replacing an existing file does not count.
 - The commit hook checks staged changeset structure. The push hook and PR CI require a new changeset against the merge base. Only the bot-created release PR can qualify through a trusted exact-head CI dispatch instead.
 - Do not commit generated `dist/`, `website/.output/`, or dependency directories.
 
@@ -118,10 +118,10 @@ CI acceptance reports the expected and actual gate result, affected matrix jobs,
 
 The capacity recovery workflow runs trusted default-branch code after CI completes. It retries failed jobs only when GitHub confirms hosted runner assignment failed and no independent job failed. It permits three retries after the initial attempt; manual attempts also consume this budget. Test failures and ordinary cancellations require investigation. Each recovery decision appears in the recovery workflow summary. The workflow becomes active after it reaches the default branch.
 
-To merge without starting release automation, include `[skip release]` in the resulting main commit message. This marker suppresses the release job while preserving all CI qualification. Explicit release recovery dispatches remain available.
-
 ## Releases
 
-Releases are automated from `main`. A release-please Manifest plugin (`scripts/release/create-release-pr.ts`) generates the release pull request from the latest `main` when release automation runs on a push to `main`, stamping the authored changelog and documentation with the proposed version, creating the versioned release-notes page, and resetting the draft to a skeleton during generation. Because stamps live in the generated commit instead of follow-up commits on the candidate branch, later merges to `main` never conflict with the candidate. The dispatch job then validates the exact PR head and dispatches CI for it. Invalid inputs and formatting failures stop dispatch. If the branch moves after the dispatch job reads the head, CI rejects the mismatched `expected_sha` instead of testing the wrong commit.
+Every accepted commit on the first-parent history of `main` qualifies for a canary, including documentation and empty changesets. Commit messages do not opt out. Canary builds use a temporary Changesets snapshot and leave pending notes intact.
 
-Merging the release pull request builds the main npm tarball and six native tarballs. The workflow qualifies those artifacts on the supported targets and verifies their checksums. It publishes the platform packages before the main npm package and uses the versioned MDX page to generate GitHub release notes. See [CI and first npm publication](docs/ci.md#first-npm-publication-of-the-platform-packages) for the bootstrap and recovery procedure.
+Follow the [release authoring guide](.changeset/README.md). Do not edit generated release pages or the changelog. The website build previews pending notes. When a bump is pending, a verified canary refreshes the bot's `chore/changesets-release` PR. Review the generated version, changelog, stamped guides and versioned release page. Wait for CI on that exact head. Do not edit the branch manually.
+
+Merge the reviewed PR by squash or merge commit. CI verifies the base and merge canaries and regenerates the proposed tree before rebuilding for stable. See [release operations](docs/ci.md#release-operations) for setup, evidence and recovery.

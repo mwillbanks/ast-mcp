@@ -70,6 +70,8 @@ The hooks nudge common direct editor and manual mutation attempts toward ast-mcp
 npm install --save-dev @mwillbanks/ast-mcp
 ```
 
+Available since NEXT_RELEASE, install a canary with `npm install --save-dev @mwillbanks/ast-mcp@canary`. To pin a build, replace `SHA` in `npm install --save-dev --save-exact @mwillbanks/ast-mcp@0.0.0-canary-gSHA` with the full lowercase 40-character main commit ID. Use `@latest` to return to stable.
+
 ```bash
 ./node_modules/.bin/ast-mcp install \
   --scope local \

@@ -48,7 +48,7 @@ If that head already passed a full PR run, use that result instead of manually d
 Otherwise dispatch CI from a same-repository branch or tag that points exactly to the frozen commit, with matching `expected_sha`.
 A fork-only head requires a reviewed same-repository ref before dispatch.
 Main package pushes, explicit dispatches, and release qualification retain the full matrix.
-The release workflow dispatches validation after it stamps the authored changelog and docs.
+The Changesets bot dispatches validation for the exact generated release PR head.
 
 Selected paths travel through JSON environment values and validated argument arrays.
 They are never interpolated into shell commands.
@@ -59,22 +59,29 @@ A failed or missing gate writes a failure summary and cannot report completed qu
 Review workflow and selector changes before trusting their results.
 The full summary assumes that reviewed workflow definition; a PR can edit both its selector and acceptance workflow.
 This workflow does not provide an independent governance boundary against changes to that definition.
-Tokens remain read-only; validation does not use privileged `pull_request_target` execution.
+PR validation tokens remain read-only; validation does not use privileged `pull_request_target` execution.
 
 ## Release benchmark gate
 
-Release Please opens a draft for each candidate. Package and standalone qualification check out the exact candidate commit. A dedicated Ubuntu 24.04 x64 job benchmarks the qualified Linux binary before GitHub and npm publication.
+Both channels qualify packages and standalone executables from the exact source commit. A dedicated Ubuntu 24.04 x64 job benchmarks the qualified Linux binary before GitHub and npm publication.
 
 The first hosted run creates the baseline. Later jobs rerun the preceding stable release on the same runner. Five interleaved rounds measure two samples per client for read, guarded-write, and indexed workflows. Each round uses one, four, and sixteen clients across shared and mixed checkouts.
 
 A regression must exceed both 15% and the absolute floor for its metric. The floors are 25 ms for connection or workflow p95, 16 MiB for peak summed process-tree RSS, and one workflow per second for throughput. Invalid measurements or retained processes also block publication. The Actions summary records failed comparisons. Each published release stores its report in `release-benchmarks.json`, which supplies the tables and charts for both release pages.
 
-Rerun a failed workflow to benchmark the same commit. After merging a fix, dispatch CI on main with the draft tag in `recovery_tag`. CI qualifies and benchmarks the new commit for that version. A published release uses its attached benchmark report and qualified archives for recovery. Local macOS backfills describe the historical releases and use separate measurements.
+## Release operations
 
-## First npm publication of the platform packages
+Configure npm trusted publishing on the root and six platform packages for `mwillbanks/ast-mcp`, caller workflow `ci.yml`. Both channels use the same OIDC publisher in `release.yml`. Do not add npm tokens or personal access tokens.
 
-Use the `standalone-release-matrix` artifact from the qualified release run. It contains one `ast-mcp-npm-<target>.tgz` and checksum per target. Verify all six checksums and confirm the package versions match the tag.
+Enable **Allow GitHub Actions to create and approve pull requests** in repository Actions settings. Keep PR review requirements. Allow the workflow token to dispatch Actions, update PRs, create releases and write the automation refs. Permit leased updates on `chore/changesets-release`. Protect `main` and restrict the three `automation/` branches below to trusted automation.
 
-The npm scope owner completes each first publish with their authenticated npm session and account verification. Publish the exact artifact with `npm publish <tarball> --ignore-scripts --access public`. Keep registry credentials out of GitHub. Configure each package's trusted publisher for `mwillbanks/ast-mcp` and the caller workflow `ci.yml`, matching the main package. Configure it during the two days before its first automated publish so it can [validate before it expires](https://docs.npmjs.com/trusted-publishers/#trusted-publisher-configuration-expiry).
+Every accepted main push runs canary qualification. The reconciler scans first-parent gaps on pushes and twice hourly, including skipped workflow events. It tracks accepted requests on `automation/canary-cursor`, not successful publication. Failed requests need operator recovery. The publisher reserves `automation/canary-watermark` before submission. Older builds use a SHA-specific tag rather than rolling back `canary`.
 
-Rerun the failed jobs in the same release run to reuse the qualified artifacts. The release job verifies existing platform versions against their local tarballs before it publishes the main package. A digest mismatch needs investigation before any further publication.
+Both channels verify the six platform packages before the root. Only a verified release PR merge can advance `latest`. Stable rebuilds from the approved merge, verifies registry consumers and then attaches archives, checksums and benchmark evidence to the GitHub release. Publication dispatches the documentation refresh.
+
+### Evidence and recovery
+
+- Check `automation/release-evidence` at `<channel>/<sourceSha>.json`. Retain that branch and the corresponding Actions runs and jobs. Receipts bind source, workflow, seven package integrities and the benchmark digest to a successful verification job. Missing job proof blocks reuse.
+- For interrupted publication, select **Re-run failed jobs** on the original CI run. Reuse its exact artifacts. Intermediate native builds expire after one day, assembled packages after seven days and benchmark artifacts after 30 days. Do not overwrite registry versions, retarget drafts or substitute a new measurement for a recorded digest.
+- For a missing run, dispatch **CI** on `main`. Set only `canary_sha` to the full first-parent commit ID, or only `stable_sha` to the original approved release merge ID. Do not use the current tip as a substitute. Historical dispatches must pass the same proof checks. Investigate missing evidence or conflicting bytes before proceeding.
+- For a failed documentation refresh after publication, rerun the failed documentation job. Historical macOS backfills remain separate from hosted measurements.
