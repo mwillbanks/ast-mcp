@@ -20,6 +20,12 @@ local bunTest = new Step {
     check = "sh -c 'if [ -n \"$HK_FROM_REF\" ]; then \(bunTestEnv) bun test --changed=\"$HK_FROM_REF\" --dots --bail --max-concurrency=1 --timeout=30000; else \(bunTestEnv) bun test --dots --bail --max-concurrency=1 --timeout=30000; fi'"
 }
 
+local bunLint = new Step {
+  glob = List("**/*.js", "**/*.mjs", "**/*.cjs", "**/*.jsx", "**/*.ts", "**/*.mts", "**/*.cts", "**/*.tsx")
+  exclude = List("**/node_modules/**", "dist/**", "website/.output/**")
+  check = "bun lint --no-script --report-unused-disable-directives -- {{files}}"
+}
+
 local preCommitBase = new Mapping<String, Step> {
   ["bun-fmt"] = (Builtins.bun_fmt) {
     glob = List("**/*.js", "**/*.mjs", "**/*.cjs", "**/*.ts", "**/*.mts", "**/*.cts", "**/*.jsx", "**/*.tsx", "**/*.mdx", "**/*.vue", "**/*.svelte", "**/*.json", "**/*.jsonc", "**/*.json5", "**/*.yaml", "**/*.yml", "**/*.toml", "**/*.md", "**/*.markdown", "**/*.html", "**/*.htm", "**/*.css", "**/*.scss", "**/*.less", "**/*.graphql", "**/*.gql", "**/*.handlebars", "**/*.hbs")
@@ -42,10 +48,12 @@ local preCommitBase = new Mapping<String, Step> {
 
 local preCommit = new Mapping<String, Step> {
   ...preCommitBase
+  ["bun-lint"] = bunLint
   ["bun-test"] = bunTestChanged
 }
 
 local prePush = new Mapping<String, Step> {
+  ["bun-lint"] = bunLint
   ["check-merge-conflict"] = Builtins.check_merge_conflict
   ["fallow"] = new Step {
     glob = List("**/*.ts", "**/*.tsx", "**/*.js", "**/*.jsx", "package.json", "fallow.toml")

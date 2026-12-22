@@ -62,7 +62,7 @@ bun pm pack --dry-run
 
 `hk` is pinned in `mise.toml` and owns hooks and lint/check steps (format, typecheck, tests, Vale prose, fallow, skill checks). Pre-commit and PR checks run on changed files (`bun test --changed=<base>` and `fallow audit --changed-since=<base>` use the same base ref). Main/release runs the full suite.
 
-The repository's `bun run format` command runs `bun fmt`; `bun run format:check` runs `bun fmt --check`. Use `bun check --no-script` to invoke Bun's native checker without the repository's aggregate `check` script. General Oxlint diagnostics beyond these gates are no longer enabled.
+The repository's `bun run format` command runs `bun fmt`; `bun run format:check` runs `bun fmt --check`. Use `bun check --no-script` to invoke Bun's native checker without the repository's aggregate `check` script. Run `bun lint --no-script` for native JavaScript and TypeScript lint checks. The `hk` lint step uses the files selected by the hook, including website sources. The website lint script checks formatting, types, and native lint.
 
 Keep external GitHub Actions on `@vN` tags; full-SHA pins and NVIDIA's documented `@stable` SkillEvaluator entry points are the reviewed exceptions. Before merging an Action security update, verify that its major tag includes the fix.
 

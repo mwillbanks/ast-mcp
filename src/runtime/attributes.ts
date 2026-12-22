@@ -279,6 +279,7 @@ async function applyGuardedChattr(
     try {
       await closeSnapshotHandles(owned);
     } catch (cleanupError) {
+      // eslint-disable-next-line no-unsafe-finally -- Preserve the operation and handle cleanup failures together.
       throw Object.assign(
         new AggregateError(
           [...errors, cleanupError],

@@ -13,7 +13,7 @@
     "dev": "bun run --preload ./scripts/mdx-preload.ts scripts/dev.ts",
     "format": "bun fmt .",
     "format:check": "bun fmt --check .",
-    "lint": "bun run format:check && bun run typecheck",
+    "lint": "bun run format:check && bun run typecheck && bun lint --no-script --report-unused-disable-directives",
     "preview": "bun run scripts/preview.ts",
     "prepare": "bun run scripts/generate.ts",
     "test": "bun test --bail tests",

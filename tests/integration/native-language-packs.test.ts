@@ -91,7 +91,9 @@ async function withPackFixture<T>(
       await Promise.all([...packs].map(makeFixturePackRemovable));
       await rm(root, { recursive: true, force: true });
     } catch (cleanupError) {
+      // eslint-disable-next-line no-unsafe-finally -- Propagate cleanup failure when the fixture passed.
       if (fixtureFailure === undefined) throw cleanupError;
+      // eslint-disable-next-line no-unsafe-finally -- Preserve both fixture and cleanup failures.
       throw new AggregateError(
         [fixtureFailure, cleanupError],
         "Pack fixture and cleanup both failed",

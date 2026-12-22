@@ -252,6 +252,7 @@ async function commit(
       }
     }
     if (failures.length > primaryFailures.length)
+      // eslint-disable-next-line no-unsafe-finally -- Report incomplete cleanup with the original error and affected paths.
       throw Object.assign(
         new AggregateError(
           failures,
@@ -1149,6 +1150,7 @@ async function preflightFileWrite(
     try {
       await removeCreatedDirectories(createdDirectories);
     } catch (cleanupError) {
+      // eslint-disable-next-line no-unsafe-finally -- Preserve preflight and cleanup failures together with affected paths.
       throw Object.assign(
         new AggregateError(
           [primaryFailure, cleanupError],

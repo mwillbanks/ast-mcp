@@ -403,8 +403,10 @@ policies = { read = "allow", write = "allow", delete = "allow" }
     } catch (error) {
       failures.push(error);
     }
+    // eslint-disable-next-line no-unsafe-finally -- Propagate the sole failure after cleanup.
     if (failures.length === 1) throw failures[0];
     if (failures.length > 1)
+      // eslint-disable-next-line no-unsafe-finally -- Preserve both qualification and cleanup failures.
       throw new AggregateError(failures, `${name} qualification failed`);
   }
 }

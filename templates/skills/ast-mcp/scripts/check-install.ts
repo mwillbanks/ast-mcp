@@ -386,6 +386,7 @@ async function expectedWorkspaceAnchor(root: string, timeoutMs: number) {
   } finally {
     const termination = await terminateMcpProcess(child, true);
     if (!termination.exited)
+      // eslint-disable-next-line no-unsafe-finally -- Fail the smoke check if the owned process cannot be reaped.
       throw workspaceSelectionFailure(
         "canonicalRootAnchor",
         "repository inspection did not terminate",

@@ -706,6 +706,7 @@ async function restoreMutationRecord(
             }
           }
           if (failures.length > restorationErrors.length)
+            // eslint-disable-next-line no-unsafe-finally -- Report cleanup failures together with any restoration failures.
             throw new AggregateError(
               failures,
               "Mutation recovery temporary cleanup failed",

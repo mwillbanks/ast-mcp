@@ -374,6 +374,7 @@ export async function reconcileSkillExport(
     try {
       handle.release();
     } catch (error) {
+      // eslint-disable-next-line no-unsafe-finally -- Report release failure only when it cannot mask a primary failure.
       if (!failed) throw error;
     }
   }
