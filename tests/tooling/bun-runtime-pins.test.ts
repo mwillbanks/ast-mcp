@@ -16,11 +16,20 @@ test("active Bun pins follow the root package manager", async () => {
     expect(pkg.devDependencies["@types/bun"]).toBe(`~${version}`);
   }
 
-  expect(await repositoryText("docker/linux-coverage.Dockerfile")).toContain(
-    `oven/bun:${version}@sha256:`,
+  const linuxContainer = await repositoryText(
+    "docker/linux-coverage.Dockerfile",
   );
-  expect(await repositoryText("docker/windows-wine-x64.Dockerfile")).toContain(
-    `ARG BUN_VERSION=${version}\n`,
+  expect(linuxContainer).toContain(`oven/bun:${version}@sha256:`);
+  expect(linuxContainer).toMatch(
+    /oven\/bun:[\d.]+@sha256:[a-f0-9]{64} AS base/m,
+  );
+  const windowsContainer = await repositoryText(
+    "docker/windows-wine-x64.Dockerfile",
+  );
+  expect(windowsContainer).toContain(`ARG BUN_VERSION=${version}\n`);
+  expect(windowsContainer).toMatch(/^ARG BUN_SHA256=[a-f0-9]{64}$/m);
+  expect(windowsContainer).toContain(
+    'echo "${BUN_SHA256}  /tmp/bun-windows-x64.zip" | sha256sum --check',
   );
   const wineScript = await repositoryText("scripts/testing/windows-local.sh");
   expect(wineScript).toContain(`wine-bun:debian13-${version}"`);
