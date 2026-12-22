@@ -11,6 +11,7 @@ import { join } from "node:path";
 
 import {
   checkReleaseIntent,
+  runIntent,
   validateChangeset,
 } from "../../scripts/release/changesets/intent.ts";
 
@@ -58,6 +59,14 @@ test("requires new intent against the merge base, but only validates staged stru
     git("add", ".");
     git("commit", "-m", "base");
     git("switch", "-c", "topic");
+    const errors: string[] = [];
+    const report = (message: string) => {
+      errors.push(message);
+    };
+    expect(runIntent(root, ["--range"], report)).toBe(1);
+    expect(errors[0]).toContain("Use --staged");
+    expect(runIntent(root, ["--range", "missing"], report)).toBe(1);
+    expect(runIntent(root, ["--staged"])).toBe(0);
     expect(() => checkReleaseIntent(root, "main")).toThrow(
       "Add a new changeset",
     );
@@ -116,6 +125,7 @@ test("requires new intent against the merge base, but only validates staged stru
     git("add", ".");
     expect(() => checkReleaseIntent(root)).not.toThrow();
     git("commit", "-m", "add explicit empty intent");
+    expect(runIntent(root, ["--range", "main", "HEAD"])).toBe(0);
     write("new.md", "invalid");
     expect(() => checkReleaseIntent(root, "main")).not.toThrow();
     write("new.md", empty);

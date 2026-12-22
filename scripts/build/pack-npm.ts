@@ -97,16 +97,17 @@ async function packageArchive(
   }
 }
 
-async function rootArchive(stage: string, destination: string) {
+async function rootArchive(
+  stage: string,
+  destination: string,
+  sourceDirectory: string,
+  bundle: typeof bundleOnnx,
+) {
   const baseArchive = path.join(stage, "fallback.tgz");
-  await execute([
-    process.execPath,
-    "pm",
-    "pack",
-    "--quiet",
-    "--filename",
-    baseArchive,
-  ]);
+  await execute(
+    [process.execPath, "pm", "pack", "--quiet", "--filename", baseArchive],
+    sourceDirectory,
+  );
   await execute(["tar", "-xzf", baseArchive, "-C", stage]);
   const manifestFile = path.join(stage, "package", "package.json");
   const manifest = await Bun.file(manifestFile).json();
@@ -121,7 +122,7 @@ async function rootArchive(stage: string, destination: string) {
       ]),
     ),
   };
-  await bundleOnnx(path.dirname(manifestFile), manifest);
+  await bundle(path.dirname(manifestFile), manifest);
   await Bun.write(manifestFile, JSON.stringify(manifest, null, 2) + "\n");
   await packageArchive(stage, destination, false);
 }
@@ -191,9 +192,12 @@ async function platformArchive(
   await packageArchive(stage, destination, true);
 }
 
-if (import.meta.main) {
-  const [mode, destination, platform, standaloneArchive, ...extra] =
-    process.argv.slice(2);
+export async function packNpm(
+  argv: string[],
+  sourceDirectory = root,
+  bundle = bundleOnnx,
+) {
+  const [mode, destination, platform, standaloneArchive, ...extra] = argv;
   assert(
     destination &&
       extra.length === 0 &&
@@ -203,7 +207,13 @@ if (import.meta.main) {
   );
   const stage = await mkdtemp(path.join(tmpdir(), "ast-mcp-npm-pack-"));
   try {
-    if (mode === "root") await rootArchive(stage, path.resolve(destination));
+    if (mode === "root")
+      await rootArchive(
+        stage,
+        path.resolve(destination),
+        sourceDirectory,
+        bundle,
+      );
     else
       await platformArchive(
         stage,
@@ -215,3 +225,5 @@ if (import.meta.main) {
     await rm(stage, { force: true, recursive: true });
   }
 }
+
+if (import.meta.main) await packNpm(process.argv.slice(2));

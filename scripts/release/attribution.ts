@@ -82,16 +82,22 @@ export async function captureAttribution(
   }
 }
 
-if (import.meta.main) {
+export async function attributionCommand(
+  root: string,
+  request: Api,
+  env: Record<string, string | undefined>,
+) {
   const snapshot = await captureAttribution(
-    process.cwd(),
-    api,
-    process.env.GITHUB_REPOSITORY!,
-    process.env.GITHUB_SHA!,
+    root,
+    request,
+    env.GITHUB_REPOSITORY!,
+    env.GITHUB_SHA!,
   );
   if (snapshot)
     await appendFile(
-      process.env.GITHUB_OUTPUT!,
+      env.GITHUB_OUTPUT!,
       "digest=" + attributionDigest(snapshot) + "\nsnapshot=" + snapshot + "\n",
     );
 }
+
+if (import.meta.main) await attributionCommand(process.cwd(), api, process.env);

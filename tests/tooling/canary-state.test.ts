@@ -4,6 +4,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import {
+  githubApi,
+  runController,
+} from "../../scripts/release/canary-controller.ts";
+import {
   mainHistory,
   publicationMode,
   reconcileCanaries,
@@ -176,4 +180,43 @@ test("the first main commit containing the reconciler bounds catch-up", async ()
   } finally {
     await removeTempDirectory(root);
   }
+});
+
+test("canary controller reserves the tip and leaves push reconciliation to CI", async () => {
+  const root = await mkdtemp(join(tmpdir(), "canary-control-"));
+  try {
+    const output = join(root, "output");
+    const writes: string[] = [];
+    const request = async (path: string, method?: string) => {
+      if (method) writes.push(path);
+      return [];
+    };
+    await runController("reserve", commits, request, {
+      SOURCE_SHA: newest,
+      GITHUB_OUTPUT: output,
+    });
+    expect(await Bun.file(output).text()).toBe("mode=rolling\n");
+    await runController("reconcile", [newest], request, {
+      GITHUB_EVENT_NAME: "push",
+    });
+    expect(writes).toEqual(["git/refs"]);
+    await expect(runController("invalid", [], request, {})).rejects.toThrow(
+      "Expected reserve",
+    );
+  } finally {
+    await removeTempDirectory(root);
+  }
+});
+
+test("GitHub transport forwards JSON and accepts empty dispatch responses", async () => {
+  const request = githubApi([
+    process.execPath,
+    "-e",
+    'if (Bun.argv.includes("--input")) console.log(await Bun.stdin.text());',
+    "--",
+  ]);
+  expect(await request("git/refs", "POST", { sha: newest })).toEqual({
+    sha: newest,
+  });
+  expect(await request("actions")).toBeNull();
 });

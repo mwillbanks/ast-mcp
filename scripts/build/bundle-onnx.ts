@@ -14,8 +14,8 @@ export async function bundleOnnx(
     scripts: Record<string, string>;
     bundleDependencies?: string[];
   },
+  source = require.resolve("onnxruntime-node/package.json"),
 ) {
-  const source = require.resolve("onnxruntime-node/package.json");
   const onnx = await Bun.file(source).json();
   assert.equal(
     onnx.version,

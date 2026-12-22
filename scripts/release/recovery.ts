@@ -50,15 +50,24 @@ export async function verifyOriginalArtifacts(
     );
 }
 
-if (import.meta.main) {
-  const action = Bun.argv[2];
+export async function runRecovery(
+  action: string | undefined,
+  receipt: string,
+  root: string,
+) {
   if (action !== "assets" && action !== "docs")
     throw new Error("Unknown recovery action");
   await verifyOriginalArtifacts(
-    JSON.parse(process.env.RECEIPT!),
-    "release-benchmarks/release-benchmarks.json",
+    JSON.parse(receipt),
+    join(root, "release-benchmarks/release-benchmarks.json"),
     action === "assets"
-      ? { root: "package-artifact/ast-mcp.tgz", matrix: "standalone-matrix" }
+      ? {
+          root: join(root, "package-artifact/ast-mcp.tgz"),
+          matrix: join(root, "standalone-matrix"),
+        }
       : undefined,
   );
 }
+
+if (import.meta.main)
+  await runRecovery(Bun.argv[2], process.env.RECEIPT!, process.cwd());

@@ -234,6 +234,9 @@ export async function buildStandalones(
   workers: readonly string[],
   build: (outdir: string) => Promise<void>,
   assets: NativeAssets,
+  compile: (
+    options: Bun.BuildConfig,
+  ) => Promise<Pick<Bun.BuildOutput, "success" | "logs">> = Bun.build,
 ): Promise<void> {
   const runtime = path.join(output, "runtime");
   await mkdir(output);
@@ -289,7 +292,7 @@ export async function buildStandalones(
       });
     }
 
-    const result = await Bun.build({
+    const result = await compile({
       compile: standaloneCompileOptions(output, assets.target),
       entrypoints: [
         path.join(stage, "ast-mcp.js"),

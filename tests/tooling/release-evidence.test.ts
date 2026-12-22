@@ -14,6 +14,7 @@ import {
   reserveEvidence,
 } from "../../scripts/release/evidence.ts";
 import {
+  runRecovery,
   standaloneDigest,
   verifyOriginalArtifacts,
 } from "../../scripts/release/recovery.ts";
@@ -262,7 +263,7 @@ test("only an absent channel and source permits fresh qualification", async () =
 
 test("stable recovery verifies original benchmark and archives even when replacement checksums match", async () => {
   const directory = await mkdtemp(join(tmpdir(), "release-recovery-"));
-  const report = join(directory, "release-benchmarks.json");
+  const report = join(directory, "release-benchmarks/release-benchmarks.json");
   const packages = { root: join(directory, "ast-mcp.tgz"), matrix: directory };
   const { receipt } = fixture(stable);
   async function archive(file: string, content: string) {
@@ -275,7 +276,13 @@ test("stable recovery verifies original benchmark and archives even when replace
     receipt.benchmarkSha256 = new Bun.CryptoHasher("sha256")
       .update("original")
       .digest("hex");
-    await verifyOriginalArtifacts(receipt, report);
+    await runRecovery("docs", JSON.stringify(receipt), directory);
+    await expect(runRecovery("unknown", "", directory)).rejects.toThrow(
+      "Unknown recovery",
+    );
+    await expect(
+      runRecovery("assets", JSON.stringify(receipt), directory),
+    ).rejects.toThrow();
     await expect(
       verifyOriginalArtifacts(receipt, report, packages),
     ).rejects.toThrow();
@@ -293,6 +300,10 @@ test("stable recovery verifies original benchmark and archives even when replace
     }
     receipt.standaloneSha256 = await standaloneDigest(directory);
     await verifyOriginalArtifacts(receipt, report, packages);
+    await Bun.write(native[0]!, "corrupt");
+    await expect(standaloneDigest(directory)).rejects.toThrow(
+      "Invalid standalone",
+    );
     await archive(native[0]!, "replacement");
     await expect(
       verifyOriginalArtifacts(receipt, report, packages),

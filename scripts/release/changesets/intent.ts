@@ -80,15 +80,21 @@ export function checkReleaseIntent(cwd: string, base?: string, head = "HEAD") {
     );
 }
 
-if (import.meta.main) {
+export function runIntent(
+  cwd: string,
+  [mode, base, head]: string[],
+  report = console.error,
+) {
   try {
-    const [mode, base, head] = process.argv.slice(2);
-    if (mode === "--staged") checkReleaseIntent(process.cwd());
-    else if (mode === "--range" && base)
-      checkReleaseIntent(process.cwd(), base, head);
+    if (mode === "--staged") checkReleaseIntent(cwd);
+    else if (mode === "--range" && base) checkReleaseIntent(cwd, base, head);
     else throw new Error("Use --staged or --range BASE [HEAD]");
+    return 0;
   } catch (error) {
-    console.error((error as Error).message);
-    process.exitCode = 1;
+    report((error as Error).message);
+    return 1;
   }
 }
+
+if (import.meta.main)
+  process.exitCode = runIntent(process.cwd(), process.argv.slice(2));
