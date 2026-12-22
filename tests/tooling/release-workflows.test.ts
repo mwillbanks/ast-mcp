@@ -671,8 +671,8 @@ describe("release workflow contracts", () => {
           required: false,
           type: "string",
         },
-        recovery_tag: {
-          description: "Draft or published release tag to qualify and publish",
+        canary_sha: {
+          description: "Recover an exact main commit as a canary",
           required: false,
           type: "string",
         },
@@ -689,7 +689,7 @@ describe("release workflow contracts", () => {
     const verification = changes.steps?.find((s) => s.env?.EXPECTED_SHA);
     expect(verification?.if).toBe("github.event_name == 'workflow_dispatch'");
     expect(verification?.env?.EXPECTED_SHA).toBe("${{ inputs.expected_sha }}");
-    expect(verification?.env?.RECOVERY_TAG).toBe("${{ inputs.recovery_tag }}");
+    expect(verification?.env?.CANARY_SHA).toBe("${{ inputs.canary_sha }}");
     expect(verification?.run).toContain("git rev-parse HEAD");
     expect(verification?.run).toContain('"$EXPECTED_SHA"');
     expect(verification?.run).toContain('"$GITHUB_REF" = refs/heads/main');
@@ -705,10 +705,12 @@ describe("release workflow contracts", () => {
       [head, head, "", "refs/heads/main", 0],
       [other, head, "", "refs/heads/main", 1],
       [other, other, "", "refs/heads/main", 1],
-      [head, "", "ast-mcp-v0.6.1", "refs/heads/main", 0],
-      [head, "", "ast-mcp-v0.6.1", "refs/heads/other", 1],
+      [head, "", head, "refs/heads/main", 0],
+      [head, "", other, "refs/heads/main", 1],
+      [head, "", "ast-mcp-v0.6.1", "refs/heads/main", 1],
+      [head, "", head, "refs/heads/other", 1],
       [head, "", "", "refs/heads/main", 1],
-      [head, head, "ast-mcp-v0.6.1", "refs/heads/main", 1],
+      [head, head, head, "refs/heads/main", 1],
     ] as const) {
       const result = await $`bash -c ${verification.run}`
         .env({
@@ -716,7 +718,7 @@ describe("release workflow contracts", () => {
           GITHUB_SHA: event,
           GITHUB_REF: ref,
           EXPECTED_SHA: expected,
-          RECOVERY_TAG: recovery,
+          CANARY_SHA: recovery,
         })
         .quiet()
         .nothrow();
@@ -805,14 +807,6 @@ describe("release workflow contracts", () => {
     );
     expect(job(ci, "release").needs).toContain("ci-acceptance");
   });
-  test("release can be suppressed on a main push without skipping qualification", () => {
-    expect(job(ci, "release").if).toContain(
-      "!contains(github.event.head_commit.message, '[skip release]')",
-    );
-    for (const name of ["package-static", "package-native", "ci-acceptance"]) {
-      expect(job(ci, name).if).not.toContain("[skip release]");
-    }
-  });
   test("capacity retry uses trusted workflow code and narrowly scoped permissions", async () => {
     const retry = await workflow("ci-capacity-retry");
     expect(retry.on).toEqual({
@@ -849,57 +843,11 @@ describe("release workflow contracts", () => {
       checks: "read",
     });
   });
-  test("release condition suppresses marked pushes and preserves recovery and qualification", () => {
-    const expression = job(ci, "release").if!.replace(
-      /needs\.([a-z]+(?:-[a-z]+)+)/g,
-      'needs["$1"]',
+  test("every accepted main push enters publication regardless of paths or skip markers", () => {
+    expect(job(ci, "release").if).toBe(
+      "${{ !cancelled() && github.ref == 'refs/heads/main' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.canary_sha != '')) && needs.ci-acceptance.result == 'success' }}",
     );
-    const evaluate = new Function(
-      "github",
-      "inputs",
-      "needs",
-      "always",
-      "contains",
-      "return (" + expression.slice(3, -2) + ");",
-    );
-    const needs: Record<string, unknown> = Object.fromEntries(
-      [
-        "package-static",
-        "package-consumers",
-        "package-coverage",
-        "package-platform-tests",
-        "package-native",
-        "ci-acceptance",
-        "website",
-      ].map((name) => [name, { result: "success" }]),
-    );
-    needs.changes = { outputs: { release: "true" } };
-    const github = {
-      ref: "refs/heads/main",
-      event_name: "push",
-      event: { head_commit: { message: "ci: improve diagnostics" } },
-    };
-    const inputs = { recovery_tag: "" };
-    const check = () =>
-      evaluate(
-        github,
-        inputs,
-        needs,
-        () => true,
-        (text: string, value: string) =>
-          text.toLowerCase().includes(value.toLowerCase()),
-      );
-    expect(check()).toBe(true);
-    github.event.head_commit.message += " [skip release]";
-    expect(check()).toBe(false);
-    github.event_name = "workflow_dispatch";
-    inputs.recovery_tag = "ast-mcp-v0.7.1";
-    expect(check()).toBe(true);
-    needs["package-native"] = { result: "failure" };
-    expect(check()).toBe(false);
-    needs["package-native"] = { result: "success" };
-    github.event_name = "pull_request";
-    expect(check()).toBe(false);
+    expect(job(release, "publish").if).toBeUndefined();
   });
   test("main runs and recoveries retain their qualification requests", () => {
     expect(ci.concurrency).toEqual({
@@ -916,7 +864,7 @@ describe("release workflow contracts", () => {
     expect(job(ci, "release").uses).toBe("./.github/workflows/release.yml");
     expect(job(ci, "release").with).toEqual({
       channel: "canary",
-      source_sha: "${{ github.sha }}",
+      source_sha: "${{ inputs.canary_sha || github.sha }}",
     });
     expect(Object.keys(release.on)).toEqual(["workflow_call"]);
     const creator = job(release, "release");

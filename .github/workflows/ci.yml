@@ -8,8 +8,8 @@ on:
         description: Exact release PR commit to validate
         required: false
         type: string
-      recovery_tag:
-        description: Draft or published release tag to qualify and publish
+      canary_sha:
+        description: Recover an exact main commit as a canary
         required: false
         type: string
   push:
@@ -77,13 +77,17 @@ jobs:
         if: github.event_name == 'workflow_dispatch'
         env:
           EXPECTED_SHA: ${{ inputs.expected_sha }}
-          RECOVERY_TAG: ${{ inputs.recovery_tag }}
+          CANARY_SHA: ${{ inputs.canary_sha }}
         run: |
-          if [[ -n "$EXPECTED_SHA" && -n "$RECOVERY_TAG" ]] || [[ -z "$EXPECTED_SHA" && -z "$RECOVERY_TAG" ]]; then exit 1; fi
+          set -euo pipefail
+          if [[ -n "$EXPECTED_SHA" && -n "$CANARY_SHA" ]] || [[ -z "$EXPECTED_SHA" && -z "$CANARY_SHA" ]]; then exit 1; fi
           if [[ -n "$EXPECTED_SHA" ]]; then
             test "$GITHUB_SHA" = "$EXPECTED_SHA" && test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
           else
-            test "$GITHUB_REF" = refs/heads/main && test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+            test "$GITHUB_REF" = refs/heads/main
+            test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+            [[ "$CANARY_SHA" =~ ^[0-9a-f]{40}$ ]]
+            git rev-list --first-parent "$GITHUB_SHA" | grep -Fx "$CANARY_SHA"
           fi
       - name: Verify trusted Changesets release dispatch
         if: github.event_name == 'workflow_dispatch' && inputs.expected_sha != ''
@@ -538,22 +542,12 @@ jobs:
 
   release:
     name: Release
-    needs:
-      [
-        changes,
-        package-static,
-        package-consumers,
-        package-coverage,
-        package-platform-tests,
-        package-native,
-        website,
-        ci-acceptance,
-      ]
-    if: ${{ always() && github.ref == 'refs/heads/main' && (github.event_name == 'push' && !contains(github.event.head_commit.message, '[skip release]') || (github.event_name == 'workflow_dispatch' && inputs.recovery_tag != '')) && needs.changes.outputs.release == 'true' && needs.ci-acceptance.result == 'success' && needs.package-static.result == 'success' && needs.package-consumers.result == 'success' && needs.package-coverage.result == 'success' && needs.package-platform-tests.result == 'success' && needs.package-native.result == 'success' && (needs.website.result == 'success' || needs.website.result == 'skipped') }}
+    needs: ci-acceptance
+    if: ${{ !cancelled() && github.ref == 'refs/heads/main' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.canary_sha != '')) && needs.ci-acceptance.result == 'success' }}
     uses: ./.github/workflows/release.yml
     with:
       channel: canary
-      source_sha: ${{ github.sha }}
+      source_sha: ${{ inputs.canary_sha || github.sha }}
     permissions:
       contents: read
       id-token: write

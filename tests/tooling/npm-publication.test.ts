@@ -3,12 +3,18 @@ import { mkdir, mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
-import { publishNpmRelease } from "../../scripts/release/npm-publication.ts";
+import { releaseContext } from "../../scripts/release/context.ts";
+import { publishNpmRelease as publish } from "../../scripts/release/npm-publication.ts";
 import { removeTempDirectory } from "../support/temp-directory.ts";
 
 const base = "@mwillbanks/ast-mcp";
 const version = "1.2.3";
-const tag = "ast-mcp-v" + version;
+const sha = "a".repeat(40);
+const tree = "d".repeat(40);
+const stable = releaseContext("stable", sha, tree, version);
+function publishNpmRelease(args: string[], io: Parameters<typeof publish>[1]) {
+  return publish(args, io, stable, new Set());
+}
 const targets = [
   "darwin-arm64",
   "linux-arm64",
@@ -23,7 +29,8 @@ afterEach(async () => {
   await Promise.all(scratch.splice(0).map(removeTempDirectory));
 });
 
-async function releaseFixture() {
+async function releaseFixture(version = stable.version) {
+  const tag = "ast-mcp-v" + version;
   const directory = await mkdtemp(path.join(tmpdir(), "ast-mcp-npm-publish-"));
   scratch.push(directory);
   const root = path.join(directory, "ast-mcp.tgz");
@@ -135,6 +142,8 @@ test("publishes exact platform archives before the main package", async () => {
       file,
       "--access",
       "public",
+      "--tag",
+      "latest",
       "--provenance",
       "--ignore-scripts",
       "--registry",
@@ -209,7 +218,7 @@ test("recognizes matching versions published concurrently despite nonzero npm ex
   expect(fixture.delays).toEqual([]);
 });
 
-test("submits every missing archive before waiting for npm scans", async () => {
+test("verifies all missing platforms before submitting root for scanning", async () => {
   const fixture = await releaseFixture();
   const [existing, early, ...later] = fixture.archives;
   fixture.visible.add(existing!.name);
@@ -220,7 +229,7 @@ test("submits every missing archive before waiting for npm scans", async () => {
     delay: async (milliseconds) => {
       await fixture.io.delay(milliseconds);
       expect(fixture.commands.map((command) => command[2])).toEqual(
-        [early!, ...later].map(({ file }) => file),
+        [early!, ...later.slice(0, -1)].map(({ file }) => file),
       );
       if (fixture.delays.length === 1) {
         fixture.visible.add(early!.name);
@@ -237,7 +246,7 @@ test("submits every missing archive before waiting for npm scans", async () => {
   expect(fixture.queries.filter((name) => name === early!.name)).toHaveLength(
     3,
   );
-  expect(fixture.queries.filter((name) => name === base)).toHaveLength(4);
+  expect(fixture.queries.filter((name) => name === base)).toHaveLength(2);
 });
 
 test("rejects a registry integrity mismatch after npm scans", async () => {
@@ -272,6 +281,96 @@ test("bounds the shared registry wait and reports only missing archives", async 
   ).rejects.toThrow(
     "npm registry has yet to expose " + missing.name + "@1.2.3",
   );
-  expect(fixture.delays).toEqual(Array.from({ length: 60 }, () => 20_000));
+  expect(fixture.delays).toEqual(Array.from({ length: 61 }, () => 20_000));
   expect(fixture.commands).toHaveLength(fixture.archives.length);
+});
+
+const snapshot = (id: string) => "0.0.0-canary-g" + id;
+const canary = releaseContext("canary", sha, tree, snapshot(sha));
+
+async function canaryFixture(
+  tags: (name: string) => Response,
+  exposeTags = true,
+) {
+  const fixture = await releaseFixture(canary.version);
+  const io = {
+    ...fixture.io,
+    fetch: async (url: string) => {
+      if (url.endsWith("/dist-tags")) {
+        const name = decodeURIComponent(url.split("/").at(-2)!);
+        expect(fixture.manifests.has(name)).toBe(true);
+        const response = tags(name);
+        const command = fixture.commands.find(
+          (command) =>
+            command[2] ===
+            fixture.archives.find((item) => item.name === name)?.file,
+        );
+        if (!command || !exposeTags) return response;
+        const initial = (await response.json()) as Record<string, unknown>;
+        return Response.json({
+          ...initial,
+          [command[command.indexOf("--tag") + 1]!]: canary.version,
+        });
+      }
+      return fixture.io.fetch(url);
+    },
+  };
+  return {
+    ...fixture,
+    run: (history: string[]) =>
+      publish(fixture.args, io, canary, new Set(history)),
+  };
+}
+
+test("rapid main merges advance canary but delayed retries cannot regress even one platform", async () => {
+  const prior = "b".repeat(40);
+  const newer = "c".repeat(40);
+  for (const advanced of [undefined, base, base + "-linux-x64"]) {
+    const fixture = await canaryFixture((name) =>
+      Response.json({
+        latest: version,
+        canary: snapshot(name === advanced ? newer : prior),
+      }),
+    );
+    await fixture.run([sha, prior]);
+    expect(fixture.commands).toHaveLength(7);
+    for (const command of fixture.commands) {
+      expect(command[command.indexOf("--tag") + 1]).toBe(
+        advanced ? "canary-" + sha : "canary",
+      );
+      expect(command).toContain("--provenance");
+    }
+    await fixture.run([sha, prior]);
+    expect(fixture.commands).toHaveLength(7);
+  }
+});
+
+test("first canary publication and invalid registry states", async () => {
+  const first = await canaryFixture(() => Response.json({ latest: version }));
+  await expect(first.run([])).rejects.toThrow("Missing canary source history");
+  await first.run([sha]);
+  expect(first.commands[0]).toContain("canary");
+  for (const response of [
+    () => Response.json({}),
+    () => Response.json({ latest: version, canary: "latest" }),
+    () => new Response(null, { status: 503 }),
+  ]) {
+    const fixture = await canaryFixture(response);
+    await expect(fixture.run([sha])).rejects.toThrow("npm");
+    expect(fixture.commands).toEqual([]);
+  }
+});
+
+test("blocks the root when npm accepts platform bytes without exposing the tag", async () => {
+  const fixture = await canaryFixture(
+    () => Response.json({ latest: version }),
+    false,
+  );
+  await expect(fixture.run([sha])).rejects.toThrow(
+    "npm registry has yet to expose",
+  );
+  await expect(fixture.run([sha])).rejects.toThrow(
+    "npm registry has yet to expose",
+  );
+  expect(fixture.commands).toHaveLength(6);
 });
