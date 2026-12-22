@@ -1,0 +1,55 @@
+src/runtime/binary-resolution.ts
+  s_023905bd97e354::t_a3c7b6d044ffc2 24,41,54,57,95,97-98,105,112,120,130,152-160,162
+  s_023905bd97e354::t_0cc4ebc2199051 1,186,199-202
+tests/runtime/dependencies.test.ts
+  s_023905bd97e354::t_c23a9f6d890cae 111-120
+templates/skills/ast-mcp/scripts/binary-resolution.ts
+  s_023905bd97e354::t_3807f550d7c97d 24,41,54,57,95,97-98,105,112,120,130,152-160,162
+  s_023905bd97e354::t_e00d28a905f2fa 1,186,199-202
+tests/skills/standalone-consumers.test.ts
+  s_023905bd97e354::t_c23a9f6d890cae 157-163
+tests/skills/index.test.ts
+  s_023905bd97e354::t_ad301d523a6b3e 113
+hk.pkl
+  s_023905bd97e354::t_ad301d523a6b3e 91-107
+tests/hooks/index.test.ts
+  s_023905bd97e354::t_c23a9f6d890cae 231-232,234-238
+templates/skills/ast-mcp/scripts/check-install.ts
+  s_023905bd97e354::t_e4fc7a3fbe4493 68,94-100,246,300-303,324,338-339,452,547,685,693-695,731,893,903,916-920,1017,1087,1300,1302-1303,1399-1418,1420-1423,1513
+tests/hooks/shell-policy.test.ts
+  s_023905bd97e354::t_c23a9f6d890cae 126-129
+src/hooks/index.ts
+  s_023905bd97e354::t_ae003a8a1d47a2 171-174,181,184-187
+templates/skills/ast-mcp/evals/score.test.ts
+  s_023905bd97e354::t_5ea3bc2ff284fc 17-18,41-42,49-50
+templates/skills/ast-mcp/evals/score.ts
+  s_023905bd97e354::t_561bc54ee4d7e4 131,162,173,187,194-195,265,268,285,294,355,360-362,370,378-379,423-424
+templates/skills/ast-mcp/evals/semantic.test.ts
+  s_023905bd97e354::t_2c85b2ea1f92f4 77,81-92,118-127,318-319,438,554,557,578
+templates/skills/ast-mcp/evals/semantic.ts
+  s_023905bd97e354::t_88eae3526d4e7f 37-39,70,108,117-119,192-194,219,290-294,639,641,644,666,686,688,724,729
+templates/skills/ast-mcp/evals/shell-commands.json
+  s_023905bd97e354::t_ec333f0e97d8cd 1-80
+templates/skills/ast-mcp/evals/shell-policy.ts
+  s_023905bd97e354::t_0dfa385c3e0866 3,5-7,117,126,129-130,379
+templates/skills/ast-mcp/evals/validate.ts
+  s_023905bd97e354::t_d3483ea6c5fe56 53,57,64-66,69-71,74,81,85,89,93,97,102-106
+templates/skills/ast-mcp/references/hook-source.txt
+  s_023905bd97e354::t_03b8def0b5bb1d 171-174,181,184-187
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "8269d7209f40de6d1bdb25574d0037f2d23a42fb",
+  "prompts": {},
+  "sessions": {
+    "s_023905bd97e354": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a29e5f-2d86-72c2-8389-3ac63a4347d0",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Mike Willbanks <me@mike.engineer>"
+    }
+  }
+}
