@@ -1,0 +1,21 @@
+docker/windows-wine-x64.Dockerfile
+  s_023905bd97e354::t_db97cb9883f9e2 5
+tests/tooling/bun-runtime-pins.test.ts
+  s_023905bd97e354::t_9552bc387c359f 19-20,22-32
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "d78fc634452354fbd14cdf377784b1db4e72c5d1",
+  "prompts": {},
+  "sessions": {
+    "s_023905bd97e354": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a29e5f-2d86-72c2-8389-3ac63a4347d0",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "Mike Willbanks <me@mike.engineer>"
+    }
+  }
+}
