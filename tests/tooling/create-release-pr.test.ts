@@ -30,6 +30,10 @@ const files = new Map([
     "website/content/docs/reference/configuration.mdx",
     "Available since NEXT_RELEASE.\n",
   ],
+  [
+    "website/content/docs/reference/table.mdx",
+    "| Version | Notes |\n| --- | --- |\n| NEXT_RELEASE | x |\n",
+  ],
 ]);
 
 function fakeGithub(
@@ -112,6 +116,13 @@ describe("release PR plugin", () => {
           files.get("website/content/docs/reference/configuration.mdx"),
         ),
     ).toBe("Available since 0.10.0.\n");
+    expect(
+      byPath
+        .get("website/content/docs/reference/table.mdx")
+        ?.updater.updateContent(
+          files.get("website/content/docs/reference/table.mdx"),
+        ),
+    ).toBe("| Version | Notes |\n| ------- | ----- |\n| 0.10.0  | x     |\n");
     expect(() => changelog.updater.updateContent("concurrent edit")).toThrow(
       "changed during generation",
     );
