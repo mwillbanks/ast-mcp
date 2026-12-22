@@ -1,0 +1,43 @@
+scripts/testing/windows-local.sh
+  s_023905bd97e354::t_122e94f1c81c72 5,7
+tests/tooling/bun-runtime-pins.test.ts
+  s_023905bd97e354::t_122e94f1c81c72 1-51
+.gitignore
+  s_023905bd97e354::t_b810896131d80f 12
+CONTRIBUTING.md
+  s_023905bd97e354::t_6def508509d769 7,85
+bun.lock
+  s_023905bd97e354::t_8fdb86082ecacf 48,307,401
+bunfig.toml
+  s_023905bd97e354::t_7230301c62ddde 12
+docker/linux-coverage.Dockerfile
+  s_023905bd97e354::t_19f7b8ff990724 2
+docker/windows-wine-x64.Dockerfile
+  s_023905bd97e354::t_d45dd35d4156f4 4
+package.json
+  s_023905bd97e354::t_71f7439a989d6f 52,96
+website/README.md
+  s_023905bd97e354::t_32b2d8729a5901 3
+website/bun.lock
+  s_023905bd97e354::t_d613bbe31f2b2a 21,240,384
+website/content/docs/reference/commands.mdx
+  s_023905bd97e354::t_d23332b05cfc90 108
+website/package.json
+  s_023905bd97e354::t_00bf19fddd601f 4,37
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "6629a5421fca11cd2ad70bb113c3913f0e30114d",
+  "prompts": {},
+  "sessions": {
+    "s_023905bd97e354": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a29e5f-2d86-72c2-8389-3ac63a4347d0",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "Mike Willbanks <me@mike.engineer>"
+    }
+  }
+}
