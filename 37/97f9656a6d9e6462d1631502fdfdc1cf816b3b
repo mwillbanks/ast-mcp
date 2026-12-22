@@ -1,0 +1,35 @@
+.github/workflows/ci.yml
+  s_023905bd97e354::t_f109a184aee263 621-636
+tests/tooling/stable.test.ts
+  s_023905bd97e354::t_f109a184aee263 67,75-79,89,197
+  s_023905bd97e354::t_6c651895ba27cd 16-21,41,68-74,80-81,87-88,90,161-167
+tests/tooling/bun-runtime-pins.test.ts
+  s_023905bd97e354::t_6c651895ba27cd 45-48,54-56,58-60
+scripts/release/candidate-policy.ts
+  s_023905bd97e354::t_6c651895ba27cd 757-758,769-770
+  s_023905bd97e354::t_f109a184aee263 20,756,759-760
+scripts/release/stable.ts
+  s_023905bd97e354::t_f109a184aee263 8,34,36,40-41
+  s_023905bd97e354::t_6c651895ba27cd 35,37-39,42-44,46-47
+tests/tooling/release-candidate.test.ts
+  s_023905bd97e354::t_6c651895ba27cd 187,310-312,428-431,858,863
+  s_023905bd97e354::t_f109a184aee263 854
+tests/tooling/release-workflows.test.ts
+  s_023905bd97e354::t_1b3136955c99d4 903-919
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "3797f9656a6d9e6462d1631502fdfdc1cf816b3b",
+  "prompts": {},
+  "sessions": {
+    "s_023905bd97e354": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a29e5f-2d86-72c2-8389-3ac63a4347d0",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Mike Willbanks <me@mike.engineer>"
+    }
+  }
+}
