@@ -1,0 +1,76 @@
+tests/tooling/npm-archive.test.ts
+  s_023905bd97e354::t_dc2360e253b8aa 4-7,24-51
+scripts/build/qualify-npm.ts
+  s_023905bd97e354::t_484a1026e88ed8 18,137-143
+  s_023905bd97e354::t_0ed590171a7869 281,359
+scripts/build/standalone.ts
+  s_023905bd97e354::t_dc0649db1e622c 249-250
+  s_023905bd97e354::t_791fb9ed330636 32-35,91-96,120-137
+  s_023905bd97e354::t_dc2360e253b8aa 206-228,246,251-253,290-301
+src/language-packs/index.ts
+  s_023905bd97e354::t_915fca898588b3 159,180,193
+tests/runtime/dependencies.test.ts
+  s_023905bd97e354::t_4c45799c33a14d 93,96
+  s_023905bd97e354::t_ee09366210e5eb 87,90,130
+.github/workflows/standalone.yml
+  s_023905bd97e354::t_ecfdc0b2dddda1 42-92,94-105,108-111,113-116,118-119,142-144,146-148,157-158,162-164,188
+  s_023905bd97e354::t_4a046f85d47e29 93,106-107,112
+  s_023905bd97e354::t_37a6ef670c989c 232,241
+src/runtime/private-lock-directory.ts
+  s_023905bd97e354::t_915fca898588b3 43-48,78-79,81,119-122,125
+scripts/release/candidate-policy.ts
+  s_023905bd97e354::t_9784ccc32e6cc4 370,374-375,378,440-442,444,471
+  s_023905bd97e354::t_4c45799c33a14d 359-362,371-373,473
+scripts/build/pack-npm.ts
+  s_023905bd97e354::t_791fb9ed330636 9,142,149-169,178
+src/server/shared-cli.ts
+  s_023905bd97e354::t_dc0649db1e622c 4-5,62,109-113
+tests/runtime/private-lock-directory.test.ts
+  s_023905bd97e354::t_915fca898588b3 18,20-23,35
+tests/tooling/release-candidate.test.ts
+  s_023905bd97e354::t_4c45799c33a14d 245-251,543-545,547-548,667-671,674-676
+  s_023905bd97e354::t_9784ccc32e6cc4 672-673
+  s_023905bd97e354::t_a3f6a5b3f5e94a 174,677
+tests/tooling/release-workflows.test.ts
+  s_023905bd97e354::t_4a046f85d47e29 67,77-80,83-86,950
+  s_023905bd97e354::t_4c45799c33a14d 87-96,1107-1109
+  s_023905bd97e354::t_5265e0a20c8722 107
+README.md
+  s_023905bd97e354::t_7d05261e686d00 53-55
+bin/ast-mcp-launch.cjs
+  s_023905bd97e354::t_54077e486306d2 58
+scripts/build/qualify-standalone.ts
+  s_023905bd97e354::t_c4b94c1120bd19 14,19,36,51
+src/hooks/managed.ts
+  s_023905bd97e354::t_82ae517a35bfcb 17-18
+src/installer/index.ts
+  s_023905bd97e354::t_642d8278f20dea 125
+src/runtime/binary-resolution.ts
+  s_023905bd97e354::t_36b4363edcc824 138
+templates/skills/ast-mcp/scripts/binary-resolution.ts
+  s_023905bd97e354::t_cd33172b726d47 138
+templates/skills/ast-mcp/scripts/managed-hook.ts
+  s_023905bd97e354::t_3d73d6c9266a93 17-18
+tests/hooks/index.test.ts
+  s_023905bd97e354::t_1d010e840f1c1f 15-16,29
+tests/installer/checker-coverage.test.ts
+  s_023905bd97e354::t_692ece1cc6630a 54
+tests/installer/host-preservation.test.ts
+  s_023905bd97e354::t_78d854464f3c35 556,607
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "f091a3ed430578eebf816184097fcea87ad1e0cc",
+  "prompts": {},
+  "sessions": {
+    "s_023905bd97e354": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a29e5f-2d86-72c2-8389-3ac63a4347d0",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Mike Willbanks <me@mike.engineer>"
+    }
+  }
+}
