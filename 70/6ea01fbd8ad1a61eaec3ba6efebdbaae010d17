@@ -1,0 +1,22 @@
+scripts/release/changesets/intent.ts
+  s_023905bd97e354::t_13e814f33e82c3 56,59-63,65,75-76
+tests/tooling/changeset-intent.test.ts
+  s_023905bd97e354::t_13e814f33e82c3 91-100
+  s_023905bd97e354::t_be88b09cfe539f 47
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "706ea01fbd8ad1a61eaec3ba6efebdbaae010d17",
+  "prompts": {},
+  "sessions": {
+    "s_023905bd97e354": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a29e5f-2d86-72c2-8389-3ac63a4347d0",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "Mike Willbanks <me@mike.engineer>"
+    }
+  }
+}
