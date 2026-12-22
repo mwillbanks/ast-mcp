@@ -1,0 +1,48 @@
+scripts/release/changesets/intent.ts
+  s_023905bd97e354::t_15c606760b2db5 83-87,89-90,92,94-95,98-100
+tests/tooling/standalone-coverage.test.ts
+  s_023905bd97e354::t_a3d1859f10f360 92-94
+  s_023905bd97e354::t_7c0f88e83949ca 1-91,95-248
+scripts/release/attribution.ts
+  s_023905bd97e354::t_88e99bdb7db77b 85-89,91-94,98,102-103
+tests/tooling/release-evidence.test.ts
+  s_023905bd97e354::t_64023d2d37ccca 17,266,279-285,303-306
+scripts/build/standalone.ts
+  s_023905bd97e354::t_7c0f88e83949ca 237-239,295
+tests/tooling/changeset-intent.test.ts
+  s_023905bd97e354::t_64023d2d37ccca 14
+  s_023905bd97e354::t_15c606760b2db5 62-69,128
+scripts/release/canary-controller.ts
+  s_023905bd97e354::t_64023d2d37ccca 9-23,26-31,34-35
+  s_023905bd97e354::t_15c606760b2db5 24-25,36
+tests/tooling/pack-coverage.test.ts
+  s_023905bd97e354::t_ff6d1fa68c1683 1-137
+scripts/release/recovery.ts
+  s_023905bd97e354::t_64023d2d37ccca 53-57,61-62,64-67,71-73
+scripts/build/pack-npm.ts
+  s_023905bd97e354::t_ff6d1fa68c1683 100-105,107-110,125,195-200,210-216,228-229
+tests/tooling/canary-state.test.ts
+  s_023905bd97e354::t_64023d2d37ccca 7-9,184-222
+  s_023905bd97e354::t_fed56c25d8d9b3 6
+tests/tooling/notes-coverage.test.ts
+  s_023905bd97e354::t_88e99bdb7db77b 1-62,64-147
+  s_023905bd97e354::t_68f3be3628b276 63
+scripts/build/bundle-onnx.ts
+  s_023905bd97e354::t_7c0f88e83949ca 17
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "7f010c1a182c0c33eb2ba068414e180a6b7a45d5",
+  "prompts": {},
+  "sessions": {
+    "s_023905bd97e354": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a29e5f-2d86-72c2-8389-3ac63a4347d0",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Mike Willbanks <me@mike.engineer>"
+    }
+  }
+}
