@@ -17,6 +17,8 @@ const repository = "owner/repo";
 const branch = "chore/changesets-release";
 const ref = "refs/heads/" + branch;
 const pull = {
+  title: "old",
+  body: "old body",
   number: 12,
   state: "open",
   user: { id: 41898282 },
@@ -28,12 +30,18 @@ function fixture(
   parent = prior,
   result = head,
   main = base,
+  failure = "",
+  closed?: typeof pull | null,
 ) {
   const writes: unknown[] = [];
   const api: Api = async (path, method, body) => {
     if (method) writes.push([path, method, body]);
+    if (path === failure && writes.length <= 3) throw new Error("outage");
+    if (path.startsWith("pulls?state=closed")) return closed ? [closed] : [];
     if (path.startsWith("git/matching-refs/"))
-      return previous ? [{ ref, object: { sha: prior } }] : [];
+      return previous || closed !== undefined
+        ? [{ ref, object: { sha: prior } }]
+        : [];
     if (path === "git/ref/heads/main") return { object: { sha: main } };
     if (path.startsWith("pulls?")) return previous ? [previous] : [];
     if (path.startsWith("git/commits/")) return { parents: [{ sha: parent }] };
@@ -50,7 +58,13 @@ function fixture(
       { base, version: "1.2.4", url: "https://proof", runId: "42" },
       async (lease, title) => {
         writes.push({ lease, title });
-        return head;
+        return {
+          head,
+          rollback: async () => {
+            if (failure === "rollback") throw new Error("lease mismatch");
+            writes.push({ expected: head, restore: lease });
+          },
+        };
       },
     );
   return { writes, run };
@@ -103,7 +117,41 @@ test("reject unexpected candidate ownership before pushing", async () => {
 test("reject moved head before dispatch", async () => {
   const { run, writes } = fixture(pull, prior, prior);
   await expect(run()).rejects.toThrow("Unexpected version PR");
-  expect(writes).toHaveLength(2);
+  expect(writes).toHaveLength(4);
+});
+for (const path of ["pulls/12", "actions/workflows/ci.yml/dispatches"]) {
+  test("restore prior candidate after " + path + " fails", async () => {
+    const { run, writes } = fixture(pull, prior, head, base, path);
+    await expect(run()).rejects.toThrow("outage");
+    expect(writes.slice(-2)).toEqual([
+      { expected: head, restore: prior },
+      ["pulls/12", "PATCH", { title: "old", body: "old body" }],
+    ]);
+  });
+}
+test("require previous bot ownership for leftover branches", async () => {
+  for (const closed of [
+    null,
+    { ...pull, state: "closed", user: { id: 1 } },
+    { ...pull, state: "closed", head: { ...pull.head, sha: head } },
+  ]) {
+    const { run, writes } = fixture(null, prior, head, base, "", closed);
+    await expect(run()).rejects.toThrow("Unexpected version PR");
+    expect(writes).toEqual([]);
+  }
+  const { run, writes } = fixture(
+    null,
+    prior,
+    head,
+    base,
+    "actions/workflows/ci.yml/dispatches",
+    { ...pull, state: "closed" },
+  );
+  await expect(run()).rejects.toThrow("outage");
+  expect(writes.slice(-2)).toEqual([
+    { expected: head, restore: prior },
+    ["pulls/12", "PATCH", { state: "closed" }],
+  ]);
 });
 test("never resurrect a merged candidate on a stale retry", async () => {
   const { run, writes } = fixture(null, prior, head, head);
@@ -159,6 +207,8 @@ test("regenerate the same complete tree and ignore empty intent", async () => {
     );
     await expect(generateVersionTree(root)).rejects.toThrow("clean");
     await commit();
+    // Simulate an existing version branch in the temporary local remote.
+    await Bun.$`git branch ${branch} HEAD`.cwd(root).quiet();
     const clone = await mkdtemp(join(tmpdir(), "version-pr-clone-"));
     try {
       await Bun.$`git clone --local ${root} ${clone}`.quiet();
@@ -173,15 +223,23 @@ test("regenerate the same complete tree and ignore empty intent", async () => {
         GITHUB_REF: "refs/heads/main",
       };
       const calls: string[] = [];
+      const original = { ...pull, head: { ...pull.head, sha: source } };
+      let failDispatch = true;
       const request: Api = async (path, method, body) => {
         calls.push(path);
         if (path === "git/ref/heads/main") return { object: { sha: source } };
+        if (path === "git/matching-refs/heads/" + branch)
+          return [{ ref, object: { sha: source } }];
+        if (path.startsWith("git/commits/"))
+          return { parents: [{ sha: source }] };
+        if (path.startsWith("pulls?")) return [original];
         if (!method) return [];
         const revision = (
           await Bun.$`git rev-parse ${ref}`.cwd(root).quiet().text()
         ).trim();
-        if (path === "pulls")
+        if (path === "pulls/12")
           return { ...pull, head: { ...pull.head, sha: revision } };
+        if (failDispatch) throw new Error("dispatch failed");
         expect(body).toEqual({
           ref: branch,
           inputs: { expected_sha: revision },
@@ -195,6 +253,22 @@ test("regenerate the same complete tree and ignore empty intent", async () => {
       ]);
       // The clone has only a temporary local origin. Exercise the actual
       // leased ref update without contacting GitHub.
+      const retry = await mkdtemp(join(tmpdir(), "version-pr-retry-"));
+      try {
+        await Bun.$`git clone --local ${root} ${retry}`.quiet();
+        await expect(
+          refreshVersionPr(retry, env, request, async () => ({
+            url: "https://proof",
+            receipt: { runId: "42" },
+          })),
+        ).rejects.toThrow("dispatch failed");
+        expect(
+          (await Bun.$`git rev-parse ${ref}`.cwd(root).quiet().text()).trim(),
+        ).toBe(source);
+      } finally {
+        await rm(retry, { recursive: true, force: true });
+      }
+      failDispatch = false;
       await refreshVersionPr(
         clone,
         env,
@@ -245,4 +319,10 @@ test("only verified main publications can refresh a version PR", async () => {
       }),
     ]),
   });
+});
+
+test("leave metadata untouched when a newer writer wins rollback", async () => {
+  const { run, writes } = fixture(pull, prior, prior, base, "rollback");
+  await expect(run()).rejects.toThrow("recovery failed");
+  expect(writes).toHaveLength(2);
 });

@@ -21,20 +21,27 @@ export async function generateVersionTree(root: string) {
 }
 
 type Pull = {
+  title: string;
+  body: string | null;
   number: number;
   state: string;
   user: { id: number };
   base: { ref: string };
   head: { ref: string; sha: string; repo: { full_name: string } };
 };
-function checkPull(pr: Pull, repository: string, expected: string | undefined) {
+function checkPull(
+  pr: Pull,
+  repository: string,
+  expected: string | undefined,
+  state = "open",
+) {
   if (
     !expected ||
     !sha.test(expected) ||
     pr.head.sha !== expected ||
     pr.head.ref !== branch ||
     pr.head.repo.full_name !== repository ||
-    pr.state !== "open" ||
+    pr.state !== state ||
     pr.base.ref !== "main" ||
     pr.user.id !== 41898282 ||
     !Number.isSafeInteger(pr.number) ||
@@ -48,19 +55,26 @@ export async function updateVersionPr(
   repository: string,
   history: string[],
   candidate: { base: string; version: string; url: string; runId: string },
-  push: (lease: string | undefined, title: string) => Promise<string>,
+  push: (
+    lease: string | undefined,
+    title: string,
+  ) => Promise<{ head: string; rollback: () => Promise<void> }>,
 ) {
   const refs = (await request("git/matching-refs/heads/" + branch)) as {
     ref: string;
     object: { sha: string };
   }[];
   const lease = refs.find((item) => item.ref === ref)?.object.sha;
-  const pulls = (await request(
-    "pulls?state=open&base=main&head=" +
-      repository.split("/")[0] +
-      ":" +
-      branch,
-  )) as Pull[];
+  const list = async (state: string) =>
+    (await request(
+      "pulls?state=" +
+        state +
+        "&base=main&head=" +
+        repository.split("/")[0] +
+        ":" +
+        branch,
+    )) as Pull[];
+  const pulls = await list("open");
   if (pulls.length > 1) throw new Error("Unexpected version PR count");
   const existing = pulls[0];
   if (existing) checkPull(existing, repository, lease);
@@ -71,6 +85,11 @@ export async function updateVersionPr(
       object: { sha: string };
     };
     if (main.object.sha !== candidate.base) return;
+    if (lease !== undefined) {
+      const previous = (await list("closed"))[0];
+      if (!previous) throw new Error("Unexpected version PR ownership");
+      checkPull(previous, repository, lease, "closed");
+    }
   }
   if (lease !== undefined) {
     if (!sha.test(lease)) throw new Error("Invalid version branch");
@@ -92,20 +111,44 @@ export async function updateVersionPr(
       candidate.runId +
       ")",
   ].join("\n\n");
-  const head = await push(lease, title);
-  const updated = existing
-    ? await request("pulls/" + existing.number, "PATCH", { title, body })
-    : await request("pulls", "POST", {
-        title,
-        body,
-        head: branch,
-        base: "main",
-      });
-  checkPull(updated as Pull, repository, head);
-  await request("actions/workflows/ci.yml/dispatches", "POST", {
-    ref: branch,
-    inputs: { expected_sha: head },
-  });
+  const { head, rollback } = await push(lease, title);
+  let created: Pull | undefined;
+  try {
+    const updated = existing
+      ? await request("pulls/" + existing.number, "PATCH", { title, body })
+      : await request("pulls", "POST", {
+          title,
+          body,
+          head: branch,
+          base: "main",
+        });
+    checkPull(updated as Pull, repository, head);
+    if (!existing) created = updated as Pull;
+    await request("actions/workflows/ci.yml/dispatches", "POST", {
+      ref: branch,
+      inputs: { expected_sha: head },
+    });
+  } catch (error) {
+    // Restore metadata only after the reverse lease succeeds. A concurrent
+    // writer owns both the new branch and its PR if that lease fails.
+    try {
+      await rollback();
+      if (existing)
+        await request("pulls/" + existing.number, "PATCH", {
+          title: existing.title,
+          body: existing.body,
+        });
+      else if (created && lease)
+        await request("pulls/" + created.number, "PATCH", { state: "closed" });
+    } catch (recovery) {
+      throw new AggregateError(
+        [error, recovery],
+        "Version PR update and recovery failed",
+        { cause: recovery },
+      );
+    }
+    throw error;
+  }
 }
 
 export async function refreshVersionPr(
@@ -143,12 +186,23 @@ export async function refreshVersionPr(
             .quiet()
             .text()
         ).trim();
-        // A missing branch gets an explicit empty lease. No unconditional force.
-        const guard = "--force-with-lease=" + ref + ":" + (lease ?? "");
-        await Bun.$`git -c credential.helper= -c 'credential.helper=!gh auth git-credential' push ${guard} origin ${head + ":" + ref}`
-          .cwd(root)
-          .quiet();
-        return head;
+        // The previous commit may have arrived after checkout. Keep its
+        // object available locally before advancing the remote ref.
+        if (lease)
+          await Bun.$`git -c credential.helper= -c 'credential.helper=!gh auth git-credential' fetch --no-tags origin ${lease}`
+            .cwd(root)
+            .quiet();
+        const move = async (
+          expected: string | undefined,
+          target: string | undefined,
+        ) => {
+          const guard = "--force-with-lease=" + ref + ":" + (expected ?? "");
+          await Bun.$`git -c credential.helper= -c 'credential.helper=!gh auth git-credential' push ${guard} origin ${(target ?? "") + ":" + ref}`
+            .cwd(root)
+            .quiet();
+        };
+        await move(lease, head);
+        return { head, rollback: () => move(head, lease) };
       },
     );
   }
