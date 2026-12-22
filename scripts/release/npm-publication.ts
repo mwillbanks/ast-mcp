@@ -158,6 +158,7 @@ export async function publishNpmRelease(
   io: PublicationIo,
   context: ReleaseContext,
   history: ReadonlySet<string>,
+  mode: string,
 ): Promise<void> {
   const [tag, rootArchive, matrix] = args;
   if (
@@ -189,7 +190,16 @@ export async function publishNpmRelease(
   const existing = await Promise.all(
     archives.map((archive) => verifyRegistry(archive, version, io.fetch)),
   );
-  const distTag = await publicationTag(archives, context, history, io.fetch);
+  if (
+    context.channel === "canary" &&
+    mode !== "rolling" &&
+    mode !== "historical"
+  )
+    throw new Error("Missing canary reservation");
+  const distTag =
+    context.channel === "canary" && mode === "historical"
+      ? "canary-" + context.sourceSha
+      : await publicationTag(archives, context, history, io.fetch);
   const canaryTag = context.channel === "canary" ? distTag : undefined;
   const submissions: Submission[] = [];
   for (const [index, archive] of archives.entries()) {

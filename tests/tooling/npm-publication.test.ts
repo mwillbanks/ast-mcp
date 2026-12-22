@@ -13,7 +13,7 @@ const sha = "a".repeat(40);
 const tree = "d".repeat(40);
 const stable = releaseContext("stable", sha, tree, version);
 function publishNpmRelease(args: string[], io: Parameters<typeof publish>[1]) {
-  return publish(args, io, stable, new Set());
+  return publish(args, io, stable, new Set(), "");
 }
 const targets = [
   "darwin-arm64",
@@ -317,8 +317,8 @@ async function canaryFixture(
   };
   return {
     ...fixture,
-    run: (history: string[]) =>
-      publish(fixture.args, io, canary, new Set(history)),
+    run: (history: string[], mode = "rolling") =>
+      publish(fixture.args, io, canary, new Set(history), mode),
   };
 }
 
@@ -373,4 +373,16 @@ test("blocks the root when npm accepts platform bytes without exposing the tag",
     "npm registry has yet to expose",
   );
   expect(fixture.commands).toHaveLength(6);
+});
+
+test("a newer reservation protects rolling tags before npm exposes the newer submission", async () => {
+  const fixture = await canaryFixture(() => Response.json({ latest: version }));
+  await expect(fixture.run([sha], "")).rejects.toThrow(
+    "Missing canary reservation",
+  );
+  expect(fixture.commands).toHaveLength(0);
+  await fixture.run([sha], "historical");
+  expect(fixture.commands).toHaveLength(7);
+  for (const command of fixture.commands)
+    expect(command).toContain("canary-" + sha);
 });

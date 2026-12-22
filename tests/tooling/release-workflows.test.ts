@@ -137,6 +137,7 @@ describe("standalone release contracts", () => {
       "consumers",
       "standalone",
       "benchmarks",
+      "reserve",
     ]);
     expect(publish.permissions?.["id-token"]).toBe("write");
     expect(publish.steps?.map((step) => step.run).join("\n")).toContain(
@@ -849,6 +850,32 @@ describe("release workflow contracts", () => {
     );
     expect(job(release, "publish").if).toBeUndefined();
   });
+  test("the reconciler uses trusted main code on pushes and a fallback schedule", async () => {
+    const reconcile = await workflow("canary-reconcile");
+    expect(reconcile.on.push).toEqual({ branches: ["main"] });
+    expect(reconcile.on.schedule).toEqual([{ cron: "17,47 * * * *" }]);
+    expect(reconcile.concurrency).toEqual({
+      group: "canary-reconcile",
+      queue: "max",
+    });
+    const handler = job(reconcile, "reconcile");
+    expect(handler.if).toBe("github.ref == 'refs/heads/main'");
+    expect(handler.permissions).toEqual({
+      actions: "write",
+      contents: "write",
+    });
+    expect(handler.steps?.[0]?.with).toMatchObject({
+      ref: "${{ github.sha }}",
+      "fetch-depth": 0,
+      "persist-credentials": false,
+    });
+    expect(handler.steps?.at(-1)?.run).toBe(
+      "bun scripts/release/canary-controller.ts reconcile",
+    );
+    expect(job(release, "reserve").steps?.at(-1)?.run).toBe(
+      "bun scripts/release/canary-controller.ts reserve",
+    );
+  });
   test("main runs and recoveries retain their qualification requests", () => {
     expect(ci.concurrency).toEqual({
       group:
@@ -886,7 +913,6 @@ describe("release workflow contracts", () => {
       [release, "benchmarks", "${{ needs.release.outputs.candidate_sha }}"],
       [release, "validate", "${{ needs.release.outputs.candidate_sha }}"],
       [release, "build", "${{ needs.release.outputs.candidate_sha }}"],
-      [release, "publish", "${{ needs.release.outputs.candidate_sha }}"],
       [standalone, "compile", "${{ inputs.ref }}"],
       [standalone, "build", "${{ inputs.ref }}"],
       [standalone, "qualify", "${{ inputs.ref }}"],
@@ -924,6 +950,16 @@ describe("release workflow contracts", () => {
         });
       }
     }
+    for (const name of ["reserve", "publish"]) {
+      const steps = job(release, name).steps!;
+      expect(steps[0]?.with?.ref).toBe("${{ github.sha }}");
+      expect(steps.some((step) => step.uses === candidateAction)).toBe(false);
+    }
+    expect(job(release, "reserve").permissions).toEqual({ contents: "write" });
+    expect(
+      job(release, "publish").steps?.find((step) => step.id === "publish")?.env
+        ?.CANARY_MODE,
+    ).toBe("${{ needs.reserve.outputs.mode }}");
     const action = Bun.YAML.parse(
       await Bun.file(
         new URL(
@@ -972,7 +1008,7 @@ describe("release workflow contracts", () => {
     expect(job(release, "publish").needs).toContain("benchmarks");
     expect(release.permissions).toEqual({});
     for (const [name, gate] of Object.entries(release.jobs))
-      if (name !== "publish")
+      if (name !== "publish" && name !== "reserve")
         expect(gate.permissions).toEqual({ contents: "read" });
   });
   test("packed qualification uses checkout Bun on each platform and installer", () => {

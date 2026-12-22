@@ -1,4 +1,5 @@
 name: CI
+run-name: ${{ inputs.canary_sha && format('Canary recovery {0}', inputs.canary_sha) || github.event.pull_request.title || github.event.head_commit.message || 'CI' }}
 
 on:
   pull_request:
@@ -549,5 +550,5 @@ jobs:
       channel: canary
       source_sha: ${{ inputs.canary_sha || github.sha }}
     permissions:
-      contents: read
+      contents: write
       id-token: write
