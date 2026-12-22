@@ -1261,6 +1261,20 @@ describe("release workflow contracts", () => {
     }
   });
 });
+
+const publisherCommand =
+  /publish-npm\.ts|(?:\b(?:npm|bun|pnpm|yarn|changeset)|@changesets\/cli\/bin\.js)\s+publish\b/g;
+
+test.each([
+  "npm publish --access public",
+  "bun run build && bun publish",
+  "bun run changeset publish",
+  "bun node_modules/@changesets/cli/bin.js publish",
+  "bun scripts/release/publish-npm.ts",
+])("detects indirect publication through a package script: %s", (command) => {
+  expect([...command.matchAll(publisherCommand)]).toHaveLength(1);
+});
+
 test("only the shared release workflow publishes packages and no former integration remains", async () => {
   const root = join(import.meta.dir, "../..");
   for (const name of [
@@ -1272,6 +1286,7 @@ test("only the shared release workflow publishes packages and no former integrat
   const publishers: string[] = [];
   for (const pattern of [
     "package.json",
+    "website/package.json",
     "bun.lock",
     ".github/workflows/*.{yml,yaml}",
     ".github/actions/**/action.{yml,yaml}",
@@ -1282,10 +1297,18 @@ test("only the shared release workflow publishes packages and no former integrat
       expect(source, file).not.toMatch(
         /release[-_ ]?please|recovery_tag|\[skip release\]/i,
       );
+      if (file.endsWith("package.json")) {
+        const { scripts } = JSON.parse(source) as {
+          scripts: Record<string, string>;
+        };
+        for (const [name, command] of Object.entries(scripts))
+          expect(
+            [...command.matchAll(publisherCommand)],
+            `${file}:${name}`,
+          ).toEqual([]);
+      }
       if (!file.startsWith(".github")) continue;
-      for (const match of source.matchAll(
-        /publish-npm\.ts|\b(?:npm|bun|changeset)\s+publish\b/g,
-      ))
+      for (const match of source.matchAll(publisherCommand))
         publishers.push(file.replaceAll("\\", "/") + ":" + match[0]);
     }
   }
