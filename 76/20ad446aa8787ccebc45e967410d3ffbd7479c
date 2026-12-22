@@ -1,0 +1,31 @@
+scripts/build/qualify-npm.ts
+  s_023905bd97e354::t_ec51ffedb79436 17,86,175,179-181
+scripts/build/build.ts
+  s_023905bd97e354::t_7ab6c409caff30 1,228-231,233-260,273-279,285,291-293,301,346
+  s_023905bd97e354::t_ec51ffedb79436 232,261-272
+tests/integration/package-consumers.test.ts
+  s_023905bd97e354::t_7ab6c409caff30 444-453,470-472,474-476,480-482,486-488
+  s_023905bd97e354::t_7242fb580b2224 8,21,442-443,454-469,473,477-479,483-485,489-490
+tests/tooling/npm-archive.test.ts
+  s_023905bd97e354::t_ec51ffedb79436 10-18
+  s_023905bd97e354::t_2eaf4f3b57b8a5 1-9,19
+scripts/build/pack-npm.ts
+  s_023905bd97e354::t_7ab6c409caff30 26,28,62-63,70-83,100-107
+  s_023905bd97e354::t_ec51ffedb79436 13-19,112,138
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "7620ad446aa8787ccebc45e967410d3ffbd7479c",
+  "prompts": {},
+  "sessions": {
+    "s_023905bd97e354": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a29e5f-2d86-72c2-8389-3ac63a4347d0",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Mike Willbanks <me@mike.engineer>"
+    }
+  }
+}
