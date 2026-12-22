@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 FROM --platform=linux/amd64 debian:13-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
 
-ARG BUN_VERSION=1.4.5
+ARG BUN_VERSION=1.5.0
 ARG BUN_SHA256=815ab45ec7f549abf87e6869584b506eab088e24225683957b7e150b47d6de30
 
 ENV DEBIAN_FRONTEND=noninteractive
