@@ -1,0 +1,25 @@
+docs/ci.md
+  s_023905bd97e354::t_6335d472493c95 33
+scripts/release/changesets/documents.ts
+  s_023905bd97e354::t_6335d472493c95 124-134
+tests/tooling/npm-publication.test.ts
+  s_023905bd97e354::t_6335d472493c95 438-439,455,457,465-466,470-474
+tests/tooling/changesets.test.ts
+  s_023905bd97e354::t_6335d472493c95 251-252,283-286
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "f592e5b88f1a8453fc72477cd60a537a677943c4",
+  "prompts": {},
+  "sessions": {
+    "s_023905bd97e354": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a29e5f-2d86-72c2-8389-3ac63a4347d0",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Mike Willbanks <me@mike.engineer>"
+    }
+  }
+}
