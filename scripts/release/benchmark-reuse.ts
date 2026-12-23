@@ -1,4 +1,4 @@
-import { join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 
 import platforms from "../../bin/npm-platforms.json";
 import type { ReleaseContext } from "./context.ts";
@@ -39,15 +39,16 @@ function normalizeBundle(text: string, context: ReleaseContext) {
     .replace(/\/\/# debugId=[0-9A-F]{32}\n?$/u, "");
 }
 
-async function unpack(
-  archive: string,
-  directory: string,
-  context: ReleaseContext,
-) {
-  await Bun.$`mkdir -p ${directory}`;
-  await Bun.$`tar -xzf ${archive} -C ${directory} package/dist package/package.json`;
-  const manifest = join(directory, "package/package.json");
-  const data = await Bun.file(manifest).json();
+async function runtimeFiles(archive: string, context: ReleaseContext) {
+  // Never extract archive paths onto the runner filesystem.
+  const files = await new Bun.Archive(await Bun.file(archive).bytes()).files([
+    "package/dist/**",
+    "package/package.json",
+  ]);
+  const manifest = files.get("package/package.json");
+  const bundle = files.get("package/dist/ast-mcp.js");
+  if (!manifest || !bundle) throw new Error("Incomplete benchmark archive");
+  const data = JSON.parse(await manifest.text());
   if (data.name !== packageName || data.version !== context.version)
     throw new Error("Benchmark archive identity mismatch");
   delete data.version;
@@ -57,12 +58,16 @@ async function unpack(
       throw new Error("Benchmark platform identity mismatch");
     delete data.optionalDependencies[name];
   }
-  await Bun.write(manifest, JSON.stringify(data));
-  const bundle = join(directory, "package/dist/ast-mcp.js");
-  await Bun.write(
-    bundle,
-    normalizeBundle(await Bun.file(bundle).text(), context),
-  );
+  files.delete("package/package.json");
+  files.delete("package/dist/ast-mcp.js");
+  files.delete("package/dist/ast-mcp.js.map");
+  const assets = new Map<string, string>();
+  for (const [name, file] of files)
+    assets.set(
+      name,
+      new Bun.CryptoHasher("sha256").update(await file.bytes()).digest("hex"),
+    );
+  return { data, assets, code: normalizeBundle(await bundle.text(), context) };
 }
 
 export async function equivalentLibraries(
@@ -71,23 +76,13 @@ export async function equivalentLibraries(
   source: ReleaseContext,
   candidate: string,
   context: ReleaseContext,
-  temp: string,
 ) {
   const hash = new Bun.CryptoHasher("sha512");
   for await (const chunk of Bun.file(archive).stream()) hash.update(chunk);
   if ("sha512-" + hash.digest("base64") !== integrity)
     throw new Error("Qualified archive integrity mismatch");
-  const before = join(temp, "before"),
-    after = join(temp, "after");
-  await unpack(archive, before, source);
-  await unpack(candidate, after, context);
-  if (
-    (
-      await Bun.$`diff -qr -x ast-mcp.js.map ${before} ${after}`
-        .quiet()
-        .nothrow()
-    ).exitCode
-  )
-    return false;
-  return true;
+  return isDeepStrictEqual(
+    await runtimeFiles(archive, source),
+    await runtimeFiles(candidate, context),
+  );
 }

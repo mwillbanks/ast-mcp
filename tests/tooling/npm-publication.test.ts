@@ -42,13 +42,13 @@ async function publish(
   const platforms = await run({ PUBLISH_STAGE: "platforms" });
   const outputs = {
     QUALIFIED_PACKAGES: JSON.stringify(platforms.packages),
-    PUBLISHED_PLATFORMS: JSON.stringify(platforms.submitted),
+    PLATFORM_TAG: platforms.distTag,
   };
   const root = await run({ ...outputs, PUBLISH_STAGE: "root" });
   return run({
     ...outputs,
     PUBLISH_STAGE: "verify",
-    PUBLISHED_ROOT: JSON.stringify(root.submitted),
+    ROOT_TAG: root.distTag,
   });
 }
 
@@ -292,10 +292,10 @@ test("checks visibility once per stage and verifies without local archives or pu
     publishStage(fixture.args, fixture.io, stable, new Set(), "", env);
   const platforms = await run({ PUBLISH_STAGE: "platforms" });
   const submitted = later.slice(0, -1).map(({ name }) => name);
-  expect(platforms.submitted).toEqual(submitted);
+  expect(platforms.distTag).toBe("latest");
   expect(fixture.queries).toHaveLength(7);
   const outputs = {
-    PUBLISHED_PLATFORMS: JSON.stringify(platforms.submitted),
+    PLATFORM_TAG: platforms.distTag,
     QUALIFIED_PACKAGES: JSON.stringify(platforms.packages),
   };
   const submitRoot = () => run({ ...outputs, PUBLISH_STAGE: "root" });
@@ -305,13 +305,13 @@ test("checks visibility once per stage and verifies without local archives or pu
   for (const name of submitted) fixture.visible.add(name);
   await removeTempDirectory(fixture.args[2]!);
   const root = await submitRoot();
-  expect(root.submitted).toEqual([base]);
+  expect(root.distTag).toBe("latest");
   expect(fixture.commands).toHaveLength(6);
   await removeTempDirectory(path.dirname(fixture.args[1]!));
   const verify = () =>
     run({
       ...outputs,
-      PUBLISHED_ROOT: JSON.stringify(root.submitted),
+      ROOT_TAG: root.distTag,
       PUBLISH_STAGE: "verify",
     });
   await expect(verify()).rejects.toThrow(
@@ -320,7 +320,7 @@ test("checks visibility once per stage and verifies without local archives or pu
   fixture.visible.add(base);
   const verified = await verify();
   expect(verified.packages).toEqual(platforms.packages);
-  expect(verified.submitted).toEqual([]);
+  expect(verified.distTag).toBe("latest");
   fixture.manifests.get(base)!.dist.integrity = "sha512-unexpected";
   await expect(verify()).rejects.toThrow(
     "npm registry artifact mismatch for " + base,
@@ -346,18 +346,18 @@ test("rejects incomplete job outputs or a substituted root before publishing", a
     "null",
     "{}",
     JSON.stringify([base]),
-    JSON.stringify([platforms.submitted[0], platforms.submitted[0]]),
+    "canary",
   ])
-    await expect(
-      run({ ...outputs, PUBLISHED_PLATFORMS: value }),
-    ).rejects.toThrow("Invalid submitted packages");
+    await expect(run({ ...outputs, PLATFORM_TAG: value })).rejects.toThrow(
+      "Invalid submission tag",
+    );
   const submitted = {
-    PUBLISHED_PLATFORMS: JSON.stringify(platforms.submitted),
+    PLATFORM_TAG: platforms.distTag,
   };
   await expect(
     run({ ...outputs, ...submitted, PUBLISH_STAGE: "verify" }),
-  ).rejects.toThrow("Invalid submitted packages");
-  const other = platforms.packages[platforms.submitted[0]!]!;
+  ).rejects.toThrow("Invalid submission tag");
+  const other = platforms.packages[fixture.archives[0]!.name]!;
   await expect(
     run({
       ...outputs,
@@ -567,24 +567,63 @@ test("cannot certify stale stable tags after new or interrupted submissions", as
   }
 });
 
-test("historical recovery checks tags for every new submission but permits preexisting immutable versions", async () => {
+test("historical retries require the SHA tag even after an unrecorded upload", async () => {
   for (const missing of [base, base + "-darwin-arm64"]) {
     const fixture = await canaryFixture(
-      () => Response.json({ latest: version }),
+      (name) =>
+        Response.json({
+          latest: version,
+          ...(name === missing ? {} : { ["canary-" + sha]: canary.version }),
+        }),
       false,
     );
-    for (const { name } of fixture.archives)
-      if (name !== missing) fixture.visible.add(name);
+    for (const { name } of fixture.archives) fixture.visible.add(name);
     await expect(fixture.run([sha], "historical")).rejects.toThrow(
       missing + "@" + canary.version,
     );
-    expect(fixture.commands).toHaveLength(1);
+    expect(fixture.commands).toEqual([]);
   }
-  const existing = await canaryFixture(
-    () => Response.json({ latest: version }),
-    false,
+});
+
+test("failed-job recovery preserves platform upload tags after the rolling tag moves", async () => {
+  const fixture = await releaseFixture(canary.version);
+  const history = new Set([sha]);
+  const io = {
+    ...fixture.io,
+    fetch: async (url: string) =>
+      url.endsWith("/dist-tags")
+        ? Response.json({
+            latest: version,
+            canary: snapshot("c".repeat(40)),
+            ["canary-" + sha]: canary.version,
+          })
+        : fixture.io.fetch(url),
+  };
+  for (const archive of fixture.archives.slice(0, -1))
+    fixture.visible.add(archive.name);
+  const packages = Object.fromEntries(
+    fixture.archives.map((a) => [
+      a.name,
+      fixture.manifests.get(a.name)!.dist.integrity,
+    ]),
   );
-  for (const { name } of existing.archives) existing.visible.add(name);
-  await existing.run([sha], "historical");
-  expect(existing.commands).toEqual([]);
+  const env = {
+    QUALIFIED_PACKAGES: JSON.stringify(packages),
+    PLATFORM_TAG: "canary",
+  };
+  const root = await publishStage(
+    fixture.args,
+    io,
+    canary,
+    history,
+    "historical",
+    { ...env, PUBLISH_STAGE: "root" },
+  );
+  expect(root.distTag).toBe("canary-" + sha);
+  await publishStage(fixture.args, io, canary, history, "historical", {
+    ...env,
+    PUBLISH_STAGE: "verify",
+    ROOT_TAG: root.distTag,
+  });
+  expect(fixture.commands).toHaveLength(1);
 });

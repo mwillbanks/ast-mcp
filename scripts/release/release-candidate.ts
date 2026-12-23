@@ -165,7 +165,6 @@ async function reuseBenchmarks(
       source,
       path.join(packages, "ast-mcp.tgz"),
       context,
-      temp,
     ))
   )
     return false;

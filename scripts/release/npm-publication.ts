@@ -153,19 +153,6 @@ export async function verifyNpmArchives(rootArchive: string, matrix: string) {
   return { root, archives };
 }
 
-// These values come exclusively from earlier jobs in the same release run.
-// A missing job output must not be mistaken for an empty historical upload.
-function submittedNames(value: string | undefined, allowed: string[]) {
-  const names: unknown = JSON.parse(value || "null");
-  if (
-    !Array.isArray(names) ||
-    names.some((name) => !allowed.includes(name)) ||
-    new Set(names).size !== names.length
-  )
-    throw new Error("Invalid submitted packages");
-  return names as string[];
-}
-
 async function stageArchives(
   stage: "platforms" | "root" | "verify",
   rootArchive: string,
@@ -179,7 +166,6 @@ async function stageArchives(
         archives.map(({ name, integrity }) => [name, integrity]),
       ),
       uploads: archives.filter(({ name }) => name !== packageName),
-      submitted: [],
     };
   }
   const packages: Record<string, string> = JSON.parse(
@@ -195,15 +181,11 @@ async function stageArchives(
     )
   )
     throw new Error("Invalid qualified package digests");
-  const submitted = submittedNames(env.PUBLISHED_PLATFORMS, platformNames);
-  if (stage === "verify") {
-    submitted.push(...submittedNames(env.PUBLISHED_ROOT, [packageName]));
-    return { packages, uploads: [], submitted };
-  }
+  if (stage === "verify") return { packages, uploads: [] };
   const root = await verifyArchive(packageName, rootArchive);
   if (root.integrity !== packages[packageName])
     throw new Error("Root archive changed after qualification");
-  return { packages, uploads: [root], submitted };
+  return { packages, uploads: [root] };
 }
 
 export async function publishNpmRelease(
@@ -237,7 +219,7 @@ export async function publishNpmRelease(
     throw new Error("Missing canary reservation");
 
   const { version } = context;
-  const { packages, uploads, submitted } = await stageArchives(
+  const { packages, uploads } = await stageArchives(
     stage,
     rootArchive,
     matrix,
@@ -254,16 +236,22 @@ export async function publishNpmRelease(
   );
   const distTag = publicationTag(statuses, context, history, mode);
 
-  // GitHub delays downstream jobs outside a runner. Check visibility once;
-  // only historical archives predating this run may lack the per-SHA tag.
+  // A failed-job rerun can retain rolling uploads after a newer canary
+  // advances the watermark. Newly uploaded packages use the current tag.
   for (const { name, visible, tags } of statuses) {
     if (stage === "platforms" || (stage === "root" && name === packageName))
       continue;
-    const requireTag =
-      distTag === context.distributionTag || submitted.includes(name);
-    if (!visible || (requireTag && tags[distTag] !== version))
+    const original = name === packageName ? env.ROOT_TAG : env.PLATFORM_TAG;
+    if (original !== context.distributionTag && original !== distTag)
+      throw new Error("Invalid submission tag");
+    const moved =
+      original === "canary" &&
+      original !== distTag &&
+      typeof tags.canary === "string" &&
+      !history.has(parseCanaryVersion(tags.canary) ?? context.sourceSha);
+    if (!visible || (!moved && tags[original] !== version))
       throw new Error(
-        `npm registry has yet to expose ${name}@${version} under ${distTag}`,
+        `npm registry has yet to expose ${name}@${version} under ${original}`,
       );
   }
   const missing = uploads.filter(
@@ -281,5 +269,5 @@ export async function publishNpmRelease(
   );
   for (const result of results)
     if (result.status === "rejected") throw result.reason;
-  return { packages, submitted: missing.map(({ name }) => name) };
+  return { packages, distTag };
 }

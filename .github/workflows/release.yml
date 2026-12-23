@@ -323,7 +323,7 @@ jobs:
       contents: read
       id-token: write
     outputs:
-      submitted: ${{ steps.publish.outputs.submitted }}
+      tag: ${{ steps.publish.outputs.tag }}
       packages: ${{ steps.publish.outputs.packages }}
       standalone_sha256: ${{ steps.publish.outputs.standalone_sha256 }}
     steps: &publication
@@ -383,9 +383,9 @@ jobs:
       PUBLISH_STAGE: root
       QUALIFIED_PACKAGES: ${{ needs.platforms.outputs.packages }}
       STANDALONE_SHA256: ${{ needs.platforms.outputs.standalone_sha256 }}
-      PUBLISHED_PLATFORMS: ${{ needs.platforms.outputs.submitted }}
+      PLATFORM_TAG: ${{ needs.platforms.outputs.tag }}
     outputs:
-      submitted: ${{ steps.publish.outputs.submitted }}
+      tag: ${{ steps.publish.outputs.tag }}
     steps: *publication
 
   publish:
@@ -399,8 +399,8 @@ jobs:
       PUBLISH_STAGE: verify
       QUALIFIED_PACKAGES: ${{ needs.platforms.outputs.packages }}
       STANDALONE_SHA256: ${{ needs.platforms.outputs.standalone_sha256 }}
-      PUBLISHED_PLATFORMS: ${{ needs.platforms.outputs.submitted }}
-      PUBLISHED_ROOT: ${{ needs.root.outputs.submitted }}
+      PLATFORM_TAG: ${{ needs.platforms.outputs.tag }}
+      ROOT_TAG: ${{ needs.root.outputs.tag }}
     outputs:
       receipt: ${{ steps.publish.outputs.receipt }}
       digest: ${{ steps.publish.outputs.digest }}

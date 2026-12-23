@@ -44,7 +44,7 @@ if (
   !/^[a-f0-9]{64}$/u.test(standaloneSha256 ?? "")
 )
   throw new Error("Missing standalone digest");
-const { packages, submitted } = await publishNpmRelease(
+const { packages, distTag } = await publishNpmRelease(
   Bun.argv.slice(2),
   {
     fetch: (url) =>
@@ -72,8 +72,8 @@ const { packages, submitted } = await publishNpmRelease(
 if (stage !== "verify") {
   await appendFile(
     process.env.GITHUB_OUTPUT!,
-    "submitted=" +
-      JSON.stringify(submitted) +
+    "tag=" +
+      distTag +
       "\n" +
       "packages=" +
       JSON.stringify(packages) +

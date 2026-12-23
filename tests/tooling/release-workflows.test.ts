@@ -804,7 +804,7 @@ describe("release workflow contracts", () => {
       environment: "npm-registry-visibility",
       env: {
         PUBLISH_STAGE: "root",
-        PUBLISHED_PLATFORMS: "${{ needs.platforms.outputs.submitted }}",
+        PLATFORM_TAG: "${{ needs.platforms.outputs.tag }}",
       },
       permissions: { contents: "read", "id-token": "write" },
     });
@@ -813,7 +813,7 @@ describe("release workflow contracts", () => {
       environment: "npm-registry-visibility",
       env: {
         PUBLISH_STAGE: "verify",
-        PUBLISHED_ROOT: "${{ needs.root.outputs.submitted }}",
+        ROOT_TAG: "${{ needs.root.outputs.tag }}",
       },
       permissions: { contents: "read" },
     });

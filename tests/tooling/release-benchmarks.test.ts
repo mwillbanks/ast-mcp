@@ -998,14 +998,13 @@ test("reuse requires identical packed workers, dependencies and library code exc
         source,
         await pack(target, worker, dep, code),
         target,
-        await mkdtemp(join(root, "compare-")),
       );
     expect(await compare()).toBe(true);
     expect(await compare("changed")).toBe(false);
     expect(await compare(undefined, "2")).toBe(false);
     expect(await compare(undefined, undefined, "changed")).toBe(false);
     await expect(
-      equivalentLibraries(file, "bad", source, file, target, root),
+      equivalentLibraries(file, "bad", source, file, target),
     ).rejects.toThrow("integrity");
   } finally {
     await rm(root, { recursive: true, force: true });
