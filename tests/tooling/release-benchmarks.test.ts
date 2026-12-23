@@ -323,6 +323,14 @@ describe("release benchmark evidence", () => {
         ({ regressedRounds, ...entry }) => entry,
       ),
     };
+    // The same median passes v1 even though three matching pairs exceed both floors.
+    for (const cell of legacy.observations) {
+      const times =
+        cell.variant === "baseline"
+          ? [25, 50, 100, 150, 200]
+          : [100, 150, 200, 25, 50];
+      cell.workflowP95Ms = times[cell.round - 1]!;
+    }
     expect(verifyReleaseBenchmarks(legacy, release)).toEqual(legacy);
     expect(() =>
       verifyReleaseBenchmarks({ ...legacy, schema: "unknown" }, release),
