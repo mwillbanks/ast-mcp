@@ -1,4 +1,12 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import {
+  copyFile,
+  symlink,
+  mkdir,
+  mkdtemp,
+  readFile,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 
@@ -11,23 +19,13 @@ import {
 import registerCodeIntelligence from "../../src/tools/code-intelligence.ts";
 import registerFileTools from "../../src/tools/files.ts";
 import registerTextSearch from "../../src/tools/text-search.ts";
-
-export const LEAN_CALL_TARGETS = {
-  "literal-search-large-file": 1,
-  "broad-symbol-search": 1,
-  "same-file-callers": 1,
-  "match-lines-read": 1,
-  "partial-batch": 1,
-  "patch-from-read-sha": 2,
-} as const;
-export type LeanTaskId = keyof typeof LEAN_CALL_TARGETS;
-
-// broad-symbol-search may spend one extra continuation call, only when the
-// first page reports truncation.
-export const LEAN_MAX_CALLS: Record<LeanTaskId, number> = {
-  ...LEAN_CALL_TARGETS,
-  "broad-symbol-search": 2,
-};
+import {
+  LEAN_CALL_TARGETS,
+  type LeanTaskId,
+  type Measurements,
+  qualifyLean,
+  ROUNDS,
+} from "./lean-gate.ts";
 
 const BROAD_FILE_COUNT = 210;
 
@@ -189,6 +187,77 @@ async function measure(
   };
 }
 
+function singleRead(reply: LeanReply, label: string) {
+  const { files } = requireData(reply, label);
+  if (
+    !Array.isArray(files) ||
+    files.length !== 1 ||
+    files[0]?.status !== "fulfilled"
+  )
+    throw new Error(label + " expected one fulfilled outcome");
+  return files[0].value;
+}
+
+function searchPage(reply: LeanReply, label: string) {
+  const data = requireData(reply, label);
+  assertHonestSearch(data, label);
+  if (
+    !Array.isArray(data.items) ||
+    !data.items.length ||
+    data.total !== data.items.length
+  )
+    throw new Error(`${label} returned missing or inconsistent items`);
+  const continues = data.cursor !== undefined;
+  if (
+    data.truncated !== continues ||
+    data.exhaustive !== !continues ||
+    (continues &&
+      (label !== "search" ||
+        typeof data.cursor !== "string" ||
+        !data.cursor.length))
+  )
+    throw new Error(`${label} returned inconsistent continuation metadata`);
+  return data;
+}
+
+function validateBroadPages(
+  pages: ReturnType<typeof searchPage>[],
+  count: number,
+) {
+  const expected = new Map(
+    Array.from(
+      { length: count },
+      (_, index) =>
+        [
+          `broad-${String(index).padStart(3, "0")}.ts`,
+          `broadMarker${index}`,
+        ] as const,
+    ),
+  );
+  for (const page of pages) {
+    if (
+      !Number.isSafeInteger(page.scan?.candidates) ||
+      page.scan.candidates < count
+    )
+      throw new Error("broad-symbol-search candidate count below fixture size");
+    for (const item of page.items) {
+      if (expected.get(item.path) !== item.name || !expected.delete(item.path))
+        throw new Error(
+          `broad-symbol-search unexpected or duplicate symbol: ${item.path}`,
+        );
+    }
+  }
+  if (expected.size || pages.at(-1).truncated)
+    throw new Error("broad-symbol-search incomplete fixture coverage");
+}
+
+const patchSource = "export const leanPatchValue = 'before';\n";
+const patchResult = "export const leanPatchValue = 'after';\n";
+
+function digest(text: string) {
+  return new Bun.CryptoHasher("sha256").update(text).digest("hex");
+}
+
 export async function executeLeanTasks(
   call: LeanCall,
   fixture: LeanFixture,
@@ -198,22 +267,41 @@ export async function executeLeanTasks(
       paths: ["big.ts"],
       pattern: "30_000",
     });
-    assertHonestSearch(requireData(reply, "text_search"), "text_search");
+    const { items } = searchPage(reply, "text_search");
+    const hits = items.map(
+      ({ path, line, column, text }: Record<string, unknown>) => [
+        path,
+        line,
+        column,
+        text,
+      ],
+    );
+    if (
+      !Bun.deepEquals(hits, [
+        ["big.ts", 11, 11, "const a = 30_000;"],
+        ["big.ts", 3001, 10, "  return 30_000 + 1;"],
+        ["big.ts", 5999, 1, "30_000;30_000"],
+        ["big.ts", 5999, 8, "30_000;30_000"],
+        ["big.ts", 6000, 5, "x = 30_000"],
+      ])
+    )
+      throw new Error("literal-search-large-file matches differ from fixture");
     return [reply];
   });
 
   const broad = await measure(call, async (dial) => {
     const input = { query: "broadMarker", limit: 1000 };
     const first = await dial("search", input);
-    const firstData = requireData(first, "search");
-    assertHonestSearch(firstData, "search");
+    const firstData = searchPage(first, "search");
+    const pages = [firstData];
     const replies = [first];
     const cursor = firstData.cursor;
     if (cursor) {
       const second = await dial("search", { ...input, cursor });
-      assertHonestSearch(requireData(second, "search"), "search");
+      pages.push(searchPage(second, "search"));
       replies.push(second);
     }
+    validateBroadPages(pages, fixture.broadFileCount);
     return replies;
   });
 
@@ -222,7 +310,17 @@ export async function executeLeanTasks(
       paths: ["same-file.ts"],
       target: "leanTarget",
     });
-    assertHonestSearch(requireData(reply, "callers"), "callers");
+    const { items } = searchPage(reply, "callers");
+    const edge = items[0];
+    if (
+      items.length !== 1 ||
+      edge.path !== "same-file.ts" ||
+      edge.line !== 2 ||
+      edge.caller !== "leanCaller" ||
+      edge.callee !== "leanTarget" ||
+      JSON.stringify(edge).includes("..")
+    )
+      throw new Error("same-file-callers returned the wrong call edge");
     return [reply];
   });
 
@@ -236,10 +334,9 @@ export async function executeLeanTasks(
         },
       ],
     });
-    const matchOutcome = requireData(reply, "file_read match-lines").files[0];
-    if (matchOutcome?.status !== "fulfilled")
-      throw new Error("match-lines-read file_read was not fulfilled");
-    const matchValue = matchOutcome.value;
+    const matchValue = singleRead(reply, "file_read match-lines");
+    if (!matchValue.sha256 || "capabilities" in matchValue)
+      throw new Error("match-lines-read expected a lean read with a digest");
     if (!Array.isArray(matchValue.matches) || matchValue.matches.length === 0)
       throw new Error("match-lines-read returned no matches");
     const expectedMatches = [
@@ -264,18 +361,19 @@ export async function executeLeanTasks(
       })),
     });
     const batchFiles = requireData(reply, "file_read batch").files;
-    const statuses = Array.isArray(batchFiles)
-      ? batchFiles.map((entry: any) => entry?.status)
-      : [];
-    const expectedStatuses = [
-      "fulfilled",
-      "rejected",
-      "fulfilled",
-      "fulfilled",
-    ];
-    if (JSON.stringify(statuses) !== JSON.stringify(expectedStatuses))
+    const expected = ["one\n", null, "two\n", "three\n"];
+    if (
+      !Array.isArray(batchFiles) ||
+      batchFiles.length !== expected.length ||
+      !expected.every((content, index) => {
+        const entry = batchFiles[index];
+        return content === null
+          ? entry?.status === "rejected" && entry.error?.code === "ENOENT"
+          : entry?.status === "fulfilled" && entry.value?.content === content;
+      })
+    )
       throw new Error(
-        `partial-batch per-item statuses differ: ${JSON.stringify(statuses)}`,
+        "partial-batch expected intact siblings and a missing file rejection",
       );
     return [reply];
   });
@@ -284,21 +382,25 @@ export async function executeLeanTasks(
     const read = await dial("file_read", {
       files: [{ filePath: fixture.patchFile, mode: "text" }],
     });
-    const readOutcome = requireData(read, "file_read patch source").files[0];
-    if (readOutcome?.status !== "fulfilled")
-      throw new Error("patch-from-read-sha read was not fulfilled");
+    const source = singleRead(read, "file_read patch source");
+    if (source.content !== patchSource || source.sha256 !== digest(patchSource))
+      throw new Error("patch-from-read-sha source or digest differs");
     const patched = await dial("file_patch", {
       files: {
         [fixture.patchFile]: {
           aiderBlocks: [{ replace: "'after'", search: "'before'" }],
-          expectedSha256: readOutcome.value.sha256,
+          expectedSha256: source.sha256,
           patchStrategy: "aider_block",
         },
       },
     });
-    requireData(patched, "file_patch");
+    const receipts = Object.values(
+      requireData(patched, "file_patch").files,
+    ) as { sha256?: string }[];
+    if (receipts.length !== 1 || receipts[0].sha256 !== digest(patchResult))
+      throw new Error("patch-from-read-sha result digest differs");
     const landed = await readFile(fixture.patchFile, "utf8");
-    if (!landed.includes("'after'"))
+    if (landed !== patchResult)
       throw new Error(`patch-from-read-sha did not land: ${landed}`);
     return [read, patched];
   });
@@ -313,121 +415,97 @@ export async function executeLeanTasks(
   };
 }
 
-type Baseline = Record<
-  LeanTaskId,
-  { calls: number; wallMs: number; outputBytes: number }
->;
-
+// Source that produced lean-surface-baseline.json. Never use a moving branch
+// or the candidate itself as the latency control.
+const REFERENCE = "9bc8bd15360a49b8a230658721878943fc766918";
 const BASELINE_PATH = path.join(import.meta.dir, "lean-surface-baseline.json");
 
-async function main(): Promise<number> {
-  const updateBaseline = process.argv.includes("--update-baseline");
+export async function sampleLean(): Promise<Measurements> {
   const root = await mkdtemp(path.join(os.tmpdir(), "ast-mcp-lean-bench-"));
-  const failures: string[] = [];
   try {
     const fixture = await buildLeanFixture(root);
     const harness = createLeanHarness(root);
-    let results: Record<LeanTaskId, LeanTaskResult>;
     try {
-      results = await executeLeanTasks(harness.call, fixture);
+      const results = await executeLeanTasks(harness.call, fixture);
+      return Object.fromEntries(
+        Object.entries(results).map(
+          ([task, { calls, wallMs, outputBytes }]) => [
+            task,
+            { calls, wallMs, outputBytes },
+          ],
+        ),
+      ) as Measurements;
     } finally {
       await harness.close();
     }
-    const measurements = Object.fromEntries(
-      (Object.keys(LEAN_CALL_TARGETS) as LeanTaskId[]).map((task) => {
-        const result = results[task];
-        return [
-          task,
-          {
-            calls: result.calls,
-            wallMs: Math.round(result.wallMs),
-            outputBytes: result.outputBytes,
-          },
-        ];
-      }),
-    ) as Baseline;
-
-    let baseline: Partial<Baseline> | undefined;
-    let baselineError: string | undefined;
-    try {
-      const parsed = JSON.parse(await readFile(BASELINE_PATH, "utf8"));
-      const tasks = Object.keys(LEAN_CALL_TARGETS) as LeanTaskId[];
-      const valid =
-        parsed &&
-        typeof parsed === "object" &&
-        tasks.every((task) => {
-          const entry = parsed[task];
-          return (
-            entry &&
-            Number.isFinite(entry.calls) &&
-            Number.isFinite(entry.wallMs) &&
-            Number.isFinite(entry.outputBytes)
-          );
-        });
-      if (!valid) throw new Error("baseline has an unexpected shape");
-      baseline = parsed;
-    } catch (error) {
-      baseline = undefined;
-      baselineError = error instanceof Error ? error.message : String(error);
-    }
-    if (!updateBaseline && !baseline)
-      failures.push(
-        `baseline missing, corrupt, or unreadable (${baselineError}); run with --update-baseline to create it`,
-      );
-    for (const task of Object.keys(LEAN_CALL_TARGETS) as LeanTaskId[]) {
-      const measured = measurements[task];
-      if (measured.calls > LEAN_MAX_CALLS[task])
-        failures.push(
-          `${task}: ${measured.calls} calls exceeds target ${LEAN_CALL_TARGETS[task]}`,
-        );
-      if (
-        task === "broad-symbol-search" &&
-        measured.calls === 2 &&
-        (results[task].replies[0] as any)?.structuredContent?.data
-          ?.truncated !== true
-      )
-        failures.push(
-          "broad-symbol-search: continuation used without a truncated first page",
-        );
-      const prior = baseline?.[task];
-      if (prior && !updateBaseline) {
-        if (
-          prior.outputBytes > 0 &&
-          measured.outputBytes > prior.outputBytes * 1.2
-        )
-          failures.push(
-            `${task}: outputBytes ${measured.outputBytes} exceeds allowed max ${Math.floor(prior.outputBytes * 1.2)} (1.2x baseline ${prior.outputBytes})`,
-          );
-        if (
-          Number.isFinite(prior.wallMs) &&
-          prior.wallMs > 0 &&
-          measured.wallMs > prior.wallMs * 2
-        )
-          failures.push(
-            `${task}: wallMs ${measured.wallMs} exceeds allowed max ${Math.floor(prior.wallMs * 2)} (2x baseline ${prior.wallMs})`,
-          );
-      }
-    }
-
-    if (updateBaseline && failures.length === 0)
-      await writeFile(
-        BASELINE_PATH,
-        JSON.stringify(measurements, null, 2) + "\n",
-      );
-    console.log(
-      JSON.stringify(
-        { targets: LEAN_CALL_TARGETS, measurements, failures },
-        null,
-        2,
-      ),
-    );
-    return failures.length === 0 ? 0 : 1;
-  } catch (error) {
-    console.error(error);
-    return 1;
   } finally {
     await rm(root, { force: true, recursive: true });
   }
 }
 
-if (import.meta.main) process.exit(await main());
+// A new process keeps module caches and JIT warmup out of subsequent samples.
+function coldSample(script: string): Measurements {
+  const child = Bun.spawnSync(
+    [
+      process.execPath,
+      "-e",
+      "const harness = await import(process.argv[1]); console.log(JSON.stringify(await harness.sampleLean()))",
+      script,
+    ],
+    { stderr: "inherit" },
+  );
+  if (!child.success) throw new Error(`Lean sample failed: ${script}`);
+  return JSON.parse(child.stdout.toString());
+}
+
+async function main() {
+  const root = await mkdtemp(path.join(os.tmpdir(), "ast-mcp-lean-control-"));
+  try {
+    const archive = path.join(root, "reference.tar");
+    await Bun.$`git archive --output=${archive} ${REFERENCE} src package.json`;
+    await Bun.$`tar -xf ${archive} -C ${root}`;
+    await symlink(
+      path.resolve("node_modules"),
+      path.join(root, "node_modules"),
+      "junction",
+    );
+    const control = path.join(root, "scripts/benchmark", import.meta.file);
+    await mkdir(path.dirname(control), { recursive: true });
+    await copyFile(import.meta.path, control);
+    await copyFile(
+      path.join(import.meta.dir, "lean-gate.ts"),
+      path.join(path.dirname(control), "lean-gate.ts"),
+    );
+    const reference: Measurements[] = [];
+    const candidate: Measurements[] = [];
+    for (let round = 0; round < ROUNDS; round++) {
+      const pair = [
+        [control, reference],
+        [import.meta.path, candidate],
+      ] as const;
+      for (const [script, samples] of round % 2 ? pair.toReversed() : pair)
+        samples.push(coldSample(script));
+    }
+    const update = process.argv.includes("--update-baseline");
+    const baseline = update
+      ? Object.fromEntries(
+          (Object.keys(LEAN_CALL_TARGETS) as LeanTaskId[]).map((task) => [
+            task,
+            reference
+              .map((row) => row[task])
+              .sort((a, b) => a.wallMs - b.wallMs)[Math.floor(ROUNDS / 2)],
+          ]),
+        )
+      : JSON.parse(await readFile(BASELINE_PATH, "utf8"));
+    console.log(
+      JSON.stringify({ referenceSha: REFERENCE, reference, candidate }),
+    );
+    qualifyLean(baseline, reference, candidate);
+    if (update)
+      await writeFile(BASELINE_PATH, JSON.stringify(baseline, null, 2) + "\n");
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+}
+
+if (import.meta.main) await main();

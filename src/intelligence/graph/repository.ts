@@ -40,11 +40,11 @@ function encodeStoredNode(node: GraphNode): GraphNode {
   const logicalNodeId = Buffer.from(node.nodeId).toString("base64url");
   const logicalName = Buffer.from(node.canonicalName).toString("base64url");
   const canonicalName = `${storageNodeVersionPrefix}${logicalNodeId}:${node.contentFingerprint}:${logicalName}`;
-  return GraphNodeSchema.parse({
+  return {
     ...node,
     canonicalName,
     nodeId: graphNodeIdentity({ canonicalName, kind: node.kind }),
-  });
+  };
 }
 
 function decodeStoredNode(node: GraphNode): GraphNode {
@@ -104,6 +104,8 @@ function decodeStoredNode(node: GraphNode): GraphNode {
   });
 }
 
+// Remap already validated records. Both directions parse the complete
+// result with GraphSnapshotSchema before returning it to the caller.
 function remapMemberships(
   memberships: readonly RevisionMembership[],
   entityIds: Readonly<
@@ -113,7 +115,7 @@ function remapMemberships(
   return memberships.map((membership) => {
     const entityId = entityIds[membership.entityKind].get(membership.entityId);
     if (!entityId) throw new Error("graph_storage_identity_missing");
-    return RevisionMembershipSchema.parse({
+    return {
       ...membership,
       entityId,
       membershipId: revisionMembershipIdentity({
@@ -122,7 +124,7 @@ function remapMemberships(
         generationId: membership.generationId,
         revisionId: membership.revisionId,
       }),
-    });
+    };
   });
 }
 
@@ -134,7 +136,7 @@ function encodeStoredSnapshot(snapshot: GraphSnapshot): GraphSnapshot {
     snapshot.occurrences.map((occurrence) => {
       const nodeId = nodeRecords.get(occurrence.nodeId)?.nodeId;
       if (!nodeId) throw new Error("graph_node_storage_identity_missing");
-      const stored = GraphOccurrenceSchema.parse({
+      const stored = {
         ...occurrence,
         nodeId,
         occurrenceId: graphOccurrenceIdentity({
@@ -144,7 +146,7 @@ function encodeStoredSnapshot(snapshot: GraphSnapshot): GraphSnapshot {
           role: occurrence.role,
           sourceArtifactId: occurrence.sourceArtifactId,
         }),
-      });
+      };
       return [occurrence.occurrenceId, stored];
     }),
   );
@@ -154,7 +156,7 @@ function encodeStoredSnapshot(snapshot: GraphSnapshot): GraphSnapshot {
       const targetNodeId = nodeRecords.get(edge.targetNodeId)?.nodeId;
       if (!sourceNodeId || !targetNodeId)
         throw new Error("graph_node_storage_identity_missing");
-      const stored = GraphEdgeSchema.parse({
+      const stored = {
         ...edge,
         edgeId: graphEdgeIdentity({
           discriminator: edge.discriminator,
@@ -164,7 +166,7 @@ function encodeStoredSnapshot(snapshot: GraphSnapshot): GraphSnapshot {
         }),
         sourceNodeId,
         targetNodeId,
-      });
+      };
       return [edge.edgeId, stored];
     }),
   );
@@ -176,7 +178,7 @@ function encodeStoredSnapshot(snapshot: GraphSnapshot): GraphSnapshot {
       )?.occurrenceId;
       if (!edgeId || !occurrenceId)
         throw new Error("graph_storage_identity_missing");
-      const stored = GraphEvidenceSchema.parse({
+      const stored = {
         ...evidence,
         edgeId,
         evidenceId: graphEvidenceIdentity({
@@ -190,7 +192,7 @@ function encodeStoredSnapshot(snapshot: GraphSnapshot): GraphSnapshot {
           sourceArtifactId: evidence.sourceArtifactId,
         }),
         occurrenceId,
-      });
+      };
       return [evidence.evidenceId, stored];
     }),
   );
@@ -234,7 +236,7 @@ function decodeStoredSnapshot(snapshot: GraphSnapshot): GraphSnapshot {
     snapshot.occurrences.map((stored) => {
       const nodeId = nodeRecords.get(stored.nodeId)?.nodeId;
       if (!nodeId) throw new Error("graph_node_storage_identity_missing");
-      const logical = GraphOccurrenceSchema.parse({
+      const logical = {
         ...stored,
         nodeId,
         occurrenceId: graphOccurrenceIdentity({
@@ -244,7 +246,7 @@ function decodeStoredSnapshot(snapshot: GraphSnapshot): GraphSnapshot {
           role: stored.role,
           sourceArtifactId: stored.sourceArtifactId,
         }),
-      });
+      };
       return [stored.occurrenceId, logical];
     }),
   );
@@ -254,7 +256,7 @@ function decodeStoredSnapshot(snapshot: GraphSnapshot): GraphSnapshot {
       const targetNodeId = nodeRecords.get(stored.targetNodeId)?.nodeId;
       if (!sourceNodeId || !targetNodeId)
         throw new Error("graph_node_storage_identity_missing");
-      const logical = GraphEdgeSchema.parse({
+      const logical = {
         ...stored,
         edgeId: graphEdgeIdentity({
           discriminator: stored.discriminator,
@@ -264,7 +266,7 @@ function decodeStoredSnapshot(snapshot: GraphSnapshot): GraphSnapshot {
         }),
         sourceNodeId,
         targetNodeId,
-      });
+      };
       return [stored.edgeId, logical];
     }),
   );
@@ -276,7 +278,7 @@ function decodeStoredSnapshot(snapshot: GraphSnapshot): GraphSnapshot {
       )?.occurrenceId;
       if (!edgeId || !occurrenceId)
         throw new Error("graph_storage_identity_missing");
-      const logical = GraphEvidenceSchema.parse({
+      const logical = {
         ...stored,
         edgeId,
         evidenceId: graphEvidenceIdentity({
@@ -290,7 +292,7 @@ function decodeStoredSnapshot(snapshot: GraphSnapshot): GraphSnapshot {
           sourceArtifactId: stored.sourceArtifactId,
         }),
         occurrenceId,
-      });
+      };
       return [stored.evidenceId, logical];
     }),
   );

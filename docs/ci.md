@@ -91,3 +91,16 @@ Both channels verify the six platform packages before the root. Only a verified 
 - To check for missed requests now, dispatch **Reconcile main canaries** on `main`. It does not retry failed requests.
 - For a missing run, dispatch **CI** on `main`. Set only `canary_sha` to the full first-parent commit ID, or only `stable_sha` to the original approved release merge ID. Do not use the current tip as a substitute. Historical dispatches must pass the same proof checks. Investigate missing evidence or conflicting bytes before proceeding.
 - For a failed documentation refresh after publication, rerun the failed documentation job. Historical macOS backfills remain separate from hosted measurements.
+
+## Lean release qualification
+
+Run `bun run lean:measure` from a checkout with full Git history. The gate compares
+five cold runs per side on the same machine, alternating which side starts.
+The control uses the source revision that produced the checked-in baseline,
+with the candidate's Bun runtime and dependencies. Each task must stay within
+twice the control median. Every sample must satisfy fixture assertions, call
+limits and the checked-in 1.2× output budget.
+
+Historical recovery runs the candidate's full coverage suite and other hk
+checks. It uses the main event's lean harness against the candidate's source
+before binding a version or packaging.

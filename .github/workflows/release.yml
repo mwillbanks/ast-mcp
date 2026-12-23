@@ -155,7 +155,21 @@ jobs:
       - name: Full hk checks including coverage and lean budgets
         env:
           AST_MCP_SKIP_PACKAGE_SMOKE: "1"
-        run: mise exec -- hk run coverage --all --github-annotations
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]; then
+            mise exec -- hk run coverage --all --github-annotations
+          else
+            # Historical coverage steps bundle the obsolete gate with the full suite.
+            mise exec -- hk run coverage --all --github-annotations --skip-step coverage
+            bun run test:coverage
+            controller="$(mktemp -d "$RUNNER_TEMP/lean.XXXXXXXX")"
+            git archive "$GITHUB_SHA" scripts/benchmark/ | tar -x -C "$controller"
+            ln -s "$GITHUB_WORKSPACE/src" "$controller/src"
+            ln -s "$GITHUB_WORKSPACE/node_modules" "$controller/node_modules"
+            bun "$controller/scripts/benchmark/benchmark-lean-surface.ts"
+          fi
       - name: Bind the qualified package version
         env:
           RELEASE_CONTEXT: ${{ needs.release.outputs.context }}

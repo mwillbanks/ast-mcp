@@ -333,13 +333,35 @@ export const IMMUTABLE_TABLES = new Set<LanceTableName>([
   "summaries",
 ]);
 
+// Only the expected contracts are constant. Validate each live Arrow schema
+// afresh, including metadata and nested fields, even on a repeated open.
+const expectedSignatures = new Map(
+  ALL_TABLES.map(
+    (table) => [table, arrowSchemaSignature(TABLE_SCHEMAS[table])] as const,
+  ),
+);
+const legacySignatures = new Map<LanceTableName, string>(
+  COMPLETE_GENERATION_TABLES.map((table) => {
+    const expected = TABLE_SCHEMAS[table];
+    const legacy = new Schema(
+      expected.fields.filter(
+        (field) => field.name !== "publication_generation_id",
+      ),
+      expected.metadata,
+    );
+    return [table, arrowSchemaSignature(legacy)];
+  }),
+);
+
 export function assertCompatibleSchema(
   table: LanceTableName,
   actual: SchemaLike,
-): void {
-  const expected = TABLE_SCHEMAS[table];
+  allowLegacy = false,
+): "current" | "legacy" {
   const actualSignature = arrowSchemaSignature(actual);
-  const expectedSignature = arrowSchemaSignature(expected);
+  const expectedSignature = expectedSignatures.get(table);
+  if (allowLegacy && actualSignature === legacySignatures.get(table))
+    return "legacy";
   if (actualSignature !== expectedSignature) {
     throw new StorageError(
       "invalid_schema",
@@ -348,6 +370,7 @@ export function assertCompatibleSchema(
       { actual: actualSignature, expected: expectedSignature, table },
     );
   }
+  return "current";
 }
 
 export type StorageRow = Record<string, unknown>;
