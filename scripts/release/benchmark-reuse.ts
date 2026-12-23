@@ -40,7 +40,14 @@ function normalizeBundle(text: string, context: ReleaseContext) {
 }
 
 async function runtimeFiles(archive: string, context: ReleaseContext) {
-  // Never extract archive paths onto the runner filesystem.
+  // Bun.Archive.files omits links. Reject non-regular runtime members
+  // before comparing file contents without extracting to the runner.
+  const listing =
+    await Bun.$`tar -tvzf ${archive} package/dist package/package.json`
+      .quiet()
+      .text();
+  if (/^[^d\n-]/mu.test(listing))
+    throw new Error("Unexpected benchmark archive member type");
   const files = await new Bun.Archive(await Bun.file(archive).bytes()).files([
     "package/dist/**",
     "package/package.json",

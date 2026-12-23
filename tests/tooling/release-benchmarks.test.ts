@@ -1,5 +1,5 @@
 import { describe, expect, spyOn, test } from "bun:test";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -1003,6 +1003,14 @@ test("reuse requires identical packed workers, dependencies and library code exc
     expect(await compare("changed")).toBe(false);
     expect(await compare(undefined, "2")).toBe(false);
     expect(await compare(undefined, undefined, "changed")).toBe(false);
+    const linked = join(root, "linked.tgz");
+    await mkdir(join(root, "package/dist"), { recursive: true });
+    await Bun.write(join(root, "package/package.json"), "{}");
+    await symlink("../package.json", join(root, "package/dist/link"));
+    await Bun.$`tar -czf ${linked} -C ${root} package`;
+    await expect(
+      equivalentLibraries(file, integrity, source, linked, target),
+    ).rejects.toThrow("member type");
     await expect(
       equivalentLibraries(file, "bad", source, file, target),
     ).rejects.toThrow("integrity");
