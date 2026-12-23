@@ -34,15 +34,15 @@ function measurement(row: Measurements, task: LeanTaskId, label: string) {
   return value;
 }
 
-function medianTime(
+function validatedTimes(
   samples: Measurements[],
   side: string,
   task: LeanTaskId,
   maxBytes: number,
-): number {
+): number[] {
   if (!Array.isArray(samples) || samples.length !== ROUNDS)
     throw new Error(`${side}: expected ${ROUNDS} rounds`);
-  const times = Array.from(samples, (row, index) => {
+  return Array.from(samples, (row, index) => {
     const label = `${side} round ${index + 1}`;
     const { calls, outputBytes, wallMs } = measurement(row, task, label);
     if (calls > LEAN_MAX_CALLS[task])
@@ -55,7 +55,6 @@ function medianTime(
       );
     return wallMs;
   });
-  return times.sort((a, b) => a - b)[Math.floor(ROUNDS / 2)];
 }
 
 export function qualifyLean(
@@ -66,11 +65,15 @@ export function qualifyLean(
   for (const task of Object.keys(LEAN_CALL_TARGETS) as LeanTaskId[]) {
     const prior = measurement(baseline, task, "baseline");
     const maxBytes = Math.floor(prior.outputBytes * 1.2);
-    const before = medianTime(reference, "reference", task, maxBytes);
-    const after = medianTime(candidate, "candidate", task, maxBytes);
-    if (after > before * 2)
+    const before = validatedTimes(reference, "reference", task, maxBytes);
+    const after = validatedTimes(candidate, "candidate", task, maxBytes);
+    // Compare within each alternating pair before taking the median. Sorting
+    // each side independently can compare samples from different load regimes.
+    const margins = after.map((time, index) => time - 2 * before[index]!);
+    const median = margins.sort((a, b) => a - b)[Math.floor(ROUNDS / 2)]!;
+    if (median > 0)
       throw new Error(
-        `${task}: median wallMs ${after} exceeds 2x reference median ${before}`,
+        `${task}: median wallMs over paired 2x budget by ${median} ms; reference ${before.join(", ")}; candidate ${after.join(", ")}`,
       );
   }
 }

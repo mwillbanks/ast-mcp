@@ -59,8 +59,8 @@ Both channels verify the six platform packages before the root. Only a verified 
 Run `bun run lean:measure` from a checkout with full Git history. The gate compares
 five cold runs per side on the same machine, alternating which side starts.
 The control uses the source revision that produced the checked-in baseline,
-with the candidate's Bun runtime and dependencies. Each task must stay within
-twice the control median. Every sample must satisfy fixture assertions, call
+with the candidate's Bun runtime and dependencies. Compare each task with twice its control time in the same round.
+A task fails if the candidate exceeds that limit in three or more rounds. Every sample must satisfy fixture assertions, call
 limits and the checked-in 1.2× output budget.
 
 Historical recovery runs the candidate's full coverage suite and other hk

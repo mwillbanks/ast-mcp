@@ -176,6 +176,12 @@ jobs:
           RELEASE_CONTEXT: ${{ inputs.release_context }}
         run: bun scripts/release/context.ts apply
       - run: bun ci --ignore-scripts
+      - name: Select smoke harness from the workflow commit
+        if: inputs.ref != github.sha
+        shell: bash
+        run: |
+          set -euo pipefail
+          git archive "$GITHUB_SHA" scripts/build/qualify-standalone.ts scripts/build/standalone-plan.ts scripts/build/qualify-npm.ts | tar -x
       - uses: actions/download-artifact@v8
         if: inputs.registry_version == ''
         with:
