@@ -105,7 +105,9 @@ describe("standalone release contracts", () => {
     ).toEqual(targets);
     expect(
       qualify.steps
-        ?.filter((step) => step.run?.includes("qualify-standalone.ts"))
+        ?.filter((step) =>
+          step.run?.includes("bun scripts/build/qualify-standalone.ts"),
+        )
         .map(({ run }) => run?.includes("--smoke")),
     ).toEqual([true, true]);
 
@@ -127,6 +129,60 @@ describe("standalone release contracts", () => {
             "${{ inputs.channel }}-standalone-release-matrix",
         ),
       ).toBe(true);
+    }
+  });
+
+  test("historical smoke tests use current drivers without replacing build inputs", async () => {
+    const steps = job(standalone, "qualify").steps!;
+    const index = steps.findIndex((step) => step.run?.includes("git archive"));
+    expect(index).toBeGreaterThan(
+      steps.findIndex((step) => step.run?.includes("context.ts apply")),
+    );
+    expect(index).toBeLessThan(
+      steps.findIndex((step) => step.run?.includes("--smoke")),
+    );
+    expect(steps[index]?.if).toBe("inputs.ref != github.sha");
+    const command = steps[index]!.run!;
+    expect(command).toContain(
+      'git archive "$GITHUB_SHA" scripts/build/qualify-standalone.ts scripts/build/standalone-plan.ts scripts/build/qualify-npm.ts | tar -x',
+    );
+    for (const name of ["compile", "build"]) {
+      expect(
+        job(standalone, name).steps?.some((step) =>
+          step.run?.includes("git archive"),
+        ),
+      ).toBeFalse();
+    }
+    const fixture = await mkdtemp(join(tmpdir(), "historical-smoke-"));
+    try {
+      await mkdir(join(fixture, "scripts/build"), { recursive: true });
+      await writeFile(
+        join(fixture, "scripts/build/qualify-standalone.ts"),
+        "legacy",
+      );
+      await writeFile(join(fixture, "package.json"), "candidate");
+      await $`bash -c ${command}`
+        .cwd(fixture)
+        .env({
+          ...process.env,
+          GIT_DIR: (await $`git rev-parse --absolute-git-dir`.text()).trim(),
+          GITHUB_SHA: "HEAD",
+        })
+        .quiet();
+      for (const file of [
+        "qualify-standalone.ts",
+        "standalone-plan.ts",
+        "qualify-npm.ts",
+      ]) {
+        expect(
+          await readFile(join(fixture, "scripts/build", file), "utf8"),
+        ).toBe(await readFile(join("scripts/build", file), "utf8"));
+      }
+      expect(await readFile(join(fixture, "package.json"), "utf8")).toBe(
+        "candidate",
+      );
+    } finally {
+      await rm(fixture, { recursive: true, force: true });
     }
   });
 
