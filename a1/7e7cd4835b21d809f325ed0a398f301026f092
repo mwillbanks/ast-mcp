@@ -1,0 +1,39 @@
+src/server/shared-cli.ts
+  s_023905bd97e354::t_305e1bd00abd5d 12,28
+docs/ci.md
+  s_023905bd97e354::t_853a510e970d75 68-69
+tests/tooling/release-benchmarks.test.ts
+  s_023905bd97e354::t_853a510e970d75 106-108,145-160
+  s_023905bd97e354::t_305e1bd00abd5d 84,710,744
+tests/tooling/release-candidate.test.ts
+  s_023905bd97e354::t_853a510e970d75 13-20,297,305,449,486,504
+scripts/release/candidate-policy.ts
+  s_023905bd97e354::t_853a510e970d75 237,366,412
+scripts/release/release-benchmarks.ts
+  s_023905bd97e354::t_853a510e970d75 294-295,301
+  s_023905bd97e354::t_305e1bd00abd5d 371
+.github/workflows/release.yml
+  s_023905bd97e354::t_853a510e970d75 249-257
+tests/tooling/release-workflows.test.ts
+  s_023905bd97e354::t_853a510e970d75 1152-1159
+scripts/benchmark/shared-runtime-baseline.ts
+  s_023905bd97e354::t_853a510e970d75 949-950
+  s_023905bd97e354::t_305e1bd00abd5d 44,696-700,710-714,725,740,779,840-843,926-941,951,953,959,968,991-993
+  s_023905bd97e354::t_deafbcafea2bf3 942-943
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "a17e7cd4835b21d809f325ed0a398f301026f092",
+  "prompts": {},
+  "sessions": {
+    "s_023905bd97e354": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a29e5f-2d86-72c2-8389-3ac63a4347d0",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Mike Willbanks <me@mike.engineer>"
+    }
+  }
+}
