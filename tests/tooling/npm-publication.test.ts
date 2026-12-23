@@ -6,7 +6,7 @@ import path from "node:path";
 import { releaseContext } from "../../scripts/release/context.ts";
 import {
   npmEnvironment,
-  publishNpmRelease as publish,
+  publishNpmRelease as publishStage,
 } from "../../scripts/release/npm-publication.ts";
 import { removeTempDirectory } from "../support/temp-directory.ts";
 
@@ -30,6 +30,28 @@ test("historical npm provenance identifies the qualified source without changing
     expect(env.GITHUB_SHA).toBe(dispatch);
   }
 });
+async function publish(
+  args: string[],
+  io: Parameters<typeof publishStage>[1],
+  context: typeof stable,
+  history: ReadonlySet<string>,
+  mode: string,
+) {
+  const run = (env: NodeJS.ProcessEnv) =>
+    publishStage(args, io, context, history, mode, env);
+  const platforms = await run({ PUBLISH_STAGE: "platforms" });
+  const outputs = {
+    QUALIFIED_PACKAGES: JSON.stringify(platforms.packages),
+    PLATFORM_TAG: platforms.distTag,
+  };
+  const root = await run({ ...outputs, PUBLISH_STAGE: "root" });
+  return run({
+    ...outputs,
+    PUBLISH_STAGE: "verify",
+    ROOT_TAG: root.distTag,
+  });
+}
+
 function publishNpmRelease(args: string[], io: Parameters<typeof publish>[1]) {
   return publish(args, io, stable, new Set(), "");
 }
@@ -101,7 +123,6 @@ async function releaseFixture(version = stable.version) {
     return decodeURIComponent(encoded!);
   }
   const commands: string[][] = [];
-  const delays: number[] = [];
   const queries: string[] = [];
   const visible = new Set<string>();
   let publishCode = 0;
@@ -125,9 +146,6 @@ async function releaseFixture(version = stable.version) {
       if (!deferVisibility) visible.add(archive.name);
       return publishCode;
     },
-    delay: async (milliseconds: number) => {
-      delays.push(milliseconds);
-    },
   };
   return {
     archives,
@@ -135,7 +153,6 @@ async function releaseFixture(version = stable.version) {
     registry,
     manifests,
     commands,
-    delays,
     queries,
     visible,
     io,
@@ -170,9 +187,11 @@ test("publishes exact platform archives before the main package", async () => {
     ]),
   );
   expect(fixture.queries).toEqual(
-    [...fixture.archives, ...fixture.archives].map(({ name }) => name),
+    Array(3)
+      .fill(fixture.archives)
+      .flat()
+      .map(({ name }) => name),
   );
-  expect(fixture.delays).toEqual([]);
 });
 
 test("starts all platforms together but holds the root until the last upload settles", async () => {
@@ -217,7 +236,10 @@ test("reuses exact registry versions and rejects differing digests", async () =>
   for (const { name } of fixture.archives) fixture.visible.add(name);
   await publishNpmRelease(fixture.args, fixture.io);
   expect(fixture.queries).toEqual(
-    [...fixture.archives, ...fixture.archives].map(({ name }) => name),
+    Array(3)
+      .fill(fixture.archives)
+      .flat()
+      .map(({ name }) => name),
   );
   expect(fixture.commands).toEqual([]);
 
@@ -229,7 +251,7 @@ test("reuses exact registry versions and rejects differing digests", async () =>
   expect(fixture.commands).toEqual([]);
 });
 
-test("fails closed on registry errors and reports unverified npm exits", async () => {
+test("fails closed on registry errors and rejects unverified npm exits", async () => {
   const fixture = await releaseFixture();
   fixture.setRegistryError(new Response(null, { status: 503 }));
   await expect(publishNpmRelease(fixture.args, fixture.io)).rejects.toThrow(
@@ -248,7 +270,7 @@ test("fails closed on registry errors and reports unverified npm exits", async (
         return command[2] === failedPlatform.file ? 1 : 0;
       },
     }),
-  ).rejects.toThrow(`${failedPlatform.name}@${version} (npm publish exited 1)`);
+  ).rejects.toThrow(`${failedPlatform.name}@${version}`);
   expect(failure.commands.map((command) => command[2])).toEqual(
     failure.archives.slice(0, -1).map(({ file }) => file),
   );
@@ -259,74 +281,94 @@ test("recognizes matching versions published concurrently despite nonzero npm ex
   fixture.setPublishCode(1);
   await publishNpmRelease(fixture.args, fixture.io);
   expect(fixture.commands).toHaveLength(fixture.archives.length);
-  expect(fixture.delays).toEqual([]);
 });
 
-test("verifies all missing platforms before submitting root for scanning", async () => {
+test("checks visibility once per stage and verifies without local archives or publication", async () => {
   const fixture = await releaseFixture();
-  const [existing, early, ...later] = fixture.archives;
+  const [existing, ...later] = fixture.archives;
   fixture.visible.add(existing!.name);
   fixture.deferPublishVisibility();
-
-  await publishNpmRelease(fixture.args, {
-    ...fixture.io,
-    delay: async (milliseconds) => {
-      await fixture.io.delay(milliseconds);
-      expect(fixture.commands.map((command) => command[2])).toEqual(
-        [early!, ...later.slice(0, -1)].map(({ file }) => file),
-      );
-      if (fixture.delays.length === 1) {
-        fixture.visible.add(early!.name);
-      } else {
-        for (const { name } of later) fixture.visible.add(name);
-      }
-    },
-  });
-
-  expect(fixture.delays).toEqual([20_000, 20_000]);
-  expect(
-    fixture.queries.filter((name) => name === existing!.name),
-  ).toHaveLength(2);
-  expect(fixture.queries.filter((name) => name === early!.name)).toHaveLength(
-    3,
+  const run = (env: NodeJS.ProcessEnv) =>
+    publishStage(fixture.args, fixture.io, stable, new Set(), "", env);
+  const platforms = await run({ PUBLISH_STAGE: "platforms" });
+  const submitted = later.slice(0, -1).map(({ name }) => name);
+  expect(platforms.distTag).toBe("latest");
+  expect(fixture.queries).toHaveLength(7);
+  const outputs = {
+    PLATFORM_TAG: platforms.distTag,
+    QUALIFIED_PACKAGES: JSON.stringify(platforms.packages),
+  };
+  const submitRoot = () => run({ ...outputs, PUBLISH_STAGE: "root" });
+  await expect(submitRoot()).rejects.toThrow("npm registry has yet to expose");
+  expect(fixture.queries).toHaveLength(14);
+  expect(fixture.commands).toHaveLength(5);
+  for (const name of submitted) fixture.visible.add(name);
+  await removeTempDirectory(fixture.args[2]!);
+  const root = await submitRoot();
+  expect(root.distTag).toBe("latest");
+  expect(fixture.commands).toHaveLength(6);
+  await removeTempDirectory(path.dirname(fixture.args[1]!));
+  const verify = () =>
+    run({
+      ...outputs,
+      ROOT_TAG: root.distTag,
+      PUBLISH_STAGE: "verify",
+    });
+  await expect(verify()).rejects.toThrow(
+    "npm registry has yet to expose " + base,
   );
-  expect(fixture.queries.filter((name) => name === base)).toHaveLength(2);
-});
-
-test("rejects a registry integrity mismatch after npm scans", async () => {
-  const fixture = await releaseFixture();
-  fixture.deferPublishVisibility();
+  fixture.visible.add(base);
+  const verified = await verify();
+  expect(verified.packages).toEqual(platforms.packages);
+  expect(verified.distTag).toBe("latest");
   fixture.manifests.get(base)!.dist.integrity = "sha512-unexpected";
-  await expect(
-    publishNpmRelease(fixture.args, {
-      ...fixture.io,
-      delay: async () => {
-        for (const { name } of fixture.archives) fixture.visible.add(name);
-      },
-    }),
-  ).rejects.toThrow("npm registry artifact mismatch for " + base);
-  expect(fixture.commands).toHaveLength(fixture.archives.length);
+  await expect(verify()).rejects.toThrow(
+    "npm registry artifact mismatch for " + base,
+  );
+  expect(fixture.commands).toHaveLength(6);
 });
 
-test("bounds the shared registry wait and reports only missing archives", async () => {
+test("rejects incomplete job outputs or a substituted root before publishing", async () => {
   const fixture = await releaseFixture();
-  fixture.deferPublishVisibility();
-  const missing = fixture.archives.at(-1)!;
-  await expect(
-    publishNpmRelease(fixture.args, {
-      ...fixture.io,
-      delay: async (milliseconds) => {
-        await fixture.io.delay(milliseconds);
-        for (const { name } of fixture.archives.slice(0, -1)) {
-          fixture.visible.add(name);
-        }
-      },
-    }),
-  ).rejects.toThrow(
-    "npm registry has yet to expose " + missing.name + "@1.2.3",
+  const run = (env: NodeJS.ProcessEnv) =>
+    publishStage(fixture.args, fixture.io, stable, new Set(), "", env);
+  await expect(run({})).rejects.toThrow("Invalid publication stage");
+  const platforms = await run({ PUBLISH_STAGE: "platforms" });
+  const outputs = {
+    PUBLISH_STAGE: "root",
+    QUALIFIED_PACKAGES: JSON.stringify(platforms.packages),
+  };
+  await expect(run({ PUBLISH_STAGE: "root" })).rejects.toThrow(
+    "Invalid qualified package digests",
   );
-  expect(fixture.delays).toEqual(Array.from({ length: 61 }, () => 20_000));
-  expect(fixture.commands).toHaveLength(fixture.archives.length);
+  for (const value of [
+    undefined,
+    "null",
+    "{}",
+    JSON.stringify([base]),
+    "canary",
+  ])
+    await expect(run({ ...outputs, PLATFORM_TAG: value })).rejects.toThrow(
+      "Invalid submission tag",
+    );
+  const submitted = {
+    PLATFORM_TAG: platforms.distTag,
+  };
+  await expect(
+    run({ ...outputs, ...submitted, PUBLISH_STAGE: "verify" }),
+  ).rejects.toThrow("Invalid submission tag");
+  const other = platforms.packages[fixture.archives[0]!.name]!;
+  await expect(
+    run({
+      ...outputs,
+      ...submitted,
+      QUALIFIED_PACKAGES: JSON.stringify({
+        ...platforms.packages,
+        [base]: other,
+      }),
+    }),
+  ).rejects.toThrow("Root archive changed");
+  expect(fixture.commands).toHaveLength(6);
 });
 
 const snapshot = (id: string) => "0.0.0-canary-g" + id;
@@ -523,4 +565,65 @@ test("cannot certify stale stable tags after new or interrupted submissions", as
       if (existing === 7) expect(fixture.commands).toEqual([]);
     }
   }
+});
+
+test("historical retries require the SHA tag even after an unrecorded upload", async () => {
+  for (const missing of [base, base + "-darwin-arm64"]) {
+    const fixture = await canaryFixture(
+      (name) =>
+        Response.json({
+          latest: version,
+          ...(name === missing ? {} : { ["canary-" + sha]: canary.version }),
+        }),
+      false,
+    );
+    for (const { name } of fixture.archives) fixture.visible.add(name);
+    await expect(fixture.run([sha], "historical")).rejects.toThrow(
+      missing + "@" + canary.version,
+    );
+    expect(fixture.commands).toEqual([]);
+  }
+});
+
+test("failed-job recovery preserves platform upload tags after the rolling tag moves", async () => {
+  const fixture = await releaseFixture(canary.version);
+  const history = new Set([sha]);
+  const io = {
+    ...fixture.io,
+    fetch: async (url: string) =>
+      url.endsWith("/dist-tags")
+        ? Response.json({
+            latest: version,
+            canary: snapshot("c".repeat(40)),
+            ["canary-" + sha]: canary.version,
+          })
+        : fixture.io.fetch(url),
+  };
+  for (const archive of fixture.archives.slice(0, -1))
+    fixture.visible.add(archive.name);
+  const packages = Object.fromEntries(
+    fixture.archives.map((a) => [
+      a.name,
+      fixture.manifests.get(a.name)!.dist.integrity,
+    ]),
+  );
+  const env = {
+    QUALIFIED_PACKAGES: JSON.stringify(packages),
+    PLATFORM_TAG: "canary",
+  };
+  const root = await publishStage(
+    fixture.args,
+    io,
+    canary,
+    history,
+    "historical",
+    { ...env, PUBLISH_STAGE: "root" },
+  );
+  expect(root.distTag).toBe("canary-" + sha);
+  await publishStage(fixture.args, io, canary, history, "historical", {
+    ...env,
+    PUBLISH_STAGE: "verify",
+    ROOT_TAG: root.distTag,
+  });
+  expect(fixture.commands).toHaveLength(1);
 });

@@ -312,18 +312,21 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: bun scripts/release/canary-controller.ts reserve
 
-  publish:
+  platforms:
+    env:
+      PUBLISH_STAGE: platforms
     needs:
       [release, validate, build, consumers, standalone, benchmarks, reserve]
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 15
     permissions:
       contents: read
       id-token: write
     outputs:
-      receipt: ${{ steps.publish.outputs.receipt }}
-      digest: ${{ steps.publish.outputs.digest }}
-    steps:
+      tag: ${{ steps.publish.outputs.tag }}
+      packages: ${{ steps.publish.outputs.packages }}
+      standalone_sha256: ${{ steps.publish.outputs.standalone_sha256 }}
+    steps: &publication
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
@@ -333,16 +336,20 @@ jobs:
         with:
           bun-version-file: package.json
       - uses: actions/setup-node@v7
+        if: env.PUBLISH_STAGE != 'verify'
         with:
           node-version: 26
           package-manager-cache: false
       - name: Use npm with trusted publishing support
+        if: env.PUBLISH_STAGE != 'verify'
         run: npm install --global 'npm@~12.2.3'
       - uses: actions/download-artifact@v8
+        if: env.PUBLISH_STAGE != 'verify'
         with:
           name: ${{ inputs.channel }}-release-candidate
           path: package-artifact
       - uses: actions/download-artifact@v8
+        if: env.PUBLISH_STAGE == 'platforms'
         with:
           name: ${{ inputs.channel }}-standalone-release-matrix
           path: standalone-matrix
@@ -350,7 +357,7 @@ jobs:
         with:
           name: ${{ inputs.channel }}-release-benchmark-evidence
           path: benchmark-evidence
-      - name: Publish and verify the qualified npm archives
+      - name: Process qualified npm archives
         id: publish
         shell: bash
         env:
@@ -363,6 +370,41 @@ jobs:
         run: |
           set -euo pipefail
           bun scripts/release/publish-npm.ts "ast-mcp-v$VERSION" package-artifact/ast-mcp.tgz standalone-matrix
+
+  root:
+    needs: [release, reserve, platforms]
+    environment: npm-registry-visibility
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      PUBLISH_STAGE: root
+      QUALIFIED_PACKAGES: ${{ needs.platforms.outputs.packages }}
+      STANDALONE_SHA256: ${{ needs.platforms.outputs.standalone_sha256 }}
+      PLATFORM_TAG: ${{ needs.platforms.outputs.tag }}
+    outputs:
+      tag: ${{ steps.publish.outputs.tag }}
+    steps: *publication
+
+  publish:
+    needs: [release, reserve, platforms, root]
+    environment: npm-registry-visibility
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    env:
+      PUBLISH_STAGE: verify
+      QUALIFIED_PACKAGES: ${{ needs.platforms.outputs.packages }}
+      STANDALONE_SHA256: ${{ needs.platforms.outputs.standalone_sha256 }}
+      PLATFORM_TAG: ${{ needs.platforms.outputs.tag }}
+      ROOT_TAG: ${{ needs.root.outputs.tag }}
+    outputs:
+      receipt: ${{ steps.publish.outputs.receipt }}
+      digest: ${{ steps.publish.outputs.digest }}
+    steps: *publication
 
   pending:
     needs: [release, publish]

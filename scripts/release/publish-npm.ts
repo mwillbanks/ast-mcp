@@ -32,11 +32,19 @@ verifyReleaseBenchmarks(
     sha: context.sourceSha,
   },
 );
+const stage = process.env.PUBLISH_STAGE;
 const standaloneSha256 =
-  context.channel === "stable"
-    ? await standaloneDigest(Bun.argv[4]!)
-    : undefined;
-const packages = await publishNpmRelease(
+  context.channel !== "stable"
+    ? undefined
+    : stage === "platforms"
+      ? await standaloneDigest(Bun.argv[4]!)
+      : process.env.STANDALONE_SHA256;
+if (
+  context.channel === "stable" &&
+  !/^[a-f0-9]{64}$/u.test(standaloneSha256 ?? "")
+)
+  throw new Error("Missing standalone digest");
+const { packages, distTag } = await publishNpmRelease(
   Bun.argv.slice(2),
   {
     fetch: (url) =>
@@ -50,7 +58,6 @@ const packages = await publishNpmRelease(
         stdout: "inherit",
         stderr: "inherit",
       }).exited,
-    delay: Bun.sleep,
   },
   context,
   history,
@@ -60,7 +67,23 @@ const packages = await publishNpmRelease(
     history,
     api,
   ),
+  process.env,
 );
+if (stage !== "verify") {
+  await appendFile(
+    process.env.GITHUB_OUTPUT!,
+    "tag=" +
+      distTag +
+      "\n" +
+      "packages=" +
+      JSON.stringify(packages) +
+      "\n" +
+      "standalone_sha256=" +
+      (standaloneSha256 ?? "") +
+      "\n",
+  );
+  process.exit(0);
+}
 
 const receipt: Evidence = {
   schema: "ast-mcp.release-evidence.v1",
