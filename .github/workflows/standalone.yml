@@ -17,16 +17,12 @@ on:
       package_artifact_name:
         description: Exact main npm package artifact from the release build
         type: string
-      registry_version:
-        description: Verify this published version instead of building candidate archives
-        type: string
 
 permissions:
   contents: read
 
 jobs:
   compile:
-    if: inputs.registry_version == ''
     strategy: &native-targets
       fail-fast: false
       matrix:
@@ -99,7 +95,6 @@ jobs:
 
   build:
     needs: compile
-    if: ${{ !cancelled() && inputs.registry_version == '' && needs.compile.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -154,7 +149,6 @@ jobs:
 
   qualify:
     needs: build
-    if: ${{ !cancelled() && (needs.build.result == 'success' || inputs.registry_version != '') }}
     strategy: *native-targets
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
@@ -183,12 +177,10 @@ jobs:
           set -euo pipefail
           git archive "$GITHUB_SHA" scripts/build/qualify-standalone.ts scripts/build/standalone-plan.ts scripts/build/qualify-npm.ts | tar -x
       - uses: actions/download-artifact@v8
-        if: inputs.registry_version == ''
         with:
           name: ${{ inputs.artifact_prefix }}standalone-release-matrix
           path: ${{ runner.temp }}/standalone-matrix
       - name: Verify and extract the target archive
-        if: inputs.registry_version == ''
         shell: bash
         env:
           TARGET: ${{ matrix.target }}
@@ -201,11 +193,11 @@ jobs:
           cd "$RUNNER_TEMP/standalone"
           tar -xzf "../standalone-matrix/standalone-bun-$TARGET/$archive"
       - name: Smoke test the standalone executable
-        if: ${{ !matrix.musl && inputs.registry_version == '' }}
+        if: ${{ !matrix.musl }}
         shell: bash
         run: bun scripts/build/qualify-standalone.ts "$RUNNER_TEMP/standalone" --smoke
       - name: Smoke test the standalone executable on Alpine
-        if: matrix.musl && inputs.registry_version == ''
+        if: matrix.musl
         shell: bash
         env:
           EXTRA_APK: ${{ matrix.gcompat }}
@@ -214,7 +206,7 @@ jobs:
             -e EXTRA_APK oven/bun:"$(bun --version)"-alpine \
             sh -ec 'apk add --no-cache git $EXTRA_APK && bun scripts/build/qualify-standalone.ts /artifact --smoke'
       - uses: actions/download-artifact@v8
-        if: inputs.registry_version == '' && inputs.native_npm
+        if: inputs.native_npm
         with:
           name: ${{ inputs.package_artifact_name }}
           path: ${{ runner.temp }}/npm-candidate
@@ -228,30 +220,20 @@ jobs:
         shell: bash
         env:
           TARGET: ${{ matrix.target }}
-          REGISTRY_VERSION: ${{ inputs.registry_version }}
         run: |
           set -euo pipefail
-          if [[ -n "$REGISTRY_VERSION" ]]; then
-            bun scripts/build/qualify-npm.ts registry "$TARGET" "$REGISTRY_VERSION"
-          else
-            bun scripts/build/qualify-npm.ts candidate "$TARGET" "$RUNNER_TEMP/npm-candidate/ast-mcp.tgz" "$RUNNER_TEMP/standalone-matrix"
-          fi
+          bun scripts/build/qualify-npm.ts candidate "$TARGET" "$RUNNER_TEMP/npm-candidate/ast-mcp.tgz" "$RUNNER_TEMP/standalone-matrix"
       - name: Qualify scripts-disabled npm installs on Alpine without Bun
         if: matrix.musl && inputs.native_npm
         shell: bash
         env:
           EXTRA_APK: ${{ matrix.gcompat }}
           TARGET: ${{ matrix.target }}
-          REGISTRY_VERSION: ${{ inputs.registry_version }}
         run: |
           set -euo pipefail
           docker run --rm -v "$PWD:/repo:ro" -v "$RUNNER_TEMP:/artifacts:ro" -w /repo \
-            -e EXTRA_APK -e TARGET -e REGISTRY_VERSION oven/bun:"$(bun --version)"-alpine \
+            -e EXTRA_APK -e TARGET oven/bun:"$(bun --version)"-alpine \
             sh -ec '
               apk add --no-cache git nodejs npm $EXTRA_APK
-              if [ -n "$REGISTRY_VERSION" ]; then
-                bun scripts/build/qualify-npm.ts registry "$TARGET" "$REGISTRY_VERSION"
-              else
-                bun scripts/build/qualify-npm.ts candidate "$TARGET" /artifacts/npm-candidate/ast-mcp.tgz /artifacts/standalone-matrix
-              fi
+              bun scripts/build/qualify-npm.ts candidate "$TARGET" /artifacts/npm-candidate/ast-mcp.tgz /artifacts/standalone-matrix
             '

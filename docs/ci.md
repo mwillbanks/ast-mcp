@@ -30,7 +30,7 @@ Enable **Allow GitHub Actions to create and approve pull requests** in repositor
 
 Every accepted main push runs canary qualification. The reconciler scans first-parent gaps on pushes and twice hourly, including skipped workflow events. It tracks accepted requests on `automation/canary-cursor`, not successful publication. Failed requests need operator recovery. The publisher reserves `automation/canary-watermark` before submission. Older builds use a SHA-specific tag rather than rolling back `canary`.
 
-Both channels verify the six platform packages before the root. Only a verified release PR merge can advance `latest`. Stable rebuilds from the approved merge, verifies registry consumers and then attaches archives, checksums and benchmark evidence to the GitHub release. Publication dispatches the documentation refresh.
+Both channels submit missing platform packages in parallel. They verify all six before publishing the root. Installer smoke tests use the candidate archives before publication. Only a verified release PR merge can advance `latest`. The stable workflow rebuilds from the approved merge, verifies registry integrity and tags, and attaches archives, checksums and benchmark evidence to the GitHub release. Publication dispatches the documentation refresh.
 
 ### Evidence and recovery
 

@@ -201,13 +201,17 @@ describe("standalone release contracts", () => {
     expect(publish.steps?.map((step) => step.run).join("\n")).toContain(
       "scripts/release/publish-npm.ts",
     );
-    expect(job(release, "verify-registry")).toMatchObject({
-      needs: ["release", "publish"],
-      uses: "./.github/workflows/standalone.yml",
-      with: {
-        registry_version: "${{ needs.publish.outputs.registry_version }}",
-      },
-    });
+    expect(release.jobs).not.toHaveProperty("verify-registry");
+    expect(
+      Object.values(release.jobs).filter(
+        (gate) => gate.uses === "./.github/workflows/standalone.yml",
+      ),
+    ).toHaveLength(1);
+    const smoke = job(standalone, "qualify")
+      .steps!.map((step) => step.run)
+      .join("\n");
+    expect(smoke.match(/qualify-npm.ts candidate/g)).toHaveLength(2);
+    expect(smoke).not.toContain("qualify-npm.ts registry");
   });
 
   test("the same gates and release context apply to both channels", () => {
@@ -218,7 +222,6 @@ describe("standalone release contracts", () => {
       "consumers",
       "standalone",
       "benchmarks",
-      "verify-registry",
     ]) {
       const gate = job(release, name);
       if (name === "validate" || name === "build") {
@@ -805,7 +808,7 @@ describe("release workflow contracts", () => {
     );
     expect(job(release, "verified")).toMatchObject({
       name: "Verified ${{ needs.publish.outputs.digest }}",
-      needs: ["publish", "pending", "verify-registry"],
+      needs: ["publish", "pending"],
       permissions: {},
     });
     expect(job(release, "evidence")).toMatchObject({
