@@ -10,6 +10,14 @@ import {
   type CandidateIo,
 } from "../../scripts/release/candidate-policy.ts";
 
+const benchmarkHarness = path.resolve(
+  import.meta.dir,
+  "../../scripts/benchmark/shared-runtime-baseline.ts",
+);
+const benchmarkReport = path.resolve(
+  import.meta.dir,
+  "../../scripts/release/release-benchmarks.ts",
+);
 const first = "a".repeat(40);
 const second = "b".repeat(40);
 function release(overrides: Partial<CandidateRelease> = {}): CandidateRelease {
@@ -286,7 +294,7 @@ function runtime() {
         files.set(options.outputFile!, assetContents.get(id)!);
         return ok();
       }
-      if (args[1] === "scripts/benchmark/shared-runtime-baseline.ts") {
+      if (args[1] === benchmarkHarness) {
         files.set(options.outputFile!, "{}");
         return {
           code: state.benchmarkCode,
@@ -294,7 +302,7 @@ function runtime() {
           error: "workload diagnostics",
         };
       }
-      if (args[1] === "scripts/release/release-benchmarks.ts") {
+      if (args[1] === benchmarkReport) {
         if (args[2] === "verify" && state.verifyFailure)
           return { code: 1, output: "", error: "invalid report" };
         if (args[2] === "collect") {
@@ -438,7 +446,7 @@ describe("release orchestration", () => {
     const fixture = runtime();
     await fixture.run(["benchmark", matrix, evidence]);
     const measure = fixture.state.calls.find(
-      ({ args }) => args[1] === "scripts/benchmark/shared-runtime-baseline.ts",
+      ({ args }) => args[1] === benchmarkHarness,
     )!;
     expect(
       fixture.state.calls.some(
@@ -475,7 +483,7 @@ describe("release orchestration", () => {
     fixture.previousHosted();
     await fixture.run(["benchmark", matrix, evidence]);
     const measure = fixture.state.calls.find(
-      ({ args }) => args[1] === "scripts/benchmark/shared-runtime-baseline.ts",
+      ({ args }) => args[1] === benchmarkHarness,
     )!;
     expect(measure.args.find((arg) => arg.startsWith("--command="))).toContain(
       "ast-mcp-previous",
@@ -493,10 +501,7 @@ describe("release orchestration", () => {
     expect(
       fixture.state.calls.findIndex(({ args }) => args[2] === "verify"),
     ).toBeLessThan(
-      fixture.state.calls.findIndex(
-        ({ args }) =>
-          args[1] === "scripts/benchmark/shared-runtime-baseline.ts",
-      ),
+      fixture.state.calls.findIndex(({ args }) => args[1] === benchmarkHarness),
     );
   });
 

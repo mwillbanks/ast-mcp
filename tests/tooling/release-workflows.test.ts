@@ -1149,8 +1149,14 @@ describe("release workflow contracts", () => {
     expect(job(release, "reserve").if).toBe(
       "needs.benchmarks.outputs.evidence_url == ''",
     );
-    const measure = benchmark.steps?.find((step) =>
-      step.run?.includes("release-candidate.ts benchmark"),
+    const measure = benchmark.steps?.find(
+      (step) => step.name === "Measure and gate the qualified release binary",
+    );
+    expect(measure?.run).toContain(
+      'git worktree add --detach "$controller" "$GITHUB_SHA"',
+    );
+    expect(measure?.run).toContain(
+      'bun "$controller/scripts/release/release-candidate.ts" benchmark standalone-matrix',
     );
     expect(measure?.if).toBe("steps.retry.outputs.mode != 'reuse'");
     expect(measure?.env?.RELEASE_CONTEXT).toBe(

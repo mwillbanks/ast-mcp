@@ -9,6 +9,7 @@ const brokerOption = "--broker";
 export function brokerInstallationKey(
   entry: string,
   env: NodeJS.ProcessEnv,
+  runtimeVersion: string = Bun.version,
 ): string {
   const stat = statSync(entry, { bigint: true });
   const source = sourceIdentity(entry);
@@ -24,7 +25,7 @@ export function brokerInstallationKey(
         stat.dev.toString(),
         stat.ino.toString(),
         stat.mtimeNs.toString(),
-        Bun.version,
+        runtimeVersion,
         source,
         environment,
       ]),

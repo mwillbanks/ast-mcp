@@ -234,7 +234,7 @@ export async function candidateCommand(
   async function benchmarkTool(args: string[]): Promise<string> {
     return command([
       io.executable,
-      "scripts/release/release-benchmarks.ts",
+      path.join(import.meta.dir, "release-benchmarks.ts"),
       ...args,
     ]);
   }
@@ -363,7 +363,7 @@ export async function candidateCommand(
     ]);
     const args = [
       io.executable,
-      "scripts/benchmark/shared-runtime-baseline.ts",
+      path.resolve(import.meta.dir, "../benchmark/shared-runtime-baseline.ts"),
       "--clients=1,4,16",
       "--layout=same,mixed",
       "--workloads=read,write,indexed",
@@ -409,7 +409,7 @@ export async function candidateCommand(
     }
     const collection = [
       io.executable,
-      "scripts/release/release-benchmarks.ts",
+      path.join(import.meta.dir, "release-benchmarks.ts"),
       "collect",
       raw,
       report,
