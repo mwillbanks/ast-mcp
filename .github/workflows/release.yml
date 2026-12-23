@@ -150,7 +150,9 @@ jobs:
           bun-version-file: package.json
       - run: bun ci
       - run: bun ci --cwd website
-      - uses: jdx/mise-action@v3
+      - uses: jdx/mise-action@v5
+        with:
+          minimum_release_age: 0s
       - name: Full hk checks including coverage and lean budgets
         env:
           CHECKED_SHA: ${{ inputs.library_checked_sha }}
