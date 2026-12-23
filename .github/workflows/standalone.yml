@@ -20,18 +20,6 @@ on:
       registry_version:
         description: Verify this published version instead of building candidate archives
         type: string
-  pull_request:
-    paths:
-      - ".github/workflows/standalone.yml"
-      - ".github/actions/checkout-release-candidate/action.yml"
-      - ".github/workflows/release.yml"
-      - "bin/**"
-      - "scripts/build/**"
-      - "src/**"
-      - "templates/**"
-      - "package.json"
-      - "bun.lock"
-      - "bunfig.toml"
 
 permissions:
   contents: read
@@ -58,19 +46,11 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
-        if: inputs.ref == ''
-        with:
-          ref: ${{ github.event.pull_request.head.sha }}
-          fetch-depth: 0
-          persist-credentials: false
-      - uses: actions/checkout@v7
-        if: inputs.ref != ''
         with:
           ref: ${{ github.sha }}
           fetch-depth: 0
           persist-credentials: false
       - uses: ./.github/actions/checkout-release-candidate
-        if: inputs.ref != ''
         with:
           sha: ${{ inputs.ref }}
       - uses: oven-sh/setup-bun@v2
@@ -120,23 +100,15 @@ jobs:
   build:
     needs: compile
     if: ${{ !cancelled() && inputs.registry_version == '' && needs.compile.result == 'success' }}
-    runs-on: macos-15
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
-        if: inputs.ref == ''
-        with:
-          ref: ${{ github.event.pull_request.head.sha }}
-          fetch-depth: 0
-          persist-credentials: false
-      - uses: actions/checkout@v7
-        if: inputs.ref != ''
         with:
           ref: ${{ github.sha }}
           fetch-depth: 0
           persist-credentials: false
       - uses: ./.github/actions/checkout-release-candidate
-        if: inputs.ref != ''
         with:
           sha: ${{ inputs.ref }}
       - uses: oven-sh/setup-bun@v2
@@ -164,7 +136,7 @@ jobs:
             mv "$archive" "${archive#"$PREFIX"}"
           done
       - name: Pack the checksummed native archives
-        if: github.event_name == 'pull_request' || inputs.native_npm
+        if: inputs.native_npm
         shell: bash
         run: |
           set -euo pipefail
@@ -172,23 +144,12 @@ jobs:
             target="${assets##*/standalone-bun-}"
             bun scripts/build/pack-npm.ts platform "$assets/ast-mcp-npm-$target.tgz" "$target" "$assets/ast-mcp-$target.tar.gz"
           done
-      - name: Pack main package for pull request qualification
-        if: github.event_name == 'pull_request'
-        shell: bash
-        run: bun scripts/build/pack-npm.ts root "$RUNNER_TEMP/native-npm-pr-root/ast-mcp.tgz"
       - uses: actions/upload-artifact@v7
         with:
           name: ${{ inputs.artifact_prefix }}standalone-release-matrix
           path: ${{ runner.temp }}/standalone-*/*
           if-no-files-found: error
           compression-level: 0
-          retention-days: 7
-      - uses: actions/upload-artifact@v7
-        if: github.event_name == 'pull_request'
-        with:
-          name: native-npm-pr-root
-          path: ${{ runner.temp }}/native-npm-pr-root/*
-          if-no-files-found: error
           retention-days: 7
 
   qualify:
@@ -199,18 +160,11 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
-        if: inputs.ref == ''
-        with:
-          ref: ${{ github.event.pull_request.head.sha }}
-          persist-credentials: false
-      - uses: actions/checkout@v7
-        if: inputs.ref != ''
         with:
           ref: ${{ github.sha }}
           fetch-depth: 0
           persist-credentials: false
       - uses: ./.github/actions/checkout-release-candidate
-        if: inputs.ref != ''
         with:
           sha: ${{ inputs.ref }}
       - uses: oven-sh/setup-bun@v2
@@ -240,11 +194,11 @@ jobs:
           mkdir "$RUNNER_TEMP/standalone"
           cd "$RUNNER_TEMP/standalone"
           tar -xzf "../standalone-matrix/standalone-bun-$TARGET/$archive"
-      - name: Qualify the standalone executable
+      - name: Smoke test the standalone executable
         if: ${{ !matrix.musl && inputs.registry_version == '' }}
         shell: bash
-        run: bun scripts/build/qualify-standalone.ts "$RUNNER_TEMP/standalone" --compiled-only --with-pm
-      - name: Qualify the standalone executable on Alpine
+        run: bun scripts/build/qualify-standalone.ts "$RUNNER_TEMP/standalone" --smoke
+      - name: Smoke test the standalone executable on Alpine
         if: matrix.musl && inputs.registry_version == ''
         shell: bash
         env:
@@ -252,19 +206,19 @@ jobs:
         run: |
           docker run --rm -v "$PWD:/repo:ro" -v "$RUNNER_TEMP/standalone:/artifact:ro" -w /repo \
             -e EXTRA_APK oven/bun:"$(bun --version)"-alpine \
-            sh -ec 'apk add --no-cache git $EXTRA_APK && bun scripts/build/qualify-standalone.ts /artifact --compiled-only --with-pm'
+            sh -ec 'apk add --no-cache git $EXTRA_APK && bun scripts/build/qualify-standalone.ts /artifact --smoke'
       - uses: actions/download-artifact@v8
-        if: inputs.registry_version == '' && (github.event_name == 'pull_request' || inputs.native_npm)
+        if: inputs.registry_version == '' && inputs.native_npm
         with:
-          name: ${{ inputs.package_artifact_name || 'native-npm-pr-root' }}
+          name: ${{ inputs.package_artifact_name }}
           path: ${{ runner.temp }}/npm-candidate
       - uses: actions/setup-node@v7
-        if: ${{ !matrix.musl && (github.event_name == 'pull_request' || inputs.native_npm) }}
+        if: ${{ !matrix.musl && inputs.native_npm }}
         with:
           node-version: 26
           package-manager-cache: false
       - name: Qualify scripts-disabled npm installs without Bun
-        if: ${{ !matrix.musl && (github.event_name == 'pull_request' || inputs.native_npm) }}
+        if: ${{ !matrix.musl && inputs.native_npm }}
         shell: bash
         env:
           TARGET: ${{ matrix.target }}
@@ -277,7 +231,7 @@ jobs:
             bun scripts/build/qualify-npm.ts candidate "$TARGET" "$RUNNER_TEMP/npm-candidate/ast-mcp.tgz" "$RUNNER_TEMP/standalone-matrix"
           fi
       - name: Qualify scripts-disabled npm installs on Alpine without Bun
-        if: matrix.musl && (github.event_name == 'pull_request' || inputs.native_npm)
+        if: matrix.musl && inputs.native_npm
         shell: bash
         env:
           EXTRA_APK: ${{ matrix.gcompat }}

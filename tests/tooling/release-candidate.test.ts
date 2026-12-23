@@ -127,7 +127,8 @@ function runtime() {
     bodies: [] as Record<string, unknown>[],
     printed: [] as string[],
     deleted: [] as number[],
-    tarEntries: "ast-mcp\nruntime/addon.node",
+    tarEntries: "package/package.json\npackage/dist/ast-mcp.js",
+    wrongPackage: "",
     verifyFailure: false,
     benchmarkCode: 0,
     collectCode: 0,
@@ -149,6 +150,8 @@ function runtime() {
   const ok = (output = "") => ({ code: 0, output, error: "" });
   const io: CandidateIo = {
     executable: "/runtime/bun",
+    withTemporaryDirectory: (run) => run(path.join(fixtureDirectory, "temp")),
+    writeFile: async (filename, content) => files.set(filename, content),
     env: {
       GITHUB_REPOSITORY: "owner/ast-mcp",
       GITHUB_REF: "refs/heads/main",
@@ -202,14 +205,28 @@ function runtime() {
       if (state.commandFailure)
         return { code: 1, output: "", error: "command unavailable" };
       if (args[0] === "mkdir") return ok();
-      if (args[0] === "tar")
-        return ok(
-          args[1] === "-tzf"
-            ? args[2]?.startsWith(evidence)
-              ? "ast-mcp-previous\nruntime/addon.node"
-              : state.tarEntries
-            : "",
+      if (args[0] === "tar") {
+        if (args[1] === "-tzf") return ok(state.tarEntries);
+        const destination = args.at(-1)!;
+        const side = path.basename(destination);
+        const version =
+          side === "previous"
+            ? releaseVersion(previous.tag_name)
+            : JSON.parse(io.env.RELEASE_CONTEXT!).version;
+        files.set(
+          path.join(destination, "package/package.json"),
+          JSON.stringify({
+            name: "@mwillbanks/ast-mcp",
+            version: state.wrongPackage === side ? "1.2.3" : version,
+            optionalDependencies: {
+              "@mwillbanks/ast-mcp-linux-x64": version,
+              "@lancedb/lancedb-linux-x64-gnu": "native",
+            },
+          }),
         );
+        return ok();
+      }
+      if (args[1] === "install") return ok();
       if (args[0] === "git") {
         if (args[1] === "rev-parse") {
           if (args.at(-1) === "HEAD") return ok(state.checkoutSha);
@@ -338,12 +355,8 @@ function runtime() {
     io.env.RELEASE_TAG = current.tag_name;
     state.tags.set(previous.tag_name, second);
     asset(previous, "release-benchmarks.json", "previous-report");
-    asset(previous, "ast-mcp-linux-x64.tar.gz", "previous-binary");
-    asset(
-      previous,
-      "ast-mcp-linux-x64.tar.gz.sha256",
-      digest("previous-binary") + "  ast-mcp-linux-x64.tar.gz\n",
-    );
+    asset(previous, "ast-mcp.tgz", "previous-library");
+    asset(previous, "ast-mcp.tgz.sha256", digest("previous-library") + "\n");
   };
   const retain = () => {
     current.assets = [];
@@ -429,7 +442,7 @@ describe("release orchestration", () => {
         distributionTag: channel === "canary" ? "canary" : "latest",
       });
       fixture.state.all = [fixture.state.previous];
-      await fixture.run(["benchmark", matrix, evidence]);
+      await fixture.run(["benchmark", packages, evidence]);
       expect(
         fixture.state.calls
           .find(({ args }) => args[2] === "collect")
@@ -437,14 +450,14 @@ describe("release orchestration", () => {
       ).toEqual(["ast-mcp-v" + version, first]);
       fixture.state.checkoutSha = second;
       await expect(
-        fixture.run(["benchmark", matrix, evidence]),
+        fixture.run(["benchmark", packages, evidence]),
       ).rejects.toThrow("checkout mismatch");
     }
   });
 
   test("the first hosted release measures its qualified archive and publishes the gate summary", async () => {
     const fixture = runtime();
-    await fixture.run(["benchmark", matrix, evidence]);
+    await fixture.run(["benchmark", packages, evidence]);
     const measure = fixture.state.calls.find(
       ({ args }) => args[1] === benchmarkHarness,
     )!;
@@ -473,7 +486,7 @@ describe("release orchestration", () => {
     const fixture = runtime();
     delete fixture.io.env.RELEASE_CONTEXT;
     await expect(
-      fixture.run(["benchmark", matrix, evidence]),
+      fixture.run(["benchmark", packages, evidence]),
     ).rejects.toThrow();
     expect(fixture.state.calls).toEqual([]);
   });
@@ -481,19 +494,41 @@ describe("release orchestration", () => {
   test("later releases verify the previous report and archive before interleaved comparison", async () => {
     const fixture = runtime();
     fixture.previousHosted();
-    await fixture.run(["benchmark", matrix, evidence]);
+    await fixture.run(["benchmark", packages, evidence]);
     const measure = fixture.state.calls.find(
       ({ args }) => args[1] === benchmarkHarness,
     )!;
-    expect(measure.args.find((arg) => arg.startsWith("--command="))).toContain(
-      "ast-mcp-previous",
+    const installs = fixture.state.calls.filter(
+      ({ args }) => args[1] === "install",
     );
-    const compare = measure.args.find((arg) =>
-      arg.startsWith("--compare-command="),
-    )!;
-    expect(
-      path.basename(JSON.parse(compare.slice("--compare-command=".length))[0]),
-    ).toBe("ast-mcp");
+    expect(installs).toHaveLength(2);
+    for (const [side, prefix] of [
+      ["previous", "--command="],
+      ["candidate", "--compare-command="],
+    ] as const) {
+      const root = path.join(fixtureDirectory, "temp", side, "package");
+      expect(
+        installs.find(({ options }) => options.cwd === root)?.args,
+      ).toEqual([
+        fixture.io.executable,
+        "install",
+        "--production",
+        "--ignore-scripts",
+      ]);
+      const manifest = JSON.parse(
+        fixture.state.files.get(path.join(root, "package.json"))!,
+      );
+      expect(manifest.optionalDependencies).toEqual({
+        "@lancedb/lancedb-linux-x64-gnu": "native",
+      });
+      const invocation = measure.args.find((arg) => arg.startsWith(prefix))!;
+      expect(JSON.parse(invocation.slice(prefix.length))).toEqual([
+        fixture.io.executable,
+        path.join(root, "dist/ast-mcp.js"),
+        "mcp",
+        "--shared-stdio",
+      ]);
+    }
     const collect = fixture.state.calls.find(
       ({ args }) => args[2] === "collect",
     )!;
@@ -508,9 +543,9 @@ describe("release orchestration", () => {
   test("invalid workloads and failed thresholds preserve summaries and fail the gate", async () => {
     const fixture = runtime();
     fixture.state.benchmarkCode = 1;
-    await expect(fixture.run(["benchmark", matrix, evidence])).rejects.toThrow(
-      "workloads failed",
-    );
+    await expect(
+      fixture.run(["benchmark", packages, evidence]),
+    ).rejects.toThrow("workloads failed");
     expect(fixture.state.files.get("/summary")).toContain(
       "workload diagnostics",
     );
@@ -521,9 +556,9 @@ describe("release orchestration", () => {
     fixture.state.collectCode = 1;
     fixture.state.files.delete(report);
     fixture.state.collectError = "Malformed observations: missing indexed cell";
-    await expect(fixture.run(["benchmark", matrix, evidence])).rejects.toThrow(
-      "gate failed",
-    );
+    await expect(
+      fixture.run(["benchmark", packages, evidence]),
+    ).rejects.toThrow("gate failed");
     expect(fixture.state.files.get(report)).toBe("qualified-report");
     expect(fixture.state.files.get("/summary")).toContain(
       fixture.state.collectError,
@@ -535,7 +570,7 @@ describe("release orchestration", () => {
     expect(collection.options.inheritStderr).toBeUndefined();
     delete fixture.io.env.GITHUB_STEP_SUMMARY;
     fixture.state.collectCode = 0;
-    await fixture.run(["benchmark", matrix, evidence]);
+    await fixture.run(["benchmark", packages, evidence]);
   });
 
   test("published notes refresh docs only after report and identity verification", async () => {
@@ -561,39 +596,63 @@ describe("release orchestration", () => {
 
   test("archives require valid digests and safe extraction paths", async () => {
     for (const [contents, message] of [
-      ["malformed", "Invalid standalone checksum"],
-      ["0".repeat(64) + "  ast-mcp-linux-x64.tar.gz", "checksum mismatch"],
+      ["malformed", "Invalid archive checksum"],
+      ["0".repeat(64) + "  ast-mcp.tgz", "checksum mismatch"],
     ]) {
       const fixture = runtime();
-      fixture.state.files.set(
-        path.join(
-          matrix,
-          "standalone-bun-linux-x64",
-          "ast-mcp-linux-x64.tar.gz.sha256",
-        ),
-        contents!,
-      );
+      fixture.state.files.set(rootPackage + ".sha256", contents!);
       await expect(
-        fixture.run(["benchmark", matrix, evidence]),
+        fixture.run(["benchmark", packages, evidence]),
       ).rejects.toThrow(message!);
     }
     for (const entries of [
-      "ast-mcp-wrong",
-      "ast-mcp\nast-mcp-other",
-      "runtime/only",
+      "package/package.json",
+      "package/package.json\npackage/dist/ast-mcp.js\npackage/dist/ast-mcp.js",
+      "package/dist/ast-mcp.js",
     ]) {
       const fixture = runtime();
       fixture.state.tarEntries = entries;
       await expect(
-        fixture.run(["benchmark", matrix, evidence]),
+        fixture.run(["benchmark", packages, evidence]),
       ).rejects.toThrow("Expected");
     }
-    for (const entries of ["/escape", "runtime/../../escape"]) {
+    for (const entries of ["/escape", "package/../../escape"]) {
       const fixture = runtime();
       fixture.state.tarEntries = entries;
       await expect(
-        fixture.run(["benchmark", matrix, evidence]),
-      ).rejects.toThrow("Unsafe standalone");
+        fixture.run(["benchmark", packages, evidence]),
+      ).rejects.toThrow("Unsafe package");
+    }
+  });
+
+  test("a verified release checksum asset must match the previous package", async () => {
+    const fixture = runtime();
+    fixture.previousHosted();
+    const checksum = fixture.state.previous.assets.find(
+      (asset) => asset.name === "ast-mcp.tgz.sha256",
+    )!;
+    const wrong = digest("another library");
+    fixture.state.assetContents.set(checksum.id, wrong);
+    checksum.digest = "sha256:" + digest(wrong);
+    await expect(
+      fixture.run(["benchmark", packages, evidence]),
+    ).rejects.toThrow("checksum mismatch");
+    expect(
+      fixture.state.calls.some(({ args }) => args[1] === benchmarkHarness),
+    ).toBe(false);
+  });
+
+  test("both packed libraries must match the expected version", async () => {
+    for (const side of ["candidate", "previous"]) {
+      const fixture = runtime();
+      fixture.previousHosted();
+      fixture.state.wrongPackage = side;
+      await expect(
+        fixture.run(["benchmark", packages, evidence]),
+      ).rejects.toThrow("package identity mismatch");
+      expect(
+        fixture.state.calls.some(({ args }) => args[1] === benchmarkHarness),
+      ).toBe(false);
     }
   });
 
@@ -607,7 +666,7 @@ describe("release orchestration", () => {
         fixture.state.previous.assets[0]!.digest = "sha256:" + "0".repeat(64);
       if (issue === "download") fixture.state.downloadFailure = true;
       await expect(
-        fixture.run(["benchmark", matrix, evidence]),
+        fixture.run(["benchmark", packages, evidence]),
       ).rejects.toThrow(
         {
           target: "target and tag differ",

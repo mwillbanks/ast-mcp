@@ -6,35 +6,10 @@ import path from "node:path";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 
-const [output, ...options] = process.argv.slice(2);
-if (
-  !output ||
-  options.some(
-    (value) =>
-      !["--with-pm", "--compiled-only", "--direct-stdio"].includes(value),
-  ) ||
-  new Set(options).size !== options.length
-)
-  throw new Error(
-    "Usage: bun run scripts/build/qualify-standalone.ts <build-directory> [--compiled-only] [--with-pm] [--direct-stdio]",
-  );
-const compiledOnly = options.includes("--compiled-only");
-const directStdio = options.includes("--direct-stdio");
+import { qualificationPlan } from "./standalone-plan.ts";
 
 const root = path.resolve(import.meta.dir, "../..");
-const executable = (name: string) =>
-  path.resolve(output, process.platform === "win32" ? `${name}.exe` : name);
-const forms = [
-  {
-    name: "source",
-    argv: [process.execPath, path.join(root, "bin/ast-mcp.ts")],
-  },
-  {
-    name: "bundle",
-    argv: [process.execPath, path.join(root, "dist/ast-mcp.js")],
-  },
-  { name: "aot", argv: [executable("ast-mcp")] },
-];
+
 interface PackProof {
   language: string;
   sha256: string;
@@ -45,10 +20,15 @@ interface PackProof {
 const original = "export function publish(value: string) { return value; }\n";
 const candidate = original.replace("return value;", "return value.trim();");
 
-for (const {
-  name,
-  argv: [command, ...args],
-} of compiledOnly ? forms.slice(2) : forms) {
+if (import.meta.main) {
+  const plan = qualificationPlan(process.argv.slice(2));
+  for (const form of plan.forms) await qualify(form, plan);
+}
+
+async function qualify(
+  { name, argv: [command, ...args] }: { name: string; argv: string[] },
+  { directStdio, smoke, withPm }: ReturnType<typeof qualificationPlan>,
+) {
   assert(command);
   const temp = await mkdtemp(path.join(tmpdir(), "ast-mcp-standalone-"));
   const cwd = await realpath(temp);
@@ -109,6 +89,10 @@ path = "."
 policies = { read = "allow", write = "allow", delete = "allow" }
 `,
     );
+    if (smoke) {
+      const manifest = await Bun.file(path.join(root, "package.json")).json();
+      assert.equal(run(["--version"]), manifest.version);
+    }
     const validated = JSON.parse(run(["config", "validate"]));
     assert.equal(validated.valid, true);
     assert.equal(validated.projectRoot, cwd);
@@ -117,7 +101,7 @@ policies = { read = "allow", write = "allow", delete = "allow" }
       : run(["--version"], { BUN_BE_BUN: "1" });
     if (embeddedBun !== null) assert.equal(embeddedBun, Bun.version);
     const pack: PackProof | null =
-      options.includes("--with-pm") && embeddedBun !== null
+      withPm && embeddedBun !== null
         ? JSON.parse(run(["pm", "install", "go", "--output", "json"])).pack
         : null;
     if (pack) {
@@ -151,18 +135,21 @@ policies = { read = "allow", write = "allow", delete = "allow" }
       { timeout: 10_000 },
     );
     assert(
-      (await client.listResources()).resources.some((resource) =>
-        resource.uri.includes("SKILL.md"),
-      ),
+      (
+        await client.listResources({}, smoke ? { timeout: 10_000 } : undefined)
+      ).resources.some((resource) => resource.uri.includes("SKILL.md")),
     );
     async function tool<T>(
       toolName: string,
       parameters: Record<string, unknown>,
     ): Promise<T> {
-      const result = await client.callTool({
-        name: toolName,
-        arguments: parameters,
-      });
+      const result = await client.callTool(
+        {
+          name: toolName,
+          arguments: parameters,
+        },
+        smoke ? { timeout: 10_000 } : undefined,
+      );
       assert(
         !result.isError,
         `${toolName}: ${JSON.stringify(result.structuredContent)}`,
@@ -194,6 +181,21 @@ policies = { read = "allow", write = "allow", delete = "allow" }
     });
     assert.equal(map.scan.parsed, 1);
     assert(JSON.stringify(map).includes("publish"));
+    if (smoke) {
+      console.log(
+        JSON.stringify({
+          name,
+          executable: command,
+          checks: [
+            "version",
+            "configuration",
+            "skills",
+            "native TypeScript map",
+          ],
+        }),
+      );
+      return;
+    }
     const rust = await tool<{ items: unknown[]; scan: { parsed: number } }>(
       "run",
       {

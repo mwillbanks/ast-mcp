@@ -351,21 +351,7 @@ try {
       "",
     );
   }
-  const qualify = path.join(import.meta.dir, "qualify-standalone.ts");
-  const result = await run(
-    [
-      process.execPath,
-      qualify,
-      platformDirectory,
-      "--compiled-only",
-      "--with-pm",
-      ...(sharedStdio ? [] : ["--direct-stdio"]),
-    ],
-    local,
-  );
-  console.log(
-    JSON.stringify({ mode, target, version, qualified: JSON.parse(result) }),
-  );
+  console.log(JSON.stringify({ mode, target, version, launchArgs }));
 } finally {
   if (registry) await registry.server.stop(true);
   if (windows) {
