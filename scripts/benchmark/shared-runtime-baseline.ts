@@ -41,6 +41,7 @@ type Session = {
   transport: StdioClientTransport;
   root: string;
   committedWorkspace?: string;
+  workingWorkspace?: string;
 };
 type ProcessRow = {
   pid: number;
@@ -692,7 +693,11 @@ function createSession(
   return { client, root, transport };
 }
 
-function sharedInstallationKey(command: Command, env: Record<string, string>) {
+function sharedInstallationKey(
+  command: Command,
+  env: Record<string, string>,
+  runtimeVersion: string,
+) {
   if (command.at(-2) !== "mcp" || command.at(-1) !== "--shared-stdio")
     return undefined;
   // These benchmark invocations use Bun source/bundle or the native binary directly.
@@ -702,7 +707,11 @@ function sharedInstallationKey(command: Command, env: Record<string, string>) {
     throw new Error(
       "Shared broker comparisons require the absolute Bun entry path or native binary",
     );
-  return brokerInstallationKey(entry, { ...getDefaultEnvironment(), ...env });
+  return brokerInstallationKey(
+    entry,
+    { ...getDefaultEnvironment(), ...env },
+    runtimeVersion,
+  );
 }
 
 async function measureCell(
@@ -713,6 +722,7 @@ async function measureCell(
   samples: number,
   cleanupMs: number,
   fixturePolicy: FixturePolicy,
+  runtimeVersion: string,
 ) {
   const sandbox = await realpath(
     await mkdtemp(path.join(os.tmpdir(), "ast-mcp-baseline-")),
@@ -727,7 +737,7 @@ async function measureCell(
     APPDATA: path.join(sandbox, "config"),
     LOCALAPPDATA: path.join(sandbox, "cache"),
   };
-  const installationKey = sharedInstallationKey(command, env);
+  const installationKey = sharedInstallationKey(command, env, runtimeVersion);
   const sampler = sampling(sessions, installationKey);
   let error: string | undefined;
   let errorCode: string | undefined;
@@ -766,6 +776,7 @@ async function measureCell(
         if (!first) continue;
 
         const working = await open(first, measurements);
+        first.workingWorkspace = working;
         await tool(first, measurements, "index", {
           action: "build",
           workspaceId: working,
@@ -826,7 +837,10 @@ async function measureCell(
       for (const { peers } of groups) {
         const session = peers[0]?.[1];
         if (!session) continue;
-        const working = await open(session, measurements);
+        // Reopening can schedule a second refresh while the strict read is
+        // verifying the original automatic refresh. Reuse the working selection.
+        const working = session.workingWorkspace;
+        if (!working) throw new Error("Missing working selection");
         for (const [index] of peers) {
           await retrieveEvidence(
             session,
@@ -909,21 +923,40 @@ async function measureCell(
   };
 }
 
+function variant(name: string, command: Command) {
+  let runtimeVersion: string = Bun.version;
+  if (command.at(-1) === "--shared-stdio" && command.at(-2) === "mcp") {
+    // The previous release can embed a different Bun than the current runner.
+    const probe = Bun.spawnSync([command[0], "--version"], {
+      env: { ...cleanEnvironment(), BUN_BE_BUN: "1" },
+      timeout: 10000,
+    });
+    runtimeVersion = probe.stdout.toString().trim();
+    if (
+      probe.exitCode !== 0 ||
+      !/^\d+\.\d+\.\d+(?:[-+][\w.-]+)?$/.test(runtimeVersion)
+    )
+      throw new Error("Cannot identify shared runtime for " + name);
+  }
+  return { variant: name, command, runtimeVersion };
+}
+
 async function main() {
   const config = options(Bun.argv.slice(2));
   const results: Array<
     Awaited<ReturnType<typeof measureCell>> & { round: number; variant: string }
   > = [];
-  const base = await git(sourceRoot, ["rev-parse", "HEAD"]);
-  const variants = [{ variant: "baseline", command: config.command }];
+  // During historical recovery the controller runs against an older checkout.
+  const base = await git(process.cwd(), ["rev-parse", "HEAD"]);
+  const variants = [variant("baseline", config.command)];
   if (config.compareCommand)
-    variants.push({ variant: "candidate", command: config.compareCommand });
+    variants.push(variant("candidate", config.compareCommand));
   for (let round = 1; round <= config.rounds; round++) {
     const sequence = round % 2 === 1 ? variants : [...variants].reverse();
     for (const clients of config.clients) {
       for (const layout of config.layout) {
         for (const workload of config.workload) {
-          for (const { command, variant } of sequence) {
+          for (const { command, variant, runtimeVersion } of sequence) {
             const cell = await measureCell(
               command,
               clients,
@@ -932,6 +965,7 @@ async function main() {
               config.samples,
               config.cleanupMs,
               config.fixturePolicy,
+              runtimeVersion,
             );
             results.push({ ...cell, round, variant });
             process.stderr.write(
@@ -954,6 +988,9 @@ async function main() {
       {
         base,
         bun: Bun.version,
+        runtimes: Object.fromEntries(
+          variants.map((v) => [v.variant, v.runtimeVersion]),
+        ),
         platform: process.platform,
         arch: process.arch,
         host: { cpus: os.availableParallelism(), memoryBytes: os.totalmem() },

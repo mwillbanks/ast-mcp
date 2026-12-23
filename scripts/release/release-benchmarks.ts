@@ -291,11 +291,14 @@ export function collectReleaseBenchmarks(
   const host = object(raw.host, "benchmark host");
   const config = object(raw.config, "benchmark configuration");
   const environment = runner(provenance);
+  const runtimes = object(raw.runtimes, "benchmark runtimes");
+  text(runtimes.baseline, "baseline Bun version");
   if (
     raw.base !== current.sha ||
     raw.platform !== "linux" ||
     raw.arch !== "x64" ||
     raw.bun !== environment.bun ||
+    (previous ? runtimes.candidate : runtimes.baseline) !== environment.bun ||
     host.cpus !== environment.cpus ||
     host.memoryBytes !== environment.memoryBytes
   )
@@ -365,7 +368,7 @@ export function collectReleaseBenchmarks(
       summary(latency.index, count + activeCheckouts, "index");
       summary(
         latency.workspace_open,
-        count + activeCheckouts * 2,
+        count + activeCheckouts,
         "workspace open",
       );
       summary(latency.committedRetrieval, expected, "committed retrieval");

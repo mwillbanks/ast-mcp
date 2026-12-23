@@ -1,5 +1,5 @@
 name: CI
-run-name: ${{ inputs.canary_sha && format('Canary recovery {0}', inputs.canary_sha) || github.event.pull_request.title || github.event.head_commit.message || 'CI' }}
+run-name: ${{ (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && !inputs.expected_sha && !inputs.stable_sha) && format('Canary recovery {0}', inputs.canary_sha || github.sha) || github.event.pull_request.title || github.event.head_commit.message || 'CI' }}
 
 on:
   pull_request:
@@ -14,7 +14,7 @@ on:
         required: false
         type: string
       canary_sha:
-        description: Recover an exact main commit as a canary
+        description: Recover a main commit as a canary. Leave all inputs blank for the main tip.
         required: false
         type: string
   push:
@@ -85,19 +85,19 @@ jobs:
           STABLE_SHA: ${{ inputs.stable_sha }}
         run: |
           set -euo pipefail
-          if [[ -n "${STABLE_SHA:-}" ]]; then
-            test -z "$CANARY_SHA"
-            CANARY_SHA="$STABLE_SHA"
+          reject() { echo "::error::$1" >&2; exit 1; }
+          if [[ -n "$EXPECTED_SHA" && -n "$CANARY_SHA$STABLE_SHA" ]] || [[ -n "$CANARY_SHA" && -n "$STABLE_SHA" ]]; then
+            reject "Set at most one of expected_sha, canary_sha or stable_sha."
           fi
-          if [[ -n "$EXPECTED_SHA" && -n "$CANARY_SHA" ]] || [[ -z "$EXPECTED_SHA" && -z "$CANARY_SHA" ]]; then exit 1; fi
           if [[ -n "$EXPECTED_SHA" ]]; then
-            test "$GITHUB_SHA" = "$EXPECTED_SHA" && test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+            test "$GITHUB_SHA" = "$EXPECTED_SHA" || reject "expected_sha must match the selected ref."
           else
-            test "$GITHUB_REF" = refs/heads/main
-            test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-            [[ "$CANARY_SHA" =~ ^[0-9a-f]{40}$ ]]
-            git rev-list --first-parent "$GITHUB_SHA" | grep -Fx "$CANARY_SHA"
+            test "$GITHUB_REF" = refs/heads/main || reject "Select main for recovery or supply expected_sha for validation."
+            source_sha="${STABLE_SHA:-${CANARY_SHA:-$GITHUB_SHA}}"
+            [[ "$source_sha" =~ ^[0-9a-f]{40}$ ]] || reject "Recovery requires a full lowercase commit SHA."
+            git rev-list --first-parent "$GITHUB_SHA" | grep -Fx "$source_sha" || reject "Recovery requires a first-parent commit on main."
           fi
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA" || reject "Checkout does not match the selected commit."
       - name: Verify trusted Changesets release dispatch
         if: github.event_name == 'workflow_dispatch' && inputs.expected_sha != '' && github.ref == 'refs/heads/chore/changesets-release'
         uses: actions/github-script@v9
@@ -172,6 +172,7 @@ jobs:
               - '.github/workflows/comment-skill-checks.yml'
               - '.github/workflows/ci.yml'
               - '.github/workflows/release.yml'
+              - '.github/workflows/canary-reconcile.yml'
               - '.github/workflows/package-consumers.yml'
               - '.github/actions/checkout-release-candidate/action.yml'
             templates:
@@ -559,7 +560,7 @@ jobs:
   release:
     name: Release
     needs: ci-acceptance
-    if: ${{ !cancelled() && github.ref == 'refs/heads/main' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.canary_sha != '')) && needs.ci-acceptance.result == 'success' }}
+    if: ${{ !cancelled() && github.ref == 'refs/heads/main' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && !inputs.expected_sha && !inputs.stable_sha)) && needs.ci-acceptance.result == 'success' }}
     uses: ./.github/workflows/release.yml
     with:
       channel: canary

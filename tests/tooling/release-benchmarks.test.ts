@@ -81,8 +81,7 @@ function raw(paired = true) {
                         10,
                       ),
                       workspace_open: phase(
-                        count +
-                          2 * (layout === "same" ? 1 : Math.min(count, 3)),
+                        count + (layout === "same" ? 1 : Math.min(count, 3)),
                         10,
                       ),
                       committedRetrieval: phase(count * 2, 20),
@@ -104,6 +103,9 @@ function raw(paired = true) {
             });
   return {
     base: release.sha,
+    runtimes: paired
+      ? { baseline: "1.4.3", candidate: provenance.bun }
+      : { baseline: provenance.bun },
     bun: provenance.bun,
     platform: "linux",
     arch: "x64",
@@ -140,6 +142,22 @@ function report(paired = true) {
 }
 
 describe("release benchmark thresholds", () => {
+  test("broker attribution allows a prior Bun version but requires the qualified candidate runtime", () => {
+    const input = raw();
+    expect(
+      collectReleaseBenchmarks(input, release, previous, provenance).passed,
+    ).toBeTrue();
+    input.runtimes.candidate = "1.4.3";
+    expect(() =>
+      collectReleaseBenchmarks(input, release, previous, provenance),
+    ).toThrow("provenance");
+    const initial = raw(false);
+    initial.runtimes.baseline = "1.4.3";
+    expect(() =>
+      collectReleaseBenchmarks(initial, release, null, provenance),
+    ).toThrow("provenance");
+  });
+
   test("requires both strict boundaries for latency and memory", () => {
     expect(compareMetric("workflowP95Ms", 100, 125).regression).toBe(false);
     expect(compareMetric("workflowP95Ms", 100, 125.01).regression).toBe(true);
@@ -689,7 +707,7 @@ test("requires every emitted setup and workload phase with exact attempt counts"
       const activeCheckouts = layout === "same" ? 1 : Math.min(count, 3);
       expect(cell.latency.index?.attempts).toBe(count + activeCheckouts);
       expect(cell.latency.workspace_open?.attempts).toBe(
-        count + activeCheckouts * 2,
+        count + activeCheckouts,
       );
       for (const name of [
         "index",
@@ -723,10 +741,7 @@ test("requires every emitted setup and workload phase with exact attempt counts"
         collectReleaseBenchmarks(wrongCount, release, previous, provenance),
       ).toThrow("failed index");
       target.latency.index = phase(count + activeCheckouts, 10);
-      target.latency.workspace_open = phase(
-        count + activeCheckouts * 2 + 1,
-        10,
-      );
+      target.latency.workspace_open = phase(count + activeCheckouts + 1, 10);
       expect(() =>
         collectReleaseBenchmarks(wrongCount, release, previous, provenance),
       ).toThrow("failed workspace open");

@@ -65,6 +65,8 @@ PR validation tokens remain read-only; validation does not use privileged `pull_
 
 Both channels qualify packages and standalone executables from the exact source commit. A dedicated Ubuntu 24.04 x64 job benchmarks the qualified Linux binary before GitHub and npm publication.
 
+The trusted main benchmark harness measures the exact candidate archives even during historical recovery. It identifies each broker with its own embedded Bun version. Strict working reads reuse the original working selection to verify automatic refresh without scheduling a second refresh.
+
 The first hosted run creates the baseline. Later jobs rerun the preceding stable release on the same runner. Five interleaved rounds measure two samples per client for read, guarded-write, and indexed workflows. Each round uses one, four, and sixteen clients across shared and mixed checkouts.
 
 A regression must exceed both 15% and the absolute floor for its metric. The floors are 25 ms for connection or workflow p95, 16 MiB for peak summed process-tree RSS, and one workflow per second for throughput. Invalid measurements or retained processes also block publication. The Actions summary records failed comparisons. Each published release stores its report in `release-benchmarks.json`, which supplies the tables and charts for both release pages.
@@ -85,5 +87,7 @@ Both channels verify the six platform packages before the root. Only a verified 
 - Retain the release PR head commit and its **Attribution** job on `main`. The commit stores the original GitHub attribution. Verification checks its digest against the successful job at the qualified base before replaying it. Missing proof blocks recovery.
 - A rerun or fresh dispatch checks the exact channel and source before qualification. A verified receipt skips rebuilding, measurement and npm publication. Canary evidence never replaces the stable rebuild. Stable release jobs download the original run’s artifacts and verify the benchmark digest, package integrities and standalone matrix digest before using them. Missing artifacts or conflicting proof block recovery.
 - For interrupted publication or a pending receipt without job proof, select **Re-run failed jobs** on the original CI run. Reuse its exact artifacts. Intermediate native builds expire after one day, assembled packages after seven days and benchmark artifacts after 30 days. Do not overwrite registry versions, retarget drafts or substitute a new measurement for a recorded digest.
+- To qualify and publish the current tip, dispatch **CI** on `main` with all inputs blank. For validation only, set `expected_sha` to the selected commit.
+- To check for missed requests now, dispatch **Reconcile main canaries** on `main`. It does not retry failed requests.
 - For a missing run, dispatch **CI** on `main`. Set only `canary_sha` to the full first-parent commit ID, or only `stable_sha` to the original approved release merge ID. Do not use the current tip as a substitute. Historical dispatches must pass the same proof checks. Investigate missing evidence or conflicting bytes before proceeding.
 - For a failed documentation refresh after publication, rerun the failed documentation job. Historical macOS backfills remain separate from hosted measurements.

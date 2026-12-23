@@ -246,7 +246,15 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_CONTEXT: ${{ needs.release.outputs.context }}
-        run: bun scripts/release/release-candidate.ts benchmark standalone-matrix "${RUNNER_TEMP}/release-benchmarks"
+        # Keep the candidate checkout and archives pinned. Historical recovery
+        # must use the same trusted measurement code as a current release.
+        run: |
+          controller=.
+          if [[ "$(git rev-parse HEAD)" != "$GITHUB_SHA" ]]; then
+            controller=.benchmark-controller
+            git worktree add --detach "$controller" "$GITHUB_SHA"
+          fi
+          bun "$controller/scripts/release/release-candidate.ts" benchmark standalone-matrix "${RUNNER_TEMP}/release-benchmarks"
       - uses: actions/upload-artifact@v7
         if: always() && steps.retry.outputs.mode != 'reuse'
         with:
