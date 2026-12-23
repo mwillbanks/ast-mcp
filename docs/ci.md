@@ -1,27 +1,16 @@
 # CI scope and final qualification
 
-Pull requests select validation from the exact checked-out head and bounded, read-only GitHub Actions history.
-Package PRs run static checks, a library build, and Linux tests. The test job owns coverage; static checks do not repeat it.
-Changes to the packed consumer or shared protocol tests also exercise the Windows npm installation.
-Merge queues run the library build against the merge group commit. Ordinary PRs and merge groups never compile the standalone matrix.
-Main runs Linux coverage once. Release automation reuses accepted static and coverage checks only for that exact commit.
-Historical candidates and commits without accepted package checks run the complete gate before packaging.
+Pull requests run `hk run ci --from-ref` against the PR base commit. Bun selects affected tests with `--changed`, and Fallow uses the same base for its audit.
+Merge queues check the merge group against its base and build the library. Neither path compiles the standalone matrix.
+GitHub Actions reports each job result directly. Inspect failed steps and annotations in that job.
 
-Use an explicit `expected_sha` dispatch on a matching branch or tag for a cross-platform diagnostic matrix.
-The Changesets bot validates its generated branch using the library path instead.
-Documentation-only changes can skip package jobs when the selector proves the scope.
-Missing history falls back to complete Linux coverage, not a platform matrix.
+Main runs the full Linux suite with per-file coverage through `hk`. Release automation reuses the results only for that exact commit.
+Historical candidates still require full qualification before packaging.
 
-Selected paths travel through JSON environment values and validated argument arrays.
-They are never interpolated into shell commands.
-Partial Linux runs do not report full coverage.
-
-Full acceptance checks required flags and exact supported platform, consumer, and native matrix sets within the workflow.
-A failed or missing gate writes a failure summary and cannot report completed qualification.
-Review workflow and selector changes before trusting their results.
-The full summary assumes that reviewed workflow definition; a PR can edit both its selector and acceptance workflow.
-This workflow does not provide an independent governance boundary against changes to that definition.
-PR validation tokens remain read-only; validation does not use privileged `pull_request_target` execution.
+For cross-platform diagnostics, dispatch CI with `expected_sha` on a matching branch or tag.
+Bun partitions platform tests with `--shard` and the measured weights in `scripts/testing/test-durations.json`.
+The Changesets bot validates its generated branch without the diagnostic matrix.
+PR validation tokens remain read-only.
 
 ## Release benchmark gate
 

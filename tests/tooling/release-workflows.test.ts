@@ -5,7 +5,6 @@ import { join } from "node:path";
 
 import { $ } from "bun";
 
-import { discoverTestFiles } from "../../scripts/testing/test-shard.ts";
 type Step = {
   id?: string;
   name?: string;
@@ -31,6 +30,7 @@ type Job = {
       | string
       | {
           os?: string[];
+          shard?: number[];
           installer?: string[];
           include?: { os: string; target: string }[];
           platform?: {
@@ -176,7 +176,7 @@ describe("standalone release contracts", () => {
       ]) {
         expect(
           await readFile(join(fixture, "scripts/build", file), "utf8"),
-        ).toBe(await readFile(join("scripts/build", file), "utf8"));
+        ).toBe(await $`git show HEAD:scripts/build/${file}`.text());
       }
       expect(await readFile(join(fixture, "package.json"), "utf8")).toBe(
         "candidate",
@@ -270,7 +270,7 @@ describe("standalone release contracts", () => {
   });
 });
 
-describe("executed CI acceptance contracts", () => {
+describe("CLI qualification contracts", () => {
   test("declared qualifiers use package test policy and select the intended behavior", async () => {
     const root = await mkdtemp(join(tmpdir(), "ast-mcp-workflow-tests-"));
     const marker = join(root, "executed");
@@ -353,380 +353,9 @@ appendFileSync(process.env.AST_MCP_FIXTURE_TEST_MARKER!, ${JSON.stringify(name)}
       });
     }
   });
-
-  function fullOutputs(): Record<string, string> {
-    const inputs = (
-      consumers.on.workflow_call as { inputs: { matrix: { default: string } } }
-    ).inputs;
-    return {
-      package: "true",
-      full: "true",
-      coverage: "true",
-      consumers: "true",
-      native: "true",
-      website: "false",
-      platforms: JSON.stringify({
-        include: ["macos-latest", "windows-latest"].flatMap((os) =>
-          [0, 1, 2].map((shard) => ({ os, shard, shards: 3, selected: false })),
-        ),
-      }),
-      consumer_matrix: inputs.matrix.default,
-      native_matrix: JSON.stringify({
-        include: ["ubuntu-latest", "macos-latest", "windows-latest"].map(
-          (os) => ({ os }),
-        ),
-      }),
-    };
-  }
-  type Results = Record<
-    string,
-    { result: string; outputs?: Record<string, string> }
-  >;
-  function results(outputs = fullOutputs()): Results {
-    return {
-      changes: { result: "success", outputs },
-      "dependency-audit": { result: "success" },
-      ...Object.fromEntries(
-        [
-          "package-static",
-          "package-coverage",
-          "package-platform-tests",
-          "package-consumers",
-          "package-native",
-        ].map((name) => [name, { result: "success" }]),
-      ),
-      website: { result: outputs.website === "true" ? "success" : "skipped" },
-    };
-  }
-  async function execute(
-    value: Results,
-    diagnostics: {
-      jobs?: unknown[];
-      annotations?: unknown[];
-      jobsError?: boolean;
-      annotationsError?: boolean;
-    } = {},
-  ) {
-    const script = job(ci, "ci-acceptance").steps?.[0]?.with?.script;
-    if (typeof script !== "string")
-      throw new Error("Missing acceptance JavaScript");
-    const failures: string[] = [],
-      summaries: string[] = [];
-    const core = {
-      setFailed: (message: string) => {
-        failures.push(message);
-      },
-      summary: {
-        addRaw: (message: string) => ({
-          write: async () => {
-            summaries.push(message);
-          },
-        }),
-      },
-    };
-    await new Function(
-      "core",
-      "process",
-      "github",
-      "context",
-      "return (async () => {\n" + script + "\n})();",
-    )(
-      core,
-      {
-        env: {
-          RESULTS: JSON.stringify(value),
-          GITHUB_RUN_ATTEMPT: "2",
-          GITHUB_JOB_NAME: "Full CI acceptance",
-        },
-      },
-      {
-        rest: {
-          actions: { listJobsForWorkflowRunAttempt: "jobs" },
-          checks: { listAnnotations: "annotations" },
-        },
-        paginate: async (
-          endpoint: string,
-          parameters: Record<string, unknown>,
-        ) => {
-          expect(parameters).toMatchObject({
-            owner: "owner",
-            repo: "repo",
-            per_page: 100,
-          });
-          if (endpoint === "jobs") {
-            expect(parameters).toMatchObject({ run_id: 42, attempt_number: 2 });
-            if (diagnostics.jobsError) throw new Error("jobs API unavailable");
-            return diagnostics.jobs ?? [];
-          }
-          expect(parameters.check_run_id).toBe(123);
-          if (diagnostics.annotationsError)
-            throw new Error("annotations API unavailable");
-          return diagnostics.annotations ?? [];
-        },
-      },
-      { repo: { owner: "owner", repo: "repo" }, runId: 42 },
-    );
-    return { failures, summaries };
-  }
-  test.each(["abandoned", "cancelled", "failure", "skipped", "missing"])(
-    "acceptance reports expected and actual native status: %s",
-    async (actual) => {
-      const value = results();
-      if (actual === "missing") delete value["package-native"];
-      else value["package-native"]!.result = actual;
-      const outcome = await execute(value);
-      expect(outcome.failures.join("\n")).toContain(
-        "package-native: expected success; actual " + actual,
-      );
-    },
-  );
-  test("acceptance reports the originating matrix job and capacity annotation", async () => {
-    const value = results();
-    value["package-native"]!.result = "abandoned";
-    const outcome = await execute(value, {
-      jobs: [
-        {
-          id: 123,
-          name: "Native package qualification (macos-latest)",
-          status: "completed",
-          conclusion: "cancelled",
-          runner_name: "",
-          html_url: "https://github.com/owner/repo/actions/runs/42/job/123",
-          steps: [],
-        },
-        { name: "Full CI acceptance", conclusion: null },
-        { name: "Linux", conclusion: "success" },
-        { name: "Release", conclusion: "skipped" },
-      ],
-      annotations: [
-        {
-          annotation_level: "failure",
-          message:
-            "The job was not acquired by Runner of type hosted even after multiple attempts",
-        },
-        {
-          annotation_level: "notice",
-          message:
-            "Due to capacity constraints, jobs targeting macOS arm64 runners may experience longer queue times.",
-        },
-      ],
-    });
-    const report = outcome.failures.join("\n");
-    expect(report).toContain(
-      "package-native: expected success; actual abandoned",
-    );
-    expect(report).toContain(
-      "Native package qualification (macos-latest): status completed; conclusion cancelled; runner not assigned",
-    );
-    expect(report).toContain(
-      "https://github.com/owner/repo/actions/runs/42/job/123",
-    );
-    expect(report).toContain(
-      "The job was not acquired by Runner of type hosted",
-    );
-    expect(report).toContain("Due to capacity constraints");
-    expect(report).not.toContain("Full CI acceptance:");
-    expect(outcome.summaries[0]).toContain(report);
-  });
-  test("acceptance reports failed steps and preserves failures when metadata APIs fail", async () => {
-    const value = results();
-    value["package-native"]!.result = "failure";
-    const failedJob = {
-      id: 123,
-      name: "Native Windows",
-      status: "completed",
-      conclusion: "failure",
-      runner_name: "hosted-1",
-      html_url: "job-link",
-      steps: [
-        { name: "Install", conclusion: "success" },
-        { name: "Qualify native dependencies", conclusion: "failure" },
-        { name: "Handshake", conclusion: "skipped" },
-      ],
-    };
-    const stepFailure = await execute(value, {
-      jobs: [failedJob],
-      annotationsError: true,
-    });
-    expect(stepFailure.failures[0]).toContain(
-      "Step Qualify native dependencies: failure",
-    );
-    expect(stepFailure.failures[0]).toContain(
-      "Runner annotations unavailable: annotations API unavailable",
-    );
-    expect(stepFailure.failures[0]).not.toContain("Step Install");
-    const unavailable = await execute(value, { jobsError: true });
-    expect(unavailable.failures[0]).toContain(
-      "package-native: expected success; actual failure",
-    );
-    expect(unavailable.failures[0]).toContain(
-      "Upstream job diagnostics unavailable: jobs API unavailable",
-    );
-  });
-  test("only exact supported full matrices and successful gates report full completion", async () => {
-    const outputs = fullOutputs();
-    // Matrix order is immaterial, but every supported combination is required.
-    for (const name of ["platforms", "consumer_matrix", "native_matrix"]) {
-      const matrix = JSON.parse(outputs[name]!) as { include: unknown[] };
-      outputs[name] = JSON.stringify({ include: matrix.include.reverse() });
-    }
-    const outcome = await execute(results(outputs));
-    expect(outcome.failures).toEqual([]);
-    expect(outcome.summaries).toEqual([
-      "Full exact-head qualification completed.",
-    ]);
-  });
-  test.each(["failure", "skipped", "missing"])(
-    "failed, skipped or missing gates never produce a completion summary: %s",
-    async (state) => {
-      for (const name of [
-        "changes",
-        "dependency-audit",
-        "package-static",
-        "package-coverage",
-        "package-platform-tests",
-        "package-consumers",
-        "package-native",
-        "website",
-      ]) {
-        const value = results({ ...fullOutputs(), website: "true" });
-        if (state === "missing") delete value[name];
-        else value[name]!.result = state;
-        const outcome = await execute(value);
-        expect(outcome.failures).toHaveLength(1);
-        expect(outcome.summaries).toHaveLength(1);
-        expect(outcome.summaries[0]).toContain("CI qualification failed.");
-        expect(outcome.summaries[0]).not.toContain("completed");
-      }
-    },
-  );
-  test.each(["package", "full", "coverage", "website", "consumers", "native"])(
-    "missing and malformed selection flags cannot pass as false: %s",
-    async (flag) => {
-      for (const invalid of [
-        undefined,
-        null,
-        true,
-        false,
-        0,
-        "",
-        "TRUE",
-        " false ",
-      ]) {
-        const outputs = fullOutputs();
-        for (const name of [
-          "package",
-          "full",
-          "coverage",
-          "website",
-          "consumers",
-          "native",
-        ])
-          outputs[name] = "false";
-        if (invalid === undefined) delete outputs[flag];
-        else Object.assign(outputs, { [flag]: invalid });
-        const value = results(outputs);
-        for (const [name, result] of Object.entries(value))
-          if (name !== "changes" && name !== "dependency-audit")
-            result.result = "skipped";
-        const outcome = await execute(value);
-        expect(outcome.failures.join("\n")).toContain(
-          flag + " must be an exact boolean string",
-        );
-        expect(outcome.summaries).toHaveLength(1);
-        expect(outcome.summaries[0]).toContain("CI qualification failed.");
-        expect(outcome.summaries[0]).not.toContain("completed");
-      }
-    },
-  );
-  test.each(["package", "coverage", "consumers", "native"])(
-    "a full label cannot disable a required flag: %s",
-    async (flag) => {
-      const outcome = await execute(
-        results({ ...fullOutputs(), [flag]: "false" }),
-      );
-      expect(outcome.failures.join("\n")).toContain(
-        "Full qualification requires " + flag,
-      );
-      expect(outcome.summaries.join("\n")).not.toContain(
-        "Full exact-head qualification completed.",
-      );
-    },
-  );
-  test.each(["platforms", "consumer_matrix", "native_matrix"])(
-    "reduced, duplicate, unsupported and malformed full matrix entries fail: %s",
-    async (name) => {
-      const original = JSON.parse(fullOutputs()[name]!) as {
-        include: Record<string, unknown>[];
-      };
-      const invalid = [
-        JSON.stringify({ include: original.include.slice(1) }),
-        JSON.stringify({
-          include: [...original.include.slice(0, -1), original.include[0]],
-        }),
-        JSON.stringify({
-          include: [
-            { ...original.include[0], unsupported: true },
-            ...original.include.slice(1),
-          ],
-        }),
-        JSON.stringify({
-          include: [
-            {
-              ...original.include[0],
-              ...(name === "consumer_matrix"
-                ? { installer: "unsupported" }
-                : { os: "unsupported" }),
-            },
-            ...original.include.slice(1),
-          ],
-        }),
-        JSON.stringify({ include: "not-an-array" }),
-        "invalid JSON",
-      ];
-      for (const matrix of invalid) {
-        const outcome = await execute(
-          results({ ...fullOutputs(), [name]: matrix }),
-        );
-        expect(outcome.failures.join("\n")).toContain(
-          name + " does not match the full supported matrix",
-        );
-        expect(outcome.summaries.join("\n")).not.toContain("completed");
-      }
-    },
-  );
-  test("selected and no-package acceptance retain their explicit qualification boundaries", async () => {
-    const selected = results({
-      ...fullOutputs(),
-      full: "false",
-      coverage: "false",
-      consumers: "false",
-      native: "false",
-    });
-    selected["package-platform-tests"]!.result = "skipped";
-    selected["package-consumers"]!.result = "skipped";
-    selected["package-native"]!.result = "skipped";
-    const partial = await execute(selected);
-    expect(partial.failures).toEqual([]);
-    expect(partial.summaries).toEqual([
-      "Library checks completed. Platform matrix not requested.",
-    ]);
-    selected.changes!.outputs!.package = "false";
-    for (const name of [
-      "package-static",
-      "package-coverage",
-      "package-platform-tests",
-    ])
-      selected[name]!.result = "skipped";
-    const documentation = await execute(selected);
-    expect(documentation.failures).toEqual([]);
-    expect(documentation.summaries).toEqual([
-      "Documentation/website scope completed; package qualification was not requested.",
-    ]);
-  });
 });
 describe("release workflow contracts", () => {
-  test("dispatch binds the main tip or explicit commit and forces every cohort", () => {
+  test("dispatch binds the main tip or explicit commit and verifies the checkout", () => {
     expect(ci.on.workflow_dispatch).toEqual({
       inputs: {
         expected_sha: {
@@ -748,16 +377,7 @@ describe("release workflow contracts", () => {
         },
       },
     });
-    const changes = job(ci, "changes");
-    for (const cohort of ["package", "templates", "website"])
-      expect(changes.outputs?.[cohort]).toContain(
-        "github.event_name == 'workflow_dispatch' && 'true'",
-      );
-    expect(
-      changes.steps?.find((s) => s.uses?.startsWith("dorny/paths-filter@"))?.if,
-    ).toBe(
-      "github.event_name == 'push' || github.event_name == 'pull_request'",
-    );
+    const changes = job(ci, "checks");
     const verification = changes.steps?.find((s) => s.env?.EXPECTED_SHA);
     expect(verification?.if).toBe("github.event_name == 'workflow_dispatch'");
     expect(verification?.env?.EXPECTED_SHA).toBe("${{ inputs.expected_sha }}");
@@ -771,7 +391,7 @@ describe("release workflow contracts", () => {
     expect(verification?.run).toContain('"$GITHUB_REF" = refs/heads/main');
   });
   test("dispatch rejects stale event or checkout commits", async () => {
-    const verification = job(ci, "changes").steps?.find(
+    const verification = job(ci, "checks").steps?.find(
       (s) => s.env?.EXPECTED_SHA,
     );
     if (!verification?.run) throw new Error("Missing dispatch verification");
@@ -826,115 +446,55 @@ describe("release workflow contracts", () => {
       }
     expect(checkouts).toBeGreaterThanOrEqual(6);
   });
-  test.each(["true", "false"])(
-    "actual platform launcher executes the same single test file in selected=%s mode",
-    async (selected) => {
-      const launcher = job(ci, "package-platform-tests").steps?.find(
-        (step) => step.env?.SELECTED,
-      )?.run;
-      if (!launcher) throw new Error("Missing platform test launcher");
-      const files = discoverTestFiles();
-      const testPath = "tests/tooling/test-shard.test.ts";
-      const shard = files.indexOf(testPath);
-      if (shard < 0)
-        throw new Error("Launcher regression test is not discoverable");
-      const result = await $`bash -c ${launcher}`
-        .env({
-          ...process.env,
-          AST_MCP_SKIP_PACKAGE_SMOKE: "1",
-          AST_MCP_SELECTED_TESTS: JSON.stringify([testPath]),
-          SELECTED: selected,
-          SHARD: String(shard),
-          SHARDS: String(files.length),
-        })
-        .quiet()
-        .nothrow();
-      expect({
-        exitCode: result.exitCode,
-        stderr: result.stderr.toString(),
-      }).toMatchObject({ exitCode: 0 });
-      expect(result.stdout.toString()).toContain(
-        selected === "true"
-          ? "Running test shard index 0 of 1: 1 files"
-          : `Running test shard index ${shard} of ${files.length}: 1 files`,
-      );
-    },
-  );
-  test("PR selection preserves full final acceptance and safe selected argv", () => {
-    const changes = job(ci, "changes");
-    expect(changes.permissions).toEqual({
-      contents: "read",
-      "pull-requests": "read",
-      actions: "read",
-    });
-    expect(
-      changes.steps?.find(
-        (step) => step.run === "bun scripts/testing/ci-selection.ts",
-      )?.env?.GITHUB_TOKEN,
-    ).toBe("${{ secrets.GITHUB_TOKEN }}");
-    expect(job(ci, "package-platform-tests").strategy?.matrix).toBe(
-      "${{ fromJSON(needs.changes.outputs.platforms) }}",
-    );
-    expect(job(ci, "package-native").if).toContain("outputs.native");
-    expect(job(ci, "package-consumers").if).toContain("outputs.consumers");
-    const coverage = job(ci, "package-coverage").steps ?? [];
-    expect(
-      coverage.find((step) => step.run?.startsWith("bun run test:coverage "))
-        ?.if,
-    ).toContain("coverage == 'true'");
-    expect(
-      coverage.find((step) => step.run?.endsWith("--selected"))?.env
-        ?.AST_MCP_SELECTED_TESTS,
-    ).toBe("${{ needs.changes.outputs.selected_tests }}");
-    const acceptance = job(ci, "ci-acceptance");
-    expect(acceptance.if).toBe("always()");
-    expect(acceptance).toMatchObject({
-      name: "${{ format('{0} CI acceptance [PR {1}; base {2}; website {3}]', needs.changes.outputs.package != 'true' && 'No package' || needs.changes.outputs.full == 'true' && 'Full' || 'Selected', github.event.pull_request.number || 0, github.event.pull_request.base.sha || github.sha, needs.changes.outputs.website == 'true' && 'true' || 'false') }}",
-    });
-    expect(acceptance.steps?.[0]?.with?.script).toContain(
-      "results[key]?.result !== expected",
-    );
-    expect(job(ci, "release").needs).toContain("ci-acceptance");
+  test("ranged hk checks enforce PR intent and keep test selection native", async () => {
+    const hooks = await Bun.file(
+      new URL("../../hk.pkl", import.meta.url),
+    ).text();
+    expect(hooks).toContain('when (event == "pull_request")');
+    expect(hooks).toContain('intent.ts --range "$HK_FROM_REF" HEAD');
+    expect(hooks).toContain("bun test --changed=");
+    expect(hooks).toContain("fallow audit --skip health --changed-since=");
+    expect(hooks).toContain("bun run test:coverage");
   });
-  test("capacity retry uses trusted workflow code and narrowly scoped permissions", async () => {
-    const retry = await workflow("ci-capacity-retry");
-    expect(retry.on).toEqual({
-      workflow_run: { workflows: ["CI"], types: ["completed"] },
+  test("hk receives the exact PR or merge group base and checks all files otherwise", () => {
+    for (const [name, hook, full] of [
+      ["checks", "ci", "ci-full"],
+      ["website", "ci-website", "ci-website"],
+    ] as const) {
+      const steps = job(ci, name).steps!;
+      const run = steps.find((step) => step.name === "Run " + hook)!;
+      expect(run.env?.BASE_SHA).toBe(
+        "${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}",
+      );
+      expect(run.run).toContain("hk run " + hook + ' --from-ref "$BASE_SHA"');
+      expect(run.run).toContain("hk run " + full + " --all");
+      expect(
+        steps.find((step) => step.uses?.startsWith("actions/checkout@"))
+          ?.with?.["fetch-depth"],
+      ).toBe(0);
+    }
+    expect(job(ci, "release").needs).toEqual(["checks", "website"]);
+    for (const name of [
+      "package-platform-tests",
+      "package-native",
+      "package-consumers",
+    ]) {
+      expect(job(ci, name).if).toBe(
+        "github.event_name == 'workflow_dispatch' && inputs.expected_sha != '' && github.ref != 'refs/heads/chore/changesets-release'",
+      );
+    }
+    const shards = job(ci, "package-platform-tests");
+    expect(shards.strategy?.matrix).toEqual({
+      os: ["macos-latest", "windows-latest"],
+      shard: [1, 2, 3],
     });
-    expect(retry.permissions).toEqual({});
-    const handler = job(retry, "retry");
-    expect(handler.permissions).toEqual({
-      actions: "write",
-      checks: "read",
-      contents: "read",
-    });
-    const checkout = handler.steps?.find((step) =>
-      step.uses?.startsWith("actions/checkout@"),
+    expect(shards.steps?.at(-1)?.run).toContain(
+      "bun run test --shard=${{ matrix.shard }}/3 --timings=scripts/testing/test-durations.json",
     );
-    expect(checkout?.with).toEqual({
-      ref: "${{ github.workflow_sha }}",
-      "persist-credentials": false,
-    });
-    expect(
-      handler.steps?.some((step) =>
-        /download-artifact|bun ci|bun install/.test(
-          step.uses ?? step.run ?? "",
-        ),
-      ),
-    ).toBe(false);
-    expect(
-      handler.steps?.find(
-        (step) => step.run === "bun scripts/testing/ci-capacity-retry.ts",
-      )?.env?.GITHUB_TOKEN,
-    ).toBe("${{ github.token }}");
-    expect(job(ci, "ci-acceptance").permissions).toEqual({
-      actions: "read",
-      checks: "read",
-    });
   });
   test("every accepted main push enters publication regardless of paths or skip markers", () => {
     expect(job(ci, "release").if).toBe(
-      "${{ !cancelled() && github.ref == 'refs/heads/main' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && !inputs.expected_sha && !inputs.stable_sha)) && needs.ci-acceptance.result == 'success' }}",
+      "${{ !cancelled() && github.ref == 'refs/heads/main' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && !inputs.expected_sha && !inputs.stable_sha)) && needs.checks.result == 'success' && needs.website.result == 'success' }}",
     );
     expect(job(release, "publish").if).toBeUndefined();
   });
@@ -986,12 +546,12 @@ describe("release workflow contracts", () => {
   });
   test("only proven merges pass through stable qualification to assets and documentation", () => {
     expect(
-      job(ci, "changes").steps?.find((step) => step.run?.includes("stable.ts"))
+      job(ci, "checks").steps?.find((step) => step.run?.includes("stable.ts"))
         ?.if,
     ).toBe(
       "github.event_name == 'workflow_dispatch' && inputs.expected_sha != '' && github.ref == 'refs/heads/chore/changesets-release'",
     );
-    const steps = job(ci, "changes").steps!;
+    const steps = job(ci, "checks").steps!;
     expect(
       steps.find(
         (step) => step.name === "Verify trusted Changesets release dispatch",
@@ -1000,10 +560,10 @@ describe("release workflow contracts", () => {
       "github.event_name == 'workflow_dispatch' && inputs.expected_sha != '' && github.ref == 'refs/heads/chore/changesets-release'",
     );
     const intent = steps.find(
-      (step) => step.name === "Check PR release intent",
+      (step) => step.name === "Check dispatched branch release intent",
     );
     expect(intent?.if).toBe(
-      "github.event_name == 'pull_request' || (inputs.expected_sha != '' && github.ref != 'refs/heads/chore/changesets-release')",
+      "inputs.expected_sha != '' && github.ref != 'refs/heads/chore/changesets-release'",
     );
     expect(intent?.env?.BASE_SHA).toContain("refs/remotes/origin/main");
     expect(intent?.env?.HEAD_SHA).toContain("inputs.expected_sha");
@@ -1011,7 +571,7 @@ describe("release workflow contracts", () => {
       'git merge-base --is-ancestor "$HEAD_SHA" "$BASE_SHA"',
     );
     const proof = job(ci, "release-proof");
-    expect(proof.needs).toEqual(["ci-acceptance", "release"]);
+    expect(proof.needs).toEqual(["checks", "website", "release"]);
     const historical = proof.steps!.findIndex(
       (step) =>
         step.with?.["bun-version-file"] ===
@@ -1054,8 +614,7 @@ describe("release workflow contracts", () => {
     expect(job(ci, "release").uses).toBe("./.github/workflows/release.yml");
     expect(job(ci, "release").with).toEqual({
       channel: "canary",
-      library_checked_sha:
-        "${{ needs.ci-acceptance.outputs.library_checked_sha }}",
+      library_checked_sha: "${{ github.sha }}",
       source_sha: "${{ inputs.canary_sha || github.sha }}",
     });
     expect(Object.keys(release.on)).toEqual(["workflow_call"]);
@@ -1313,18 +872,7 @@ describe("release workflow contracts", () => {
       "${{ needs.release.outputs.candidate_sha }}",
     );
     expect(job(ci, "package-consumers").with?.release_sha).toBeUndefined();
-    expect(job(ci, "package-consumers").with?.matrix).toBe(
-      "${{ needs.changes.outputs.consumer_matrix }}",
-    );
-    expect(job(ci, "package-platform-tests").if).toBe(
-      "${{ needs.changes.outputs.full == 'true' }}",
-    );
-    const selection = job(ci, "changes").steps?.find(
-      (step) => step.id === "selection",
-    );
-    expect(selection?.env?.CI_LIBRARY_ONLY).toBe(
-      "${{ github.event_name != 'workflow_dispatch' || !inputs.expected_sha || github.ref == 'refs/heads/chore/changesets-release' }}",
-    );
+    expect(job(ci, "package-consumers").with?.matrix).toBeUndefined();
     const architecture = steps.find((s) => s.env?.EXPECTED_ARCH);
     expect(architecture?.run).toContain(
       "process.arch !== process.env.EXPECTED_ARCH",
@@ -1558,7 +1106,7 @@ test("only the shared release workflow publishes packages and no former integrat
     ".release-please-manifest.json",
   ])
     expect(await Bun.file(join(root, name)).exists()).toBe(false);
-  expect(job(ci, "changes").outputs).not.toHaveProperty("release");
+  expect(job(ci, "checks").outputs ?? {}).not.toHaveProperty("release");
   const publishers: string[] = [];
   for (const pattern of [
     "package.json",
