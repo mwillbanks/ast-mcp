@@ -1,0 +1,23 @@
+.changeset/giant-pens-yawn.md
+  s_023905bd97e354::t_95c03074d9a484 1-3
+.github/workflows/ci.yml
+  s_023905bd97e354::t_95c03074d9a484 107-109,149-151
+.github/workflows/release.yml
+  s_023905bd97e354::t_95c03074d9a484 153-155
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "eb3ae45f9363d87905b939e7f5c63740d5958ca8",
+  "prompts": {},
+  "sessions": {
+    "s_023905bd97e354": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a29e5f-2d86-72c2-8389-3ac63a4347d0",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Mike Willbanks <me@mike.engineer>"
+    }
+  }
+}
