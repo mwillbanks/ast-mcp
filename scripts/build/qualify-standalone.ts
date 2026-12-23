@@ -11,20 +11,14 @@ if (
   !output ||
   options.some(
     (value) =>
-      ![
-        "--with-pm",
-        "--compiled-only",
-        "--bytecode-only",
-        "--direct-stdio",
-      ].includes(value),
+      !["--with-pm", "--compiled-only", "--direct-stdio"].includes(value),
   ) ||
   new Set(options).size !== options.length
 )
   throw new Error(
-    "Usage: bun run scripts/build/qualify-standalone.ts <build-directory> [--compiled-only] [--bytecode-only] [--with-pm] [--direct-stdio]",
+    "Usage: bun run scripts/build/qualify-standalone.ts <build-directory> [--compiled-only] [--with-pm] [--direct-stdio]",
   );
 const compiledOnly = options.includes("--compiled-only");
-const bytecodeOnly = options.includes("--bytecode-only");
 const directStdio = options.includes("--direct-stdio");
 
 const root = path.resolve(import.meta.dir, "../..");
@@ -39,8 +33,7 @@ const forms = [
     name: "bundle",
     argv: [process.execPath, path.join(root, "dist/ast-mcp.js")],
   },
-  { name: "plain", argv: [executable("ast-mcp-plain")] },
-  { name: "bytecode", argv: [executable("ast-mcp-bytecode")] },
+  { name: "aot", argv: [executable("ast-mcp")] },
 ];
 interface PackProof {
   language: string;
@@ -55,7 +48,7 @@ const candidate = original.replace("return value;", "return value.trim();");
 for (const {
   name,
   argv: [command, ...args],
-} of bytecodeOnly ? forms.slice(3) : compiledOnly ? forms.slice(2) : forms) {
+} of compiledOnly ? forms.slice(2) : forms) {
   assert(command);
   const temp = await mkdtemp(path.join(tmpdir(), "ast-mcp-standalone-"));
   const cwd = await realpath(temp);
@@ -403,8 +396,10 @@ policies = { read = "allow", write = "allow", delete = "allow" }
     } catch (error) {
       failures.push(error);
     }
+    // eslint-disable-next-line no-unsafe-finally -- Propagate the sole failure after cleanup.
     if (failures.length === 1) throw failures[0];
     if (failures.length > 1)
+      // eslint-disable-next-line no-unsafe-finally -- Preserve both qualification and cleanup failures.
       throw new AggregateError(failures, `${name} qualification failed`);
   }
 }

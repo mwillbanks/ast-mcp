@@ -3,17 +3,18 @@ import path from "node:path";
 export type HookEvent = "PreToolUse" | "preToolUse";
 
 const legacyHookNames = [
-  "ast-mcp",
   "ast-mcp.bat",
   "ast-mcp.cmd",
   "ast-mcp.com",
-  "ast-mcp.exe",
   "ast-mcp.js",
   "ast-mcp.ts",
 ];
 const packageHookNames = [
   "ast-mcp-bun",
   "ast-mcp-bun.cmd",
+  "ast-mcp",
+  "ast-mcp.exe",
+  // Recognize retired package hooks for ownership-checked migration only.
   "ast-mcp-bytecode",
   "ast-mcp-bytecode.exe",
 ];
@@ -66,6 +67,8 @@ function commandMatches(
   return (
     entry !== undefined &&
     (legacyHookNames.includes(hookBasename(entry)) ||
+      // Bare legacy commands have no installation path to verify.
+      ["ast-mcp", "ast-mcp.exe"].includes(entry.toLowerCase()) ||
       (typeof actual === "string" && ownsPackageHook?.(actual) === true))
   );
 }

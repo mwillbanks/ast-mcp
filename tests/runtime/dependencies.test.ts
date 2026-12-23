@@ -84,22 +84,16 @@ test("recognizes matching npm native commands and ignores stale or unavailable o
     [unpinned]: "1.2.2",
   });
   const native = await executable(
-    path.join(await npmManifest(modules, musl, "1.2.3"), "ast-mcp-bytecode"),
+    path.join(await npmManifest(modules, musl, "1.2.3"), "ast-mcp"),
   );
   await executable(
-    path.join(await npmManifest(modules, gnu, "1.2.2"), "ast-mcp-bytecode"),
+    path.join(await npmManifest(modules, gnu, "1.2.2"), "ast-mcp"),
   );
   const windowsNative = await executable(
-    path.join(
-      await npmManifest(modules, windows, "1.2.3"),
-      "ast-mcp-bytecode.exe",
-    ),
+    path.join(await npmManifest(modules, windows, "1.2.3"), "ast-mcp.exe"),
   );
   await executable(
-    path.join(
-      await npmManifest(modules, unpinned, "1.2.3"),
-      "ast-mcp-bytecode.exe",
-    ),
+    path.join(await npmManifest(modules, unpinned, "1.2.3"), "ast-mcp.exe"),
   );
   const localShim = await executable(path.join(modules, ".bin", "ast-mcp"));
   const launcher = await executable(
@@ -114,6 +108,16 @@ test("recognizes matching npm native commands and ignores stale or unavailable o
   ]);
   expectNativeBinaries(localShim, "linux", "x64", []);
   expectNativeBinaries(localShim, "win32", "arm64", []);
+  // An upgrade in the same process must not reuse cached manifest ownership.
+  await npmManifest(modules, windows, "1.2.4");
+  expectNativeBinaries(localShim, "win32", "x64", []);
+  await npmManifest(modules, windows, "1.2.3");
+  expectNativeBinaries(localShim, "win32", "x64", [windowsNative]);
+  await writeFile(path.join(main, "package.json"), "not JSON");
+  expectNativeBinaries(localShim, "win32", "x64", []);
+  await npmManifest(modules, "@mwillbanks/ast-mcp", "1.2.3", {
+    [windows]: "1.2.3",
+  });
   await rm(windowsNative);
   expectNativeBinaries(localShim, "win32", "x64", []);
 });
@@ -133,7 +137,7 @@ test("does not persist an executable from a versioned manager store", async () =
       path.join(main, "dist", "ast-mcp-launch.cjs"),
     );
     await executable(
-      path.join(await npmManifest(modules, name, "1.2.3"), "ast-mcp-bytecode"),
+      path.join(await npmManifest(modules, name, "1.2.3"), "ast-mcp"),
     );
     expectNativeBinaries(launcher, "darwin", "arm64", []);
   }

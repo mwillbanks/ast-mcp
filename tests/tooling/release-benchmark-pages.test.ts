@@ -178,7 +178,7 @@ describe("published release benchmark documentation", () => {
     ).rejects.toThrow("Duplicate benchmark section");
   });
 
-  test("preserves benchmark charts and filters other diagrams in GitHub notes", () => {
+  test("preserves benchmark charts and other diagrams in GitHub notes", () => {
     const flow = "```mermaid\nflowchart LR\n    A --> B\n```";
     const notes = renderReleaseNotes(
       authored + "\n" + flow + "\n" + section,
@@ -186,7 +186,7 @@ describe("published release benchmark documentation", () => {
     );
     expect(notes).toContain(chart);
     expect(notes).toContain("## Benchmark comparison");
-    expect(notes).not.toContain("flowchart");
+    expect(notes).toContain("flowchart");
     expect(notes).toContain("docs/releases/" + version + "/");
   });
 });

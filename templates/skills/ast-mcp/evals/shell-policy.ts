@@ -1,38 +1,10 @@
 import { type Command, type SyntaxNode, forEachChild, parse } from "unbash";
 
-const mutators = new Set([
-  "apply_patch",
-  "patch",
-  "truncate",
-  "touch",
-  "rm",
-  "unlink",
-  "mv",
-  "rename",
-  "ed",
-  "set-content",
-  "add-content",
-  "clear-content",
-  "out-file",
-  "remove-item",
-  "move-item",
-  "new-item",
-]);
+import commands from "./shell-commands.json";
 
-const wrappers = new Set([
-  "env",
-  "command",
-  "builtin",
-  "exec",
-  "sudo",
-  "doas",
-  "nice",
-  "nohup",
-  "stdbuf",
-  "busybox",
-  "timeout",
-  "chrt",
-]);
+const mutators = new Set([...commands.sharedMutators, ...commands.mutators]);
+
+const wrappers = new Set(commands.wrappers);
 
 export type ShellDialect = "cmd" | "posix" | "powershell";
 
@@ -142,7 +114,7 @@ function payloadAfter(
     const candidate = caseInsensitive ? arg.toLowerCase() : arg;
     return (
       expected.includes(candidate) ||
-      expected.some((flag) => candidate.startsWith(`${flag}=`))
+      expected.some((flag) => candidate.startsWith(flag + "="))
     );
   });
   if (index < 0) return undefined;
@@ -151,67 +123,11 @@ function payloadAfter(
   return separator >= 0 ? argument.slice(separator + 1) : args[index + 1];
 }
 
-const cmdMutators = new Set([
-  "attrib",
-  "copy",
-  "del",
-  "erase",
-  "fsutil",
-  "md",
-  "mkdir",
-  "mklink",
-  "move",
-  "rd",
-  "ren",
-  "rename",
-  "replace",
-  "rmdir",
-  "robocopy",
-  "sc",
-  "xcopy",
-]);
+const cmdMutators = new Set(commands.cmdMutators);
 
 const powershellMutators = new Set([
-  "add-content",
-  "clear-item",
-  "clear-itemproperty",
-  "clear-content",
-  "copy",
-  "copy-item",
-  "cp",
-  "cpi",
-  "del",
-  "erase",
-  "md",
-  "mi",
-  "mkdir",
-  "move",
-  "move-item",
-  "mv",
-  "new-item",
-  "ni",
-  "out-file",
-  "rd",
-  "remove-item",
-  "remove-itemproperty",
-  "ren",
-  "rename",
-  "rename-item",
-  "rename-itemproperty",
-  "ri",
-  "rm",
-  "rni",
-  "rmdir",
-  "sc",
-  "set-acl",
-  "set-content",
-  "set-item",
-  "set-itemproperty",
-  "si",
-  "sp",
-  "tee",
-  "tee-object",
-  "xcopy",
+  ...commands.sharedMutators,
+  ...commands.powershellMutators,
 ]);
 
 interface WindowsSegment {
@@ -460,7 +376,7 @@ function stringLiteral(source: string, start: number) {
 export function embeddedShellMutates(source: string) {
   if (source.length > 100_000) return false;
   for (let index = 0; index < source.length; index++) {
-    let key = "";
+    let key: string;
     let end = index;
     const literal = stringLiteral(source, index);
     if (literal) {

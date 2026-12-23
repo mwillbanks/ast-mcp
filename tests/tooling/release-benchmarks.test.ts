@@ -168,6 +168,25 @@ describe("release benchmark thresholds", () => {
 });
 
 describe("release benchmark evidence", () => {
+  test("canary evidence identifies its exact SHA and requires a stable baseline", () => {
+    const canary = {
+      sha: release.sha,
+      tag: "ast-mcp-v0.0.0-canary-g" + release.sha,
+    };
+    const result = collectReleaseBenchmarks(
+      raw(),
+      canary,
+      previous,
+      provenance,
+    );
+    expect(verifyReleaseBenchmarks(result, canary).release).toEqual(canary);
+    expect(() =>
+      verifyReleaseBenchmarks(result, { ...canary, sha: previous.sha }),
+    ).toThrow("Invalid release");
+    expect(() =>
+      collectReleaseBenchmarks(raw(), release, canary, provenance),
+    ).toThrow("Invalid release");
+  });
   test("establishes a baseline and strips command paths and process identities", () => {
     const result = report(false);
     expect(result.observations).toHaveLength(90);

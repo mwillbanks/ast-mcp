@@ -40,8 +40,12 @@ function accountEnvironment(): NodeJS.ProcessEnv {
 }
 
 /** Clear inherited native Windows home overrides inside the child before querying its account. */
-export function accountLookupCommand(): string[] {
-  return [process.execPath, "--no-env-file", "--eval", ACCOUNT_QUERY];
+export function accountLookupCommand() {
+  // Trimmed Bun can run a piped program but does not support --eval.
+  return {
+    argv: [process.execPath, "--no-env-file", "-"],
+    input: ACCOUNT_QUERY,
+  };
 }
 function parseAccount(output: string): SystemAccount {
   const account: unknown = JSON.parse(output);
@@ -71,9 +75,10 @@ export async function readSystemAccount(): Promise<SystemAccount> {
   let child: ReturnType<typeof Bun.spawn> | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
-    child = Bun.spawn(accountLookupCommand(), {
+    const { argv, input } = accountLookupCommand();
+    child = Bun.spawn(argv, {
       env: accountEnvironment(),
-      stdin: "ignore",
+      stdin: Buffer.from(input),
       stdout: "pipe",
       stderr: "ignore",
     });
@@ -111,9 +116,13 @@ export async function readSystemAccount(): Promise<SystemAccount> {
 function systemAccountSync(): SystemAccount {
   if (resolvedAccount) return resolvedAccount;
   try {
-    const [executable, ...args] = accountLookupCommand();
+    const {
+      argv: [executable, ...args],
+      input,
+    } = accountLookupCommand();
     const result = spawnSync(executable!, args, {
       env: accountEnvironment(),
+      input,
       encoding: "utf8",
       timeout: 5_000,
       maxBuffer: 4096,

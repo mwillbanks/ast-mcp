@@ -9,6 +9,7 @@ build
 .DS_Store
 *.log
 tsconfig.tsbuildinfo
+tsconfig.bun-check.tsbuildinfo
 .codex/
 .claude/
 .vscode/
@@ -20,3 +21,4 @@ tsconfig.tsbuildinfo
 /docs/plans/
 docs/superpowers/
 reports/
+/website/content/docs/releases/NEXT_RELEASE.mdx

@@ -5,6 +5,8 @@ import {
   mkdtemp,
   readFile,
   realpath,
+  rename,
+  stat,
   writeFile,
 } from "node:fs/promises";
 import os from "node:os";
@@ -17,6 +19,7 @@ import {
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { Language, Parser } from "web-tree-sitter";
 
+import platforms from "../../bin/npm-platforms.json" with { type: "json" };
 import packageJson from "../../package.json" with { type: "json" };
 import { wasmGrammarAssets } from "../../src/intelligence/languages/shared/wasm-assets";
 import { commandForPlatform } from "../../src/runtime/subprocess";
@@ -436,13 +439,56 @@ async function exerciseConsumer(installer: string) {
     expect(archivedPaths).not.toMatch(
       /libonnxruntime_providers_(?:cuda|shared|tensorrt)[.]so/u,
     );
-    expect(archivedPaths).toContain(
-      "package/dist/workers/embedding-model-worker.js",
-    );
-    expect(archivedPaths).toContain(
-      "package/dist/workers/patch-strategy-worker.js",
-    );
     await command(["tar", "-xzf", archive, "-C", owned], repository);
+    const files = new Set(archivedPaths.split(/\r?\n/u));
+    for (const worker of [
+      "code-intelligence",
+      "embedding-model",
+      "parser",
+      "patch-strategy",
+      "sql-postgres",
+      "dynamic-wasm",
+      "infra-wasm",
+      "jvm-wasm",
+      "legacy-wasm",
+      "systems-wasm",
+    ]) {
+      const entry = `package/dist/workers/${worker}-worker.js`;
+      expect(files.has(entry)).toBe(true);
+      expect(files.has(entry + ".map")).toBe(true);
+      const map = await Bun.file(path.join(owned, entry + ".map")).json();
+      expect(map.sources.length).toBeGreaterThan(0);
+      expect(
+        map.sources.every(
+          (source: string) =>
+            source.startsWith("../../src/") ||
+            source.startsWith("../../node_modules/"),
+        ),
+      ).toBe(true);
+    }
+    expect(files.has("package/templates/skills/ast-mcp/SKILL.md")).toBe(true);
+    expect(files.has("package/templates/AGENTS.md")).toBe(true);
+    expect(archivedPaths).not.toMatch(
+      /^package\/dist\/.*(?:package[.]json|[.]d[.]ts|[.]aot[.]ts)$/mu,
+    );
+    const extracted = path.join(owned, "package");
+    const manifest = await Bun.file(
+      path.join(extracted, "package.json"),
+    ).json();
+    expect(manifest.bin).toEqual(packageJson.bin);
+    expect(manifest.exports).toBeUndefined();
+    for (const platform of Object.keys(platforms)) {
+      expect(
+        manifest.optionalDependencies[`${packageJson.name}-${platform}`],
+      ).toBe(manifest.version);
+    }
+    if (process.platform !== "win32") {
+      for (const bin of Object.values(packageJson.bin)) {
+        expect((await stat(path.join(extracted, bin))).mode & 0o111).toBe(
+          0o111,
+        );
+      }
+    }
     await Parser.init();
     for (const grammar of wasmGrammarAssets) {
       const asset = path.join(
@@ -608,6 +654,27 @@ async function exerciseConsumer(installer: string) {
     ).find(Boolean);
     if (!launcher)
       throw new Error("Consumer installation omitted the ast-mcp launcher");
+    // A PR can reuse a published version. Its registry binaries are not this
+    // candidate. Exercise the root fallback here; qualify-npm tests paired archives.
+    for (const platform of Object.keys(platforms)) {
+      const name = `${packageJson.name}-${platform}`;
+      for (const base of [consumer, installedPackage]) {
+        const directory = path.join(base, "node_modules", name);
+        const sibling = Bun.file(path.join(directory, "package.json"));
+        if (!(await sibling.exists())) continue;
+        expect(await sibling.json()).toMatchObject({
+          name,
+          version: manifest.version,
+        });
+        await rename(
+          directory,
+          path.join(owned, path.basename(base) + "-" + platform),
+        );
+      }
+    }
+    expect(await command([launcher, "--version"], fixture)).toBe(
+      manifest.version,
+    );
     // An ignored stdin reproduces startup with immediate EOF through the real launcher.
     expect(await command([launcher, "mcp"], fixture)).toBe("");
     const executable = path.join(installedPackage, "dist", "ast-mcp.js");

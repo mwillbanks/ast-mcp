@@ -156,12 +156,13 @@ function readVerifiedBytes(
 const abiProbeScript = `
   import { dlopen, read } from "bun:ffi";
   import { existsSync } from "node:fs";
-  const [file, symbol, abi] = process.argv.slice(1);
+  const [file, symbol, abi] = process.argv.slice(2);
   if (!existsSync(file)) process.exit(3);
   let library;
   try {
     library = dlopen(file, { [symbol]: { args: [], returns: "ptr" } });
-  } catch {
+  } catch (error) {
+    if (error instanceof TypeError && error.message === "bun:ffi requires the JIT") process.exit(5);
     process.exit(4);
   }
   const grammar = library.symbols[symbol]?.();
@@ -177,8 +178,7 @@ export function probeNativePackAbi(
     [
       process.execPath,
       "--no-env-file",
-      "--eval",
-      abiProbeScript,
+      "-",
       libraryPath,
       descriptor.languageSymbol,
       String(descriptor.abi),
@@ -191,7 +191,7 @@ export function probeNativePackAbi(
         WINDIR: process.env.WINDIR,
       },
       stderr: "ignore",
-      stdin: "ignore",
+      stdin: Buffer.from(abiProbeScript),
       stdout: "ignore",
       timeout: 5_000,
     },
@@ -203,6 +203,7 @@ export function probeNativePackAbi(
   let reason = `unexpected exit ${result.exitCode ?? result.signalCode}`;
   if (result.exitedDueToTimeout) reason = "child timed out";
   else if (result.exitCode === 3) reason = "library missing or inaccessible";
+  else if (result.exitCode === 5) reason = "Bun FFI requires JIT support";
   else if (result.exitCode === 4)
     reason = "native loader rejected the library, its symbol, or a dependency";
   throw new Error(

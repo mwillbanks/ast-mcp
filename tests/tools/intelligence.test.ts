@@ -616,9 +616,12 @@ test("graph diff authorizes historical publications by checkout and configuratio
       foreign.generationId,
       identity("generation", "2"),
     ]) {
+      const closedBefore = closed.length;
       await expect(compare(generationId)).rejects.toMatchObject({
         code: "generation_unavailable",
       });
+      expect(closed.slice(closedBefore)).toEqual([current.generationId]);
+      expect(time.pending()).toBe(0);
     }
     await expect(
       compare(historical.generationId, {
@@ -639,9 +642,12 @@ test("graph diff authorizes historical publications by checkout and configuratio
     });
     for (const payload of [altered, "invalid JSON", undefined]) {
       manifestPayload = payload;
+      const closedBefore = closed.length;
       await expect(compare(historical.generationId)).rejects.toMatchObject({
         code: "generation_unavailable",
       });
+      expect(closed.slice(closedBefore)).toEqual([current.generationId]);
+      expect(time.pending()).toBe(0);
     }
     expect(closed.filter((item) => item === historical.generationId)).toEqual([
       historical.generationId,

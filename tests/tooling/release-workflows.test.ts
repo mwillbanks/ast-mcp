@@ -64,7 +64,7 @@ function job(source: Workflow, name: string): Job {
   return result;
 }
 describe("standalone release contracts", () => {
-  test("builds each target on one host and qualifies the exact shared archive", () => {
+  test("builds each target natively and qualifies the exact shared archive", () => {
     const targets = [
       "darwin-arm64",
       "linux-arm64",
@@ -74,21 +74,26 @@ describe("standalone release contracts", () => {
       "windows-x64",
     ];
     const build = job(standalone, "build");
-    expect(build.strategy).toBeUndefined();
-    const compile = build.steps?.find((step) =>
-      step.name?.startsWith("Compile ESM bytecode"),
+    const native = job(standalone, "compile");
+    expect(build.needs).toBe("compile");
+    const compile = native.steps?.find((step) =>
+      step.name?.startsWith("Compile trimmed AOT executable"),
     )?.run;
-    expect(
-      compile
-        ?.match(/for target in ([^;]+); do/)?.[1]
-        ?.split(" ")
-        .map((target) => target.replace(/^bun-/, ""))
-        .sort(),
-    ).toEqual(targets);
     expect(compile).toContain('--target "$target"');
-    expect(compile).toContain("ast-mcp-bytecode");
-    expect(compile).toContain("shasum -a 256");
-
+    expect(compile).toMatch(/^ *executable=ast-mcp$/mu);
+    expect(compile).toContain("oven/bun:");
+    expect(compile).toContain('Bun.CryptoHasher("sha256")');
+    expect(native.strategy).toEqual(job(standalone, "qualify").strategy);
+    expect(
+      native.steps?.find((step) =>
+        step.uses?.startsWith("actions/upload-artifact@"),
+      )?.with?.name,
+    ).toBe("${{ inputs.artifact_prefix }}standalone-bun-${{ matrix.target }}");
+    expect(
+      build.steps?.find((step) =>
+        step.uses?.startsWith("actions/download-artifact@"),
+      )?.with?.pattern,
+    ).toBe("${{ inputs.artifact_prefix }}standalone-bun-*");
     const qualify = job(standalone, "qualify");
     expect(qualify.needs).toBe("build");
     const matrix = qualify.strategy?.matrix;
@@ -99,7 +104,7 @@ describe("standalone release contracts", () => {
     expect(
       qualify.steps
         ?.filter((step) => step.run?.includes("qualify-standalone.ts"))
-        .map(({ run }) => run?.includes("--bytecode-only --with-pm")),
+        .map(({ run }) => run?.includes("--compiled-only --with-pm")),
     ).toEqual([true, true]);
 
     const upload = build.steps?.find((step) =>
@@ -108,15 +113,19 @@ describe("standalone release contracts", () => {
     const qualified = qualify.steps?.find((step) =>
       step.uses?.startsWith("actions/download-artifact@"),
     );
-    const publication = job(release, "publish-standalone");
-    const published = publication.steps?.find((step) =>
-      step.uses?.startsWith("actions/download-artifact@"),
+    expect(upload?.with?.name).toBe(
+      "${{ inputs.artifact_prefix }}standalone-release-matrix",
     );
-    expect([
-      upload?.with?.name,
-      qualified?.with?.name,
-      published?.with?.name,
-    ]).toEqual(Array(3).fill("standalone-release-matrix"));
+    expect(qualified?.with?.name).toBe(upload?.with?.name);
+    for (const name of ["benchmarks", "publish"]) {
+      expect(
+        job(release, name).steps?.some(
+          (step) =>
+            step.with?.name ===
+            "${{ inputs.channel }}-standalone-release-matrix",
+        ),
+      ).toBe(true);
+    }
   });
 
   test("qualifies the npm matrix before publication and verifies the registry", () => {
@@ -128,7 +137,7 @@ describe("standalone release contracts", () => {
       "consumers",
       "standalone",
       "benchmarks",
-      "publish-standalone",
+      "reserve",
     ]);
     expect(publish.permissions?.["id-token"]).toBe("write");
     expect(publish.steps?.map((step) => step.run).join("\n")).toContain(
@@ -141,47 +150,65 @@ describe("standalone release contracts", () => {
         registry_version: "${{ needs.publish.outputs.registry_version }}",
       },
     });
-    expect(job(release, "publish-notes").needs).toEqual([
-      "release",
-      "publish-standalone",
-      "benchmarks",
-    ]);
   });
 
-  test("attaches only complete qualified assets to the tagged release", () => {
-    expect(job(release, "standalone")).toMatchObject({
-      needs: ["release", "build"],
-      uses: "./.github/workflows/standalone.yml",
-      with: {
-        ref: "${{ needs.release.outputs.candidate_sha }}",
-        package_artifact_name: "release-candidate",
-        native_npm: "${{ needs.build.outputs.native_npm == 'true' }}",
-      },
-    });
-    const publication = job(release, "publish-standalone");
-    expect(publication.needs).toEqual([
-      "release",
+  test("the same gates and release context apply to both channels", () => {
+    const context = "${{ needs.release.outputs.context }}";
+    for (const name of [
       "validate",
       "build",
       "consumers",
       "standalone",
       "benchmarks",
-    ]);
-    expect(publication.permissions).toEqual({ contents: "write" });
-    const attach = publication.steps?.find(
-      (step) =>
-        step.name === "Attach qualified assets and promote the gated draft",
-    );
-    expect(attach?.run).toContain("release-candidate.ts attach");
-    expect(attach?.run).toContain(
-      "release-candidate.ts promote standalone-matrix release-benchmarks/release-benchmarks.json package-artifact/ast-mcp.tgz",
-    );
-    expect(attach?.env?.CANDIDATE_SHA).toBe(
-      "${{ needs.release.outputs.candidate_sha }}",
-    );
-    expect(attach?.env?.RELEASE_ID).toBe(
-      "${{ needs.release.outputs.release_id }}",
-    );
+      "verify-registry",
+    ]) {
+      const gate = job(release, name);
+      if (name === "validate" || name === "build") {
+        expect(gate.needs).toEqual(["release", "recovery"]);
+        expect(gate.if).toBe("needs.recovery.outputs.mode == 'qualify'");
+      } else expect(gate.if).toBeUndefined();
+      if (gate.uses) expect(gate.with?.release_context).toBe(context);
+      else
+        expect(
+          gate.steps?.find(
+            (step) => step.run === "bun scripts/release/context.ts apply",
+          )?.env?.RELEASE_CONTEXT,
+        ).toBe(context);
+    }
+    for (const [source, names] of [
+      [standalone, ["compile", "build", "qualify"]],
+      [consumers, ["consumers"]],
+    ] as const) {
+      for (const name of names) {
+        const steps = job(source, name).steps!;
+        const apply = steps.findIndex(
+          (step) => step.run === "bun scripts/release/context.ts apply",
+        );
+        expect(steps[apply]?.env?.RELEASE_CONTEXT).toBe(
+          "${{ inputs.release_context }}",
+        );
+        expect(apply).toBeLessThan(
+          steps.findIndex((step) => step.run?.includes("bun ci")),
+        );
+      }
+    }
+    expect(job(release, "standalone")).toMatchObject({
+      needs: ["release", "build"],
+      uses: "./.github/workflows/standalone.yml",
+      with: {
+        ref: "${{ needs.release.outputs.candidate_sha }}",
+        package_artifact_name: "${{ inputs.channel }}-release-candidate",
+        artifact_prefix: "${{ inputs.channel }}-",
+      },
+    });
+    expect(job(release, "standalone").with?.native_npm).toBeUndefined();
+    expect(
+      (
+        standalone.on.workflow_call as {
+          inputs: { native_npm: { default: boolean } };
+        }
+      ).inputs.native_npm.default,
+    ).toBe(true);
   });
 });
 
@@ -644,19 +671,25 @@ describe("release workflow contracts", () => {
     expect(ci.on.workflow_dispatch).toEqual({
       inputs: {
         expected_sha: {
-          description: "Exact release PR commit to validate",
+          description: "Exact branch or tag commit to validate",
           required: false,
           type: "string",
         },
-        recovery_tag: {
-          description: "Draft or published release tag to qualify and publish",
+        stable_sha: {
+          description:
+            "Recover an approved release merge after its verified canary",
+          required: false,
+          type: "string",
+        },
+        canary_sha: {
+          description: "Recover an exact main commit as a canary",
           required: false,
           type: "string",
         },
       },
     });
     const changes = job(ci, "changes");
-    for (const cohort of ["package", "release", "templates", "website"])
+    for (const cohort of ["package", "templates", "website"])
       expect(changes.outputs?.[cohort]).toContain(
         "github.event_name == 'workflow_dispatch' && 'true'",
       );
@@ -666,7 +699,7 @@ describe("release workflow contracts", () => {
     const verification = changes.steps?.find((s) => s.env?.EXPECTED_SHA);
     expect(verification?.if).toBe("github.event_name == 'workflow_dispatch'");
     expect(verification?.env?.EXPECTED_SHA).toBe("${{ inputs.expected_sha }}");
-    expect(verification?.env?.RECOVERY_TAG).toBe("${{ inputs.recovery_tag }}");
+    expect(verification?.env?.CANARY_SHA).toBe("${{ inputs.canary_sha }}");
     expect(verification?.run).toContain("git rev-parse HEAD");
     expect(verification?.run).toContain('"$EXPECTED_SHA"');
     expect(verification?.run).toContain('"$GITHUB_REF" = refs/heads/main');
@@ -680,12 +713,16 @@ describe("release workflow contracts", () => {
     const other = head === "a".repeat(40) ? "b".repeat(40) : "a".repeat(40);
     for (const [event, expected, recovery, ref, exitCode] of [
       [head, head, "", "refs/heads/main", 0],
+      [head, head, "", "refs/heads/feature", 0],
+      [head, head, "", "refs/tags/qualification", 0],
       [other, head, "", "refs/heads/main", 1],
       [other, other, "", "refs/heads/main", 1],
-      [head, "", "ast-mcp-v0.6.1", "refs/heads/main", 0],
-      [head, "", "ast-mcp-v0.6.1", "refs/heads/other", 1],
+      [head, "", head, "refs/heads/main", 0],
+      [head, "", other, "refs/heads/main", 1],
+      [head, "", "ast-mcp-v0.6.1", "refs/heads/main", 1],
+      [head, "", head, "refs/heads/other", 1],
       [head, "", "", "refs/heads/main", 1],
-      [head, head, "ast-mcp-v0.6.1", "refs/heads/main", 1],
+      [head, head, head, "refs/heads/main", 1],
     ] as const) {
       const result = await $`bash -c ${verification.run}`
         .env({
@@ -693,7 +730,7 @@ describe("release workflow contracts", () => {
           GITHUB_SHA: event,
           GITHUB_REF: ref,
           EXPECTED_SHA: expected,
-          RECOVERY_TAG: recovery,
+          CANARY_SHA: recovery,
         })
         .quiet()
         .nothrow();
@@ -782,14 +819,6 @@ describe("release workflow contracts", () => {
     );
     expect(job(ci, "release").needs).toContain("ci-acceptance");
   });
-  test("release can be suppressed on a main push without skipping qualification", () => {
-    expect(job(ci, "release").if).toContain(
-      "!contains(github.event.head_commit.message, '[skip release]')",
-    );
-    for (const name of ["package-static", "package-native", "ci-acceptance"]) {
-      expect(job(ci, name).if).not.toContain("[skip release]");
-    }
-  });
   test("capacity retry uses trusted workflow code and narrowly scoped permissions", async () => {
     const retry = await workflow("ci-capacity-retry");
     expect(retry.on).toEqual({
@@ -826,57 +855,37 @@ describe("release workflow contracts", () => {
       checks: "read",
     });
   });
-  test("release condition suppresses marked pushes and preserves recovery and qualification", () => {
-    const expression = job(ci, "release").if!.replace(
-      /needs\.([a-z]+(?:-[a-z]+)+)/g,
-      'needs["$1"]',
+  test("every accepted main push enters publication regardless of paths or skip markers", () => {
+    expect(job(ci, "release").if).toBe(
+      "${{ !cancelled() && github.ref == 'refs/heads/main' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.canary_sha != '')) && needs.ci-acceptance.result == 'success' }}",
     );
-    const evaluate = new Function(
-      "github",
-      "inputs",
-      "needs",
-      "always",
-      "contains",
-      "return (" + expression.slice(3, -2) + ");",
+    expect(job(release, "publish").if).toBeUndefined();
+  });
+  test("the reconciler uses trusted main code on pushes and a fallback schedule", async () => {
+    const reconcile = await workflow("canary-reconcile");
+    expect(reconcile.on.push).toEqual({ branches: ["main"] });
+    expect(reconcile.on.schedule).toEqual([{ cron: "17,47 * * * *" }]);
+    expect(reconcile.concurrency).toEqual({
+      group: "canary-reconcile",
+      queue: "max",
+    });
+    const handler = job(reconcile, "reconcile");
+    expect(handler.if).toBe("github.ref == 'refs/heads/main'");
+    expect(handler.permissions).toEqual({
+      actions: "write",
+      contents: "write",
+    });
+    expect(handler.steps?.[0]?.with).toMatchObject({
+      ref: "${{ github.sha }}",
+      "fetch-depth": 0,
+      "persist-credentials": false,
+    });
+    expect(handler.steps?.at(-1)?.run).toBe(
+      "bun scripts/release/canary-controller.ts reconcile",
     );
-    const needs: Record<string, unknown> = Object.fromEntries(
-      [
-        "package-static",
-        "package-consumers",
-        "package-coverage",
-        "package-platform-tests",
-        "package-native",
-        "ci-acceptance",
-        "website",
-      ].map((name) => [name, { result: "success" }]),
+    expect(job(release, "reserve").steps?.at(-1)?.run).toBe(
+      "bun scripts/release/canary-controller.ts reserve",
     );
-    needs.changes = { outputs: { release: "true" } };
-    const github = {
-      ref: "refs/heads/main",
-      event_name: "push",
-      event: { head_commit: { message: "ci: improve diagnostics" } },
-    };
-    const inputs = { recovery_tag: "" };
-    const check = () =>
-      evaluate(
-        github,
-        inputs,
-        needs,
-        () => true,
-        (text: string, value: string) =>
-          text.toLowerCase().includes(value.toLowerCase()),
-      );
-    expect(check()).toBe(true);
-    github.event.head_commit.message += " [skip release]";
-    expect(check()).toBe(false);
-    github.event_name = "workflow_dispatch";
-    inputs.recovery_tag = "ast-mcp-v0.7.1";
-    expect(check()).toBe(true);
-    needs["package-native"] = { result: "failure" };
-    expect(check()).toBe(false);
-    needs["package-native"] = { result: "success" };
-    github.event_name = "pull_request";
-    expect(check()).toBe(false);
   });
   test("main runs and recoveries retain their qualification requests", () => {
     expect(ci.concurrency).toEqual({
@@ -889,59 +898,99 @@ describe("release workflow contracts", () => {
       queue: "max",
     });
   });
-  test("release recovery uses the registered CI workflow", () => {
-    expect(job(ci, "release").if).toContain("github.event_name == 'push'");
-    expect(job(ci, "release").if).toContain("inputs.recovery_tag != ''");
-    expect(job(ci, "release").if).toContain("github.ref == 'refs/heads/main'");
-    expect(job(ci, "release").uses).toBe("./.github/workflows/release.yml");
-    expect(job(ci, "release").with?.recovery_tag).toBe(
-      "${{ inputs.recovery_tag }}",
-    );
-    expect(Object.keys(release.on)).toEqual(["workflow_call"]);
-    expect(job(release, "validate").if).toContain(
-      "needs.release.outputs.release_created == 'true'",
-    );
-    expect(job(release, "publish").if).toContain(
-      "needs.release.outputs.release_created == 'true'",
-    );
-    expect(job(release, "publish").if).toContain(
-      "needs.validate.result == 'success'",
-    );
-    for (const qualifier of ["consumers", "standalone", "publish-standalone"])
-      expect(job(release, "publish").if).toContain(
-        "needs." + qualifier + ".result == 'success'",
-      );
-    expect(job(ci, "release").if).toContain(
-      "needs.package-consumers.result == 'success'",
-    );
-  });
-  test("release resolution fixes the candidate identity before qualification", () => {
-    const creator = job(release, "release");
-    const resolve = creator.steps?.find(
-      (step) => step.run === "bun scripts/release/release-candidate.ts resolve",
-    );
-    expect(resolve?.env?.RECOVERY_TAG).toBe("${{ inputs.recovery_tag }}");
-    expect(resolve?.env?.CREATED_TAG).toBe(
-      "${{ steps.release.outputs.tag_name }}",
-    );
-    expect(creator.outputs?.candidate_sha).toContain(
-      "steps.candidate.outputs.candidate_sha",
-    );
-    expect(creator.outputs?.release_id).toContain(
-      "steps.candidate.outputs.release_id",
-    );
+  test("only proven merges pass through stable qualification to assets and documentation", () => {
     expect(
-      creator.steps?.some(
-        (step) => step.run === 'test "$GITHUB_REF" = refs/heads/main',
-      ),
-    ).toBe(true);
+      job(ci, "changes").steps?.find((step) => step.run?.includes("stable.ts"))
+        ?.if,
+    ).toBe(
+      "github.event_name == 'workflow_dispatch' && inputs.expected_sha != '' && github.ref == 'refs/heads/chore/changesets-release'",
+    );
+    const steps = job(ci, "changes").steps!;
+    expect(
+      steps.find(
+        (step) => step.name === "Verify trusted Changesets release dispatch",
+      )?.if,
+    ).toBe(
+      "github.event_name == 'workflow_dispatch' && inputs.expected_sha != '' && github.ref == 'refs/heads/chore/changesets-release'",
+    );
+    const intent = steps.find(
+      (step) => step.name === "Check PR release intent",
+    );
+    expect(intent?.if).toBe(
+      "github.event_name == 'pull_request' || (inputs.expected_sha != '' && github.ref != 'refs/heads/chore/changesets-release')",
+    );
+    expect(intent?.env?.BASE_SHA).toContain("refs/remotes/origin/main");
+    expect(intent?.env?.HEAD_SHA).toContain("inputs.expected_sha");
+    expect(intent?.run).toContain(
+      'git merge-base --is-ancestor "$HEAD_SHA" "$BASE_SHA"',
+    );
+    const proof = job(ci, "release-proof");
+    expect(proof.needs).toEqual(["ci-acceptance", "release"]);
+    const historical = proof.steps!.findIndex(
+      (step) =>
+        step.with?.["bun-version-file"] ===
+        "${{ runner.temp }}/generator/package.json",
+    );
+    expect(proof.steps![historical - 1]?.env?.SOURCE_SHA).toBe(
+      "${{ inputs.stable_sha || inputs.canary_sha }}",
+    );
+    expect(proof.steps![historical - 1]?.run).toContain(
+      'git show "$SOURCE_SHA^1:package.json"',
+    );
+    expect(proof.steps![historical + 1]?.run).toContain(
+      "BASE_BUN=$RUNNER_TEMP/generator/bun",
+    );
+    expect(proof.steps![historical + 2]?.with?.["bun-version-file"]).toBe(
+      "package.json",
+    );
+    expect(proof.if).toContain("needs.release.result == 'success'");
+    expect(proof.if).toContain("inputs.stable_sha != ''");
+    expect(job(ci, "stable")).toMatchObject({
+      needs: "release-proof",
+      uses: job(ci, "release").uses,
+      with: {
+        channel: "stable",
+        source_sha: "${{ needs.release-proof.outputs.approved }}",
+      },
+    });
+    const assets = job(ci, "github-release");
+    expect(assets.needs).toBe("stable");
+    expect(assets.if).toContain("needs.stable.outputs.evidence_url != ''");
+    expect(assets.steps?.map((step) => step.run).join(" ")).toMatch(
+      /draft[\s\S]*attach[\s\S]*promote/u,
+    );
+    expect(job(ci, "benchmark-docs").needs).toEqual([
+      "stable",
+      "github-release",
+    ]);
+  });
+  test("the registered CI workflow resolves one immutable context", () => {
+    expect(job(ci, "release").uses).toBe("./.github/workflows/release.yml");
+    expect(job(ci, "release").with).toEqual({
+      channel: "canary",
+      source_sha: "${{ inputs.canary_sha || github.sha }}",
+    });
+    expect(Object.keys(release.on)).toEqual(["workflow_call"]);
+    const creator = job(release, "release");
+    expect(creator.outputs?.context).toBe(
+      "${{ steps.resolve.outputs.context }}",
+    );
+    expect(creator.outputs?.candidate_sha).toBe(
+      "${{ fromJSON(steps.resolve.outputs.context).sourceSha }}",
+    );
+    expect(creator.steps?.find((step) => step.id === "resolve")).toMatchObject({
+      run: "bun scripts/release/context.ts resolve",
+      env: { RELEASE_CHANNEL: "${{ inputs.channel }}" },
+    });
   });
   test("qualifiers select the exact candidate from the trusted main checkout", async () => {
     const candidateAction = "./.github/actions/checkout-release-candidate";
     for (const [source, name, sha] of [
+      [release, "release", "${{ inputs.source_sha }}"],
+      [release, "benchmarks", "${{ needs.release.outputs.candidate_sha }}"],
       [release, "validate", "${{ needs.release.outputs.candidate_sha }}"],
       [release, "build", "${{ needs.release.outputs.candidate_sha }}"],
-      [release, "publish", "${{ needs.release.outputs.candidate_sha }}"],
+      [standalone, "compile", "${{ inputs.ref }}"],
       [standalone, "build", "${{ inputs.ref }}"],
       [standalone, "qualify", "${{ inputs.ref }}"],
       [consumers, "consumers", "${{ inputs.release_sha }}"],
@@ -951,8 +1000,9 @@ describe("release workflow contracts", () => {
         (step) => step.uses === candidateAction,
       );
       expect(selection).toBeGreaterThan(0);
-      expect(steps[selection - 1]?.uses).toStartWith("actions/checkout@");
-      expect(steps[selection - 1]?.with).toMatchObject({
+      const checkout = name === "benchmarks" ? steps[0] : steps[selection - 1];
+      expect(checkout?.uses).toStartWith("actions/checkout@");
+      expect(checkout?.with).toMatchObject({
         ref: "${{ github.sha }}",
         "fetch-depth": 0,
         "persist-credentials": false,
@@ -978,6 +1028,16 @@ describe("release workflow contracts", () => {
         });
       }
     }
+    for (const name of ["reserve", "publish"]) {
+      const steps = job(release, name).steps!;
+      expect(steps[0]?.with?.ref).toBe("${{ github.sha }}");
+      expect(steps.some((step) => step.uses === candidateAction)).toBe(false);
+    }
+    expect(job(release, "reserve").permissions).toEqual({ contents: "write" });
+    expect(
+      job(release, "publish").steps?.find((step) => step.id === "publish")?.env
+        ?.CANARY_MODE,
+    ).toBe("${{ needs.reserve.outputs.mode }}");
     const action = Bun.YAML.parse(
       await Bun.file(
         new URL(
@@ -995,6 +1055,48 @@ describe("release workflow contracts", () => {
       /git merge-base --is-ancestor[^\n]*[\s\S]+git switch --detach/,
     );
   });
+  test("reruns authenticate evidence before qualification and pin downstream downloads to the verified run", () => {
+    const recovery = job(release, "recovery");
+    expect(recovery.permissions).toEqual({ actions: "read", contents: "read" });
+    expect(recovery.steps?.[0]?.with?.ref).toBe("${{ github.sha }}");
+    expect(recovery.steps?.at(-1)?.run).toBe(
+      "bun scripts/release/record-evidence.ts lookup",
+    );
+    expect(
+      (
+        release.on.workflow_call as {
+          outputs: Record<string, { value: string }>;
+        }
+      ).outputs.receipt?.value,
+    ).toBe(
+      "${{ jobs.recovery.outputs.receipt || jobs.benchmarks.outputs.receipt || jobs.evidence.outputs.receipt }}",
+    );
+    for (const [name, action, count] of [
+      ["github-release", "assets", 3],
+      ["benchmark-docs", "docs", 1],
+    ] as const) {
+      const steps = job(ci, name).steps!;
+      const downloads = steps.filter((step) =>
+        step.uses?.startsWith("actions/download-artifact@"),
+      );
+      expect(downloads).toHaveLength(count);
+      for (const step of downloads)
+        expect(step.with).toMatchObject({
+          "github-token": "${{ github.token }}",
+          "run-id": "${{ fromJSON(needs.stable.outputs.receipt).runId }}",
+        });
+      const verify = steps.findIndex(
+        (step) => step.run === "bun scripts/release/recovery.ts " + action,
+      );
+      expect(verify).toBeGreaterThan(steps.indexOf(downloads.at(-1)!));
+      expect(steps[verify]?.env?.RECEIPT).toBe(
+        "${{ needs.stable.outputs.receipt }}",
+      );
+      expect(verify).toBeLessThan(
+        steps.findIndex((step) => step.run?.includes("release-candidate.ts")),
+      );
+    }
+  });
   test("benchmarks gate every publication and preserve failure evidence", () => {
     const benchmark = job(release, "benchmarks");
     expect(benchmark.needs).toEqual([
@@ -1004,24 +1106,36 @@ describe("release workflow contracts", () => {
       "consumers",
       "standalone",
     ]);
-    expect(benchmark.permissions).toEqual({ contents: "read" });
+    expect(benchmark.permissions).toEqual({
+      actions: "read",
+      contents: "read",
+    });
+    const retry = benchmark.steps!.findIndex((step) => step.id === "retry");
+    expect(retry).toBeGreaterThan(0);
+    expect(benchmark.steps![retry]).toMatchObject({
+      if: "github.run_attempt != '1'",
+      run: "bun scripts/release/record-evidence.ts lookup",
+    });
+    expect(retry).toBeLessThan(
+      benchmark.steps!.findIndex((step) =>
+        step.uses?.includes("checkout-release-candidate"),
+      ),
+    );
+    expect(job(release, "reserve").if).toBe(
+      "needs.benchmarks.outputs.evidence_url == ''",
+    );
     const measure = benchmark.steps?.find((step) =>
       step.run?.includes("release-candidate.ts benchmark"),
     );
-    expect(measure?.env?.CANDIDATE_SHA).toBe(
-      "${{ needs.release.outputs.candidate_sha }}",
-    );
-    expect(measure?.env?.RELEASE_DRAFT).toBe(
-      "${{ needs.release.outputs.draft }}",
-    );
-    expect(job(release, "release").outputs?.draft).toBe(
-      "${{ steps.candidate.outputs.draft }}",
+    expect(measure?.if).toBe("steps.retry.outputs.mode != 'reuse'");
+    expect(measure?.env?.RELEASE_CONTEXT).toBe(
+      "${{ needs.release.outputs.context }}",
     );
     expect(
       benchmark.steps?.find((step) =>
         step.uses?.startsWith("actions/upload-artifact@"),
       )?.if,
-    ).toBe("always()");
+    ).toBe("always() && steps.retry.outputs.mode != 'reuse'");
     const failure = benchmark.steps?.find((step) =>
       step.run?.includes("Release benchmark gate failed"),
     );
@@ -1029,122 +1143,37 @@ describe("release workflow contracts", () => {
     expect(failure?.run).toContain("$GITHUB_STEP_SUMMARY");
     expect(failure?.run).toContain("release-benchmark-evidence");
     expect(benchmark.steps?.at(-1)).toBe(failure);
-    for (const name of ["publish-standalone", "publish", "publish-notes"])
-      expect(job(release, name).needs).toContain("benchmarks");
-    expect(job(release, "publish").if).toContain(
-      "needs.benchmarks.result == 'success'",
+    expect(job(release, "publish").needs).toContain("benchmarks");
+    expect(job(release, "pending")).toMatchObject({
+      needs: ["release", "publish"],
+      permissions: { actions: "read", contents: "write" },
+    });
+    expect(job(release, "pending").steps?.at(-1)?.run).toBe(
+      "bun scripts/release/record-evidence.ts reserve",
     );
-    expect(job(release, "publish-notes").if).toContain(
-      "needs.benchmarks.result == 'success'",
-    );
-    expect(job(release, "publish-notes").if).toContain(
-      "needs.publish-standalone.result == 'success'",
-    );
-    expect(
-      job(release, "publish-notes").steps?.find((step) =>
-        step.run?.includes("release-candidate.ts notes"),
-      ),
-    ).toBeDefined();
-  });
-  test("only release dispatch and documentation refresh grant actions write", () => {
+    expect(job(release, "verified")).toMatchObject({
+      name: "Verified ${{ needs.publish.outputs.digest }}",
+      needs: ["publish", "pending", "verify-registry"],
+      permissions: {},
+    });
+    expect(job(release, "evidence")).toMatchObject({
+      needs: ["release", "verified"],
+      permissions: { actions: "read", contents: "read" },
+    });
     expect(release.permissions).toEqual({});
-    expect(
-      Object.entries(release.jobs)
-        .filter(([, value]) => value.permissions?.actions === "write")
-        .map(([name]) => name),
-    ).toEqual(["dispatch-ci", "publish-notes"]);
-    expect(job(release, "dispatch-ci").permissions).toEqual({
-      "pull-requests": "read",
-      actions: "write",
-    });
-    expect(job(release, "dispatch-ci").if).toContain(
-      "needs.release.outputs.prs_created == 'true'",
-    );
-    expect(job(ci, "release").permissions?.actions).toBe("write");
-    expect(ci.permissions?.actions).toBeUndefined();
-  });
-  test("pending drafts prevent Release Please from preparing another version", () => {
-    const steps = job(release, "release").steps ?? [];
-    const actions = steps.filter((step) =>
-      step.uses?.startsWith("googleapis/release-please-action@"),
-    );
-    expect(actions).toHaveLength(1);
-    expect(actions[0]?.with?.["skip-github-pull-request"]).toBe(true);
-    const generate = steps.find(
-      (step) => step.run === "bun scripts/release/create-release-pr.ts",
-    );
-    expect(generate?.id).toBe("release-pr");
-    expect(generate?.if).toContain(
-      "steps.candidate.outputs.release_created != 'true'",
-    );
-    expect(generate?.if).toContain(
-      "steps.candidate.outputs.pending_draft != 'true'",
-    );
-    expect(generate?.env?.RELEASE_PLEASE_TOKEN).toBe(
-      "${{ secrets.RELEASE_PLEASE_TOKEN }}",
-    );
-    expect(job(release, "release").outputs?.prs_created).toContain(
-      "steps.release-pr.outputs.prs_created",
-    );
-  });
-  test("managed recovery requalifies the original package and matrix archives", () => {
-    const restore = job(release, "build").steps?.find((step) =>
-      step.run?.includes("release-candidate.ts restore-root"),
-    );
-    expect(restore?.if).toBe(
-      "needs.release.outputs.published_recovery == 'true'",
-    );
-    const restoreMatrix = job(standalone, "build").steps?.find((step) =>
-      step.run?.includes("release-candidate.ts restore-matrix"),
-    );
-    expect(restoreMatrix?.if).toBe("inputs.recovery_tag != ''");
-    expect(
-      job(standalone, "build").steps?.find((step) =>
-        step.name?.startsWith("Compile ESM bytecode"),
-      )?.if,
-    ).toBe("inputs.recovery_tag == ''");
-    expect(job(release, "standalone").with?.recovery_tag).toContain(
-      "needs.release.outputs.published_recovery == 'true'",
-    );
-  });
-  test("creator uses a workflow-scoped token and passes PR metadata", () => {
-    expect(release.on.workflow_call).toEqual({
-      inputs: {
-        recovery_tag: {
-          description: "Draft or published release tag to qualify and publish",
-          required: false,
-          type: "string",
-        },
-      },
-      secrets: { RELEASE_PLEASE_TOKEN: { required: true } },
-    });
-    expect(job(ci, "release").secrets).toEqual({
-      RELEASE_PLEASE_TOKEN: "${{ secrets.RELEASE_PLEASE_TOKEN }}",
-    });
-    const creator = job(release, "release");
-    expect(
-      creator.steps?.find((s) =>
-        s.uses?.startsWith("googleapis/release-please-action@"),
-      )?.with?.token,
-    ).toBe("${{ secrets.RELEASE_PLEASE_TOKEN }}");
-    expect(creator.outputs?.prs).toBe("${{ steps.release-pr.outputs.prs }}");
-    const dispatch = job(release, "dispatch-ci").steps?.find(
-      (s) => s.run === "bun scripts/release/dispatch-release-ci.ts",
-    );
-    expect(dispatch?.env?.RELEASE_PRS).toBe("${{ needs.release.outputs.prs }}");
-    expect(dispatch?.env?.GITHUB_TOKEN).toBe("${{ secrets.GITHUB_TOKEN }}");
-    const steps = job(release, "dispatch-ci").steps ?? [];
-    const checkout = steps.findIndex((s) =>
-      s.uses?.startsWith("actions/checkout@"),
-    );
-    const normalize = steps.indexOf(dispatch!);
-    expect(checkout).toBeGreaterThanOrEqual(0);
-    expect(normalize).toBeGreaterThan(checkout);
-    expect(steps[checkout]?.with?.["persist-credentials"]).toBe(false);
-    expect(steps[checkout]?.with?.ref).toBeUndefined();
-    expect(steps.some((s) => /git push|git checkout/.test(s.run ?? ""))).toBe(
-      false,
-    );
+    for (const [name, gate] of Object.entries(release.jobs))
+      if (
+        ![
+          "publish",
+          "reserve",
+          "verified",
+          "pending",
+          "evidence",
+          "recovery",
+          "benchmarks",
+        ].includes(name)
+      )
+        expect(gate.permissions).toEqual({ contents: "read" });
   });
   test("packed qualification uses checkout Bun on each platform and installer", () => {
     const qualification = job(consumers, "consumers");
@@ -1223,7 +1252,7 @@ describe("release workflow contracts", () => {
     expect(steps.some((s) => s.run?.includes("checksum mismatch"))).toBe(true);
     for (const [source, name, artifact] of [
       [ci, "package-consumers", "package-candidate"],
-      [release, "consumers", "release-candidate"],
+      [release, "consumers", "${{ inputs.channel }}-release-candidate"],
     ] as const) {
       expect(job(source, name).uses).toBe(
         "./.github/workflows/package-consumers.yml",
@@ -1246,20 +1275,23 @@ describe("release workflow contracts", () => {
     ]);
 
     const producer = job(release, "build").steps ?? [];
-    expect(producer.filter((s) => s.run?.includes("bun pm pack")).length).toBe(
-      1,
+    expect(
+      producer.filter((step) => step.run?.includes("pack-npm.ts root")),
+    ).toHaveLength(1);
+    const coverage = producer.findIndex((step) =>
+      step.run?.includes("hk run coverage --all"),
     );
-    const hkStep = producer.find((s) => s.uses?.startsWith("jdx/hk-action@"));
-    expect(hkStep?.with?.command).toBe("check");
-    expect(hkStep?.with?.files).toBe("all");
-    expect(hkStep?.with?.["fail-on-error"]).toBe(true);
+    expect(coverage).toBeGreaterThan(0);
+    expect(coverage).toBeLessThan(
+      producer.findIndex((step) => step.run?.includes("pack-npm.ts root")),
+    );
     expect(
       await Bun.file(new URL("../../hk.pkl", import.meta.url)).text(),
     ).toContain("AST_MCP_SKIP_PACKAGE_SMOKE=1");
     expect(
       producer.find((s) => s.uses?.startsWith("actions/upload-artifact@"))?.with
         ?.name,
-    ).toBe("release-candidate");
+    ).toBe("${{ inputs.channel }}-release-candidate");
     expect(job(release, "publish").permissions).toEqual({
       contents: "read",
       "id-token": "write",
@@ -1271,18 +1303,12 @@ describe("release workflow contracts", () => {
     expect(
       steps.find((s) => s.uses?.startsWith("actions/download-artifact@"))?.with
         ?.name,
-    ).toBe("release-candidate");
+    ).toBe("${{ inputs.channel }}-release-candidate");
     const publish = steps.find(
       (s) => s.name === "Publish and verify the qualified npm archives",
     )?.run;
     expect(publish).toContain("scripts/release/publish-npm.ts");
-    const legacy = publish?.split("\nelse\n")[1];
-    expect(legacy).toContain(
-      'test "$digest" = "$(cat package-artifact/ast-mcp.tgz.sha256)"',
-    );
-    expect(legacy).toContain(
-      "npm publish ./package-artifact/ast-mcp.tgz --access public --provenance --ignore-scripts",
-    );
+    expect(publish).not.toContain("npm publish");
     expect(
       steps.some((s) =>
         /bun ci|bun run|bun pm pack|npm pack/.test(s.run ?? ""),
@@ -1339,34 +1365,96 @@ describe("release workflow contracts", () => {
     }
   });
 });
-test("Release Please preserves identity with professional copy", async () => {
-  const config = await Bun.file(
-    new URL("../../release-please-config.json", import.meta.url),
-  ).json();
-  const root = config.packages["."];
-  expect(root["release-type"]).toBe("node");
-  expect(root["pull-request-title-pattern"]).toBe(
-    "chore: release ast-mcp ${version}",
-  );
-  expect(root["pull-request-header"]).toBe("🚀 Release candidate");
-  expect(root["pull-request-footer"]).toContain("📦");
-  expect(JSON.stringify(root)).not.toMatch(/beep|boop/i);
-  expect(
-    root["changelog-sections"].map((s: { type: string }) => s.type),
-  ).toEqual([
-    "feat",
-    "fix",
-    "perf",
-    "refactor",
-    "build",
-    "chore",
-    "ci",
-    "docs",
-    "test",
+
+function publisherCommands(source: string) {
+  const matches: string[] = [];
+  for (const segment of source.split(/[\r\n;&|]/u)) {
+    const words = segment.split(/[ \t"'()`]+/u).filter(Boolean);
+    for (const [index, word] of words.entries()) {
+      if (word.endsWith("publish-npm.ts")) {
+        matches.push("publish-npm.ts");
+        continue;
+      }
+      if (
+        !/\b(?:npm|bun|pnpm|yarn|changeset)$/u.test(word) &&
+        !word.endsWith("@changesets/cli/bin.js")
+      )
+        continue;
+      let next = index + 1;
+      while (words[next]?.startsWith("-")) {
+        const flag = words[next++]!;
+        const value = words[next];
+        if (
+          !flag.includes("=") &&
+          value &&
+          !value.startsWith("-") &&
+          value !== "publish"
+        )
+          next++;
+      }
+      if (words[next] === "publish") matches.push(word + " publish");
+    }
+  }
+  return matches;
+}
+
+test("publisher detection distinguishes long option lists from other commands", () => {
+  const flags = "--flag ".repeat(10000);
+  expect(publisherCommands("npm " + flags + "install")).toEqual([]);
+  expect(publisherCommands("npm " + flags + "publish")).toEqual([
+    "npm publish",
   ]);
-  expect(
-    await Bun.file(
-      new URL("../../.release-please-manifest.json", import.meta.url),
-    ).json(),
-  ).toHaveProperty(["."]);
+});
+
+test.each([
+  'run: "npm publish"',
+  "/usr/bin/npm publish",
+  "(npm publish)",
+  'bun "scripts/release/publish-npm.ts"',
+  "npm publish --access public",
+  "npm --registry https://registry.npmjs.org publish",
+  "npm --registry=https://registry.npmjs.org --provenance publish",
+  "bun run build && bun publish",
+  "bun run changeset publish",
+  "bun node_modules/@changesets/cli/bin.js publish",
+  "bun scripts/release/publish-npm.ts",
+])("detects indirect publication through a package script: %s", (command) => {
+  expect(publisherCommands(command)).toHaveLength(1);
+});
+
+test("only the shared release workflow publishes packages and no former integration remains", async () => {
+  const root = join(import.meta.dir, "../..");
+  for (const name of [
+    "release-please-config.json",
+    ".release-please-manifest.json",
+  ])
+    expect(await Bun.file(join(root, name)).exists()).toBe(false);
+  expect(job(ci, "changes").outputs).not.toHaveProperty("release");
+  const publishers: string[] = [];
+  for (const pattern of [
+    "package.json",
+    "website/package.json",
+    "bun.lock",
+    ".github/workflows/*.{yml,yaml}",
+    ".github/actions/**/action.{yml,yaml}",
+    "scripts/release/**/*.ts",
+  ]) {
+    for (const file of new Bun.Glob(pattern).scanSync({ cwd: root })) {
+      const source = await Bun.file(join(root, file)).text();
+      expect(source, file).not.toMatch(
+        /release[-_ ]?please|recovery_tag|\[skip release\]/i,
+      );
+      if (file.endsWith("package.json")) {
+        const { scripts } = JSON.parse(source) as {
+          scripts: Record<string, string>;
+        };
+        for (const [name, command] of Object.entries(scripts))
+          expect(publisherCommands(command), `${file}:${name}`).toEqual([]);
+      }
+      if (!file.startsWith(".github")) continue;
+      for (const match of publisherCommands(source))
+        publishers.push(file.replaceAll("\\", "/") + ":" + match);
+    }
+  }
+  expect(publishers).toEqual([".github/workflows/release.yml:publish-npm.ts"]);
 });

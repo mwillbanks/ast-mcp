@@ -29,6 +29,10 @@ export function standaloneTarget(value: string): StandaloneTarget {
   return value as StandaloneTarget;
 }
 
+export function standaloneLancePackage(platform: string) {
+  return "@lancedb/lancedb-" + targets[standaloneTarget("bun-" + platform)][0];
+}
+
 export function standaloneNativeAssets(
   root: string,
   target?: StandaloneTarget,
@@ -84,7 +88,12 @@ export function standaloneNativeAssets(
       throw new Error(
         "Native addon does not match its JavaScript package version: " + name,
       );
-    return { name, source: path.dirname(resolved), main: addon.main };
+    return {
+      name,
+      source: path.dirname(resolved),
+      main: addon.main,
+      version: addon.version,
+    };
   });
   const packages = [
     ...Object.keys(manifest.dependencies).filter((name) =>
@@ -108,6 +117,24 @@ function nativeBridge(name: string, assets: NativeAssets): string {
     name === "@ast-grep/napi"
       ? assets.native[0]
       : assets.native.find((entry) => entry.name === name);
+  const lance = assets.native.find((entry) =>
+    entry.name.startsWith("@lancedb/"),
+  );
+  if (lance && (name === lance.name || name === lance.name + "/package.json")) {
+    // Standalone archives carry this package in runtime/node_modules. npm
+    // resolves the same pinned dependency from its own installation tree.
+    return [
+      'import { createRequire } from "node:module";',
+      'import { dirname, join } from "node:path";',
+      'const requireNative = createRequire(join(dirname(process.execPath), "runtime", "package.json"));',
+      `const manifest = requireNative.resolve(${JSON.stringify(lance.name + "/package.json")});`,
+      "const metadata = requireNative(manifest);",
+      `if (metadata.name !== ${JSON.stringify(lance.name)} || metadata.version !== ${JSON.stringify(lance.version)}) throw new Error("Mismatched LanceDB native package");`,
+      name === lance.name
+        ? `process.dlopen(module, join(dirname(manifest), ${JSON.stringify(lance.main)}));`
+        : "module.exports = metadata;",
+    ].join("\n");
+  }
   if (addon) {
     return [
       'import { dirname, join } from "node:path";',
@@ -176,12 +203,40 @@ export function standaloneAssetsPlugin(assets: NativeAssets): BunPlugin {
   };
 }
 
+export function standaloneCompileOptions(
+  output: string,
+  target?: StandaloneTarget,
+): Bun.CompileBuildOptions {
+  const windows = target
+    ? target.startsWith("bun-windows-")
+    : process.platform === "win32";
+  const name = "ast-mcp";
+  const allow: Bun.Build.TrimFeature[] = ["cli", "run", "install", "ffi"];
+  // Windows probes DLLs in a separate interpreter. Its bun:ffi requires the JIT.
+  if (windows) allow.push("jit", "interpreter");
+  const outfile = path.join(output, windows ? `${name}.exe` : name);
+  return {
+    aot: true,
+    functionSource: false,
+    trim: { allow },
+    // The runtime sidecar supplies native grammars and dynamically required packages.
+    aotAllowCodeFromDisk: true,
+    autoloadBunfig: false,
+    autoloadDotenv: false,
+    outfile,
+    ...(target ? { target } : {}),
+  };
+}
+
 export async function buildStandalones(
   root: string,
   output: string,
   workers: readonly string[],
   build: (outdir: string) => Promise<void>,
   assets: NativeAssets,
+  compile: (
+    options: Bun.BuildConfig,
+  ) => Promise<Pick<Bun.BuildOutput, "success" | "logs">> = Bun.build,
 ): Promise<void> {
   const runtime = path.join(output, "runtime");
   await mkdir(output);
@@ -193,8 +248,14 @@ export async function buildStandalones(
       path.join(runtime, "workers"),
       {
         recursive: true,
+        filter: (file) => !file.endsWith(".js") && !file.endsWith(".js.map"),
       },
     );
+    // AOT module graphs and retrieval lanes cannot import the virtual entry.
+    await cp(path.join(stage, "ast-mcp.js"), path.join(runtime, "graph.js"));
+    await cp(path.join(stage, "workers"), path.join(runtime, "workers"), {
+      recursive: true,
+    });
     await cp(path.join(root, "templates"), path.join(runtime, "templates"), {
       recursive: true,
     });
@@ -231,33 +292,18 @@ export async function buildStandalones(
       });
     }
 
-    const windows = assets.target
-      ? assets.target.startsWith("bun-windows-")
-      : process.platform === "win32";
-    for (const bytecode of [false, true]) {
-      const name = bytecode ? "ast-mcp-bytecode" : "ast-mcp-plain";
-      const outfile = path.join(output, windows ? `${name}.exe` : name);
-      const result = await Bun.build({
-        bytecode,
-        // Limit nested bytecode on Windows to fit the native npm archive budget.
-        ...(windows && bytecode ? { bytecodeDepth: 0 } : {}),
-        compile: {
-          autoloadBunfig: false,
-          autoloadDotenv: false,
-          outfile,
-          target: assets.target,
-        },
-        entrypoints: [
-          path.join(stage, "ast-mcp.js"),
-          ...workers.map((worker) => path.join(stage, "workers", worker)),
-        ],
-        external: optionalExternals,
-        format: "esm",
-        target: "bun",
-      });
-      if (!result.success)
-        throw new AggregateError(result.logs, `${name} build failed`);
-    }
+    const result = await compile({
+      compile: standaloneCompileOptions(output, assets.target),
+      entrypoints: [
+        path.join(stage, "ast-mcp.js"),
+        ...workers.map((worker) => path.join(stage, "workers", worker)),
+      ],
+      external: optionalExternals,
+      format: "esm",
+      target: "bun",
+    });
+    if (!result.success)
+      throw new AggregateError(result.logs, "ast-mcp build failed");
     await rm(stage, { force: true, recursive: true });
   } catch (error) {
     await rm(output, { force: true, recursive: true });

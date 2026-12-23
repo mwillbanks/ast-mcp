@@ -110,6 +110,7 @@ test("Skills discovery and retrieval preserve byte integrity and recover after u
       "references/agents-guidance.md",
       "references/hook-source.txt",
       "evals/evals.json",
+      "evals/shell-commands.json",
     ]) {
       expect(
         manifests.some(

@@ -6,7 +6,6 @@ import {
   legacyRelease,
   previousStable,
   releaseVersion,
-  selectCandidate,
   type CandidateRelease,
   type CandidateIo,
 } from "../../scripts/release/candidate-policy.ts";
@@ -26,57 +25,7 @@ function release(overrides: Partial<CandidateRelease> = {}): CandidateRelease {
 }
 
 describe("release candidate identity", () => {
-  test("drafts use the exact qualified commit and allow same-commit retries", () => {
-    expect(selectCandidate(release(), first, false)).toBe(first);
-    expect(selectCandidate(release(), first, true)).toBe(first);
-    expect(selectCandidate(release(), first, false, first)).toBe(first);
-    expect(() => selectCandidate(release(), second, false)).toThrow(
-      "another commit",
-    );
-  });
-
-  test("only explicit recovery can retarget an untagged draft", () => {
-    expect(selectCandidate(release(), second, true)).toBe(second);
-    expect(() => selectCandidate(release(), second, true, first)).toThrow(
-      "already points",
-    );
-    expect(() =>
-      selectCandidate(release({ target_commitish: "main" }), first, true),
-    ).toThrow("immutable");
-  });
-
-  test("published recovery retains the existing immutable target", () => {
-    const published = release({ draft: false });
-    expect(selectCandidate(published, second, true, first)).toBe(first);
-    expect(() => selectCandidate(published, second, false, first)).toThrow(
-      "another commit",
-    );
-    expect(() => selectCandidate(published, first, true, second)).toThrow(
-      "target and tag differ",
-    );
-    expect(() => selectCandidate(published, first, true)).toThrow(
-      "target and tag differ",
-    );
-  });
-
-  test("malformed and prerelease candidates cannot publish", () => {
-    for (const candidate of [
-      release({ id: 0 }),
-      release({ id: 1.5 }),
-      release({ prerelease: true }),
-      release({ tag_name: "ast-mcp-v0.9.2-rc.1" }),
-    ])
-      expect(() => selectCandidate(candidate, first, true)).toThrow();
-    expect(() => selectCandidate(release(), "main", false)).toThrow();
-  });
-
-  test("legacy drafts cannot bypass the hosted gate", () => {
-    expect(() =>
-      selectCandidate(release({ tag_name: "ast-mcp-v0.9.1" }), first, true),
-    ).toThrow("Legacy draft");
-  });
-
-  test("legacy recovery excludes versions after the hosted baseline boundary", () => {
+  test("legacy baseline excludes versions after the hosted baseline boundary", () => {
     expect(legacyRelease("ast-mcp-v0.8.0")).toBe(true);
     expect(legacyRelease("ast-mcp-v0.9.1")).toBe(true);
     expect(legacyRelease("ast-mcp-v0.9.2")).toBe(false);
@@ -130,7 +79,6 @@ function runtime() {
     draft: false,
   });
   const files = new Map<string, string>([
-    ["package.json", JSON.stringify({ version: "0.9.2" })],
     [report, "qualified-report"],
     [rootPackage, "root-package"],
     [rootPackage + ".sha256", digest("root-package") + "\n"],
@@ -171,7 +119,7 @@ function runtime() {
     bodies: [] as Record<string, unknown>[],
     printed: [] as string[],
     deleted: [] as number[],
-    tarEntries: "ast-mcp-bytecode\nruntime/addon.node",
+    tarEntries: "ast-mcp\nruntime/addon.node",
     verifyFailure: false,
     benchmarkCode: 0,
     collectCode: 0,
@@ -184,7 +132,7 @@ function runtime() {
     publishedSha: first,
     checkoutSha: first,
     promotedTarget: first,
-    manifestVersion: "0.9.2",
+    corruptNotes: false,
     remoteTag: undefined as string | undefined,
     remoteTagStatus: 200,
     annotatedTag: false,
@@ -202,7 +150,13 @@ function runtime() {
       RELEASE_TAG: current.tag_name,
       CANDIDATE_SHA: first,
       RELEASE_ID: String(current.id),
-      RELEASE_DRAFT: "true",
+      RELEASE_CONTEXT: JSON.stringify({
+        channel: "stable",
+        sourceSha: first,
+        sourceTree: second,
+        version: "0.9.2",
+        distributionTag: "latest",
+      }),
     },
     file: (filename) => ({
       text: async () => {
@@ -210,7 +164,6 @@ function runtime() {
         if (value === undefined) throw new Error("Missing fixture " + filename);
         return value;
       },
-      json: async () => JSON.parse(files.get(filename)!),
       stream: () => {
         const value = files.get(filename);
         if (value === undefined) throw new Error("Missing fixture " + filename);
@@ -242,7 +195,13 @@ function runtime() {
         return { code: 1, output: "", error: "command unavailable" };
       if (args[0] === "mkdir") return ok();
       if (args[0] === "tar")
-        return ok(args[1] === "-tzf" ? state.tarEntries : "");
+        return ok(
+          args[1] === "-tzf"
+            ? args[2]?.startsWith(evidence)
+              ? "ast-mcp-previous\nruntime/addon.node"
+              : state.tarEntries
+            : "",
+        );
       if (args[0] === "git") {
         if (args[1] === "rev-parse") {
           if (args.at(-1) === "HEAD") return ok(state.checkoutSha);
@@ -254,9 +213,7 @@ function runtime() {
         }
         if (args[1] === "show")
           return ok(
-            args.at(-1)!.endsWith(":package.json")
-              ? JSON.stringify({ version: state.manifestVersion })
-              : "---\ntitle: 0.9.2\ndescription: Release.\n---\n\n## Changes\n\nQualified runtime.\n",
+            "---\ntitle: 0.9.2\ndescription: Release.\n---\n\n## Changes\n\nQualified runtime.\n",
           );
         return ok();
       }
@@ -300,9 +257,16 @@ function runtime() {
             state.bodies.push(body);
             if (body.draft === false) {
               current.draft = false;
+              current.body = state.corruptNotes
+                ? "tampered"
+                : String(body.body);
               current.target_commitish = state.promotedTarget;
               state.tags.set(current.tag_name, state.publishedSha);
             }
+            return ok(JSON.stringify(current));
+          }
+          if (method === "POST" && endpoint.endsWith("/releases")) {
+            state.bodies.push(JSON.parse(options.input!));
             return ok(JSON.stringify(current));
           }
           if (method === "POST") return ok();
@@ -354,12 +318,15 @@ function runtime() {
   const run = (args: string[]) => candidateCommand(args, io);
   const published = () => {
     current.draft = false;
-    io.env.RELEASE_DRAFT = "false";
     state.tags.set(current.tag_name, first);
   };
   const previousHosted = () => {
     previous.tag_name = "ast-mcp-v0.9.2";
     current.tag_name = "ast-mcp-v0.9.3";
+    io.env.RELEASE_CONTEXT = JSON.stringify({
+      ...JSON.parse(io.env.RELEASE_CONTEXT!),
+      version: "0.9.3",
+    });
     io.env.RELEASE_TAG = current.tag_name;
     state.tags.set(previous.tag_name, second);
     asset(previous, "release-benchmarks.json", "previous-report");
@@ -384,88 +351,87 @@ function runtime() {
 }
 
 describe("release orchestration", () => {
-  test("resolves new candidates and published recoveries with immutable outputs", async () => {
+  test("stable drafts bind the exact commit, retry and verify published assets", async () => {
     const fixture = runtime();
-    await fixture.run(["resolve"]);
-    expect(fixture.state.files.get("/outputs")).toContain(
-      "candidate_sha=" + first,
+    const { state, io, run } = fixture;
+    io.env.RELEASE_CONTEXT = JSON.stringify({
+      channel: "stable",
+      sourceSha: first,
+      sourceTree: second,
+      version: "0.9.2",
+      distributionTag: "latest",
+    });
+    state.all = [state.previous];
+    await run(["draft"]);
+    expect(state.bodies).toEqual([
+      {
+        name: "ast-mcp 0.9.2",
+        tag_name: state.current.tag_name,
+        target_commitish: first,
+        draft: true,
+      },
+    ]);
+    state.all.push(state.current);
+    await run(["draft"]);
+    expect(state.bodies).toHaveLength(1);
+    expect(state.files.get("/outputs")).toContain("release_id=123");
+    await run(["attach", matrix, report, rootPackage]);
+    await run(["promote", matrix, report, rootPackage]);
+    await run(["promote", matrix, report, rootPackage]);
+    state.current.body = "tampered";
+    await expect(run(["promote", matrix, report, rootPackage])).rejects.toThrow(
+      "notes mismatch",
     );
-    expect(fixture.state.files.get("/outputs")).toContain(
-      "published_recovery=false",
+    fixture.asset(state.current, "extra", "untrusted");
+    await expect(run(["promote", matrix, report, rootPackage])).rejects.toThrow(
+      "Unexpected stable release assets",
     );
-    fixture.published();
-    fixture.io.env.RECOVERY_TAG = fixture.state.current.tag_name;
-    fixture.io.env.GITHUB_SHA = second;
-    await fixture.run(["resolve"]);
-    expect(fixture.state.files.get("/outputs")).toContain(
-      "published_recovery=true",
-    );
+    state.current.target_commitish = second;
+    await expect(run(["draft"])).rejects.toThrow("identity");
+    state.all.push(state.current);
+    await expect(run(["draft"])).rejects.toThrow("Ambiguous");
+    io.env.CANDIDATE_SHA = second;
+    await expect(run(["draft"])).rejects.toThrow("context");
+    await expect(run(["draft", "extra"])).rejects.toThrow("arguments");
   });
-
-  test("an ordinary push without a new release leaves publication disabled", async () => {
-    const fixture = runtime();
-    fixture.state.all = [];
-    await fixture.run(["resolve"]);
-    expect(fixture.state.files.get("/outputs")).toBe(
-      "release_created=false\npending_draft=false\n",
-    );
-    fixture.state.all = [release({ target_commitish: second })];
-    await fixture.run(["resolve"]);
-    expect(fixture.state.files.get("/outputs")).toBe(
-      "release_created=false\npending_draft=false\nrelease_created=false\npending_draft=true\n",
-    );
-  });
-
-  test("only managed stable drafts prevent preparing another release", async () => {
-    for (const candidate of [
-      release({ tag_name: "ast-mcp-v0.9.1" }),
-      release({ tag_name: "ast-mcp-v0.9.3", prerelease: true }),
-      release({ tag_name: "another-v1.0.0" }),
-    ]) {
-      const fixture = runtime();
-      fixture.state.all = [candidate];
-      await fixture.run(["resolve"]);
-      expect(fixture.state.files.get("/outputs")).toContain(
-        "pending_draft=false",
-      );
-    }
-  });
-
-  test("failed creation, missing recovery and mismatched manifest block resolution", async () => {
-    const fixture = runtime();
-    fixture.state.all = [];
-    fixture.io.env.CREATED_TAG = "ast-mcp-v0.9.2";
-    await expect(fixture.run(["resolve"])).rejects.toThrow("missing");
-    delete fixture.io.env.CREATED_TAG;
-    fixture.io.env.RELEASE_OUTCOME = "failure";
-    await expect(fixture.run(["resolve"])).rejects.toThrow("missing");
-    fixture.state.all = [release({ target_commitish: second })];
-    await expect(fixture.run(["resolve"])).rejects.toThrow(
-      "without a matching release",
-    );
-    fixture.state.all = [fixture.state.current];
-    fixture.state.manifestVersion = "0.9.3";
-    await expect(fixture.run(["resolve"])).rejects.toThrow(
-      "version does not match",
-    );
-  });
-
-  test("rejects invalid workflow environment and unavailable commands", async () => {
+  test("draft creation rejects invalid workflow inputs and failed lookups", async () => {
     for (const [key, value, message] of [
-      ["GITHUB_REF", "refs/heads/other", "require main"],
-      ["GITHUB_SHA", "main", "event commit"],
+      ["GITHUB_REF", "refs/heads/other", "context"],
       ["GITHUB_REPOSITORY", "owner/repo\n", "repository"],
       ["GITHUB_OUTPUT", "", "GITHUB_OUTPUT"],
-    ]) {
+    ] as const) {
       const fixture = runtime();
-      fixture.io.env[key!] = value!;
-      await expect(fixture.run(["resolve"])).rejects.toThrow(message!);
+      fixture.io.env[key] = value;
+      await expect(fixture.run(["draft"])).rejects.toThrow(message);
     }
     const fixture = runtime();
     fixture.state.commandFailure = true;
-    await expect(fixture.run(["resolve"])).rejects.toThrow(
-      "command unavailable",
-    );
+    await expect(fixture.run(["draft"])).rejects.toThrow("command unavailable");
+  });
+
+  test("both channels benchmark the exact checkout without a GitHub draft", async () => {
+    for (const channel of ["canary", "stable"]) {
+      const fixture = runtime();
+      const version = channel === "canary" ? "0.0.0-canary-g" + first : "0.9.2";
+      fixture.io.env.RELEASE_CONTEXT = JSON.stringify({
+        channel,
+        sourceSha: first,
+        sourceTree: second,
+        version,
+        distributionTag: channel === "canary" ? "canary" : "latest",
+      });
+      fixture.state.all = [fixture.state.previous];
+      await fixture.run(["benchmark", matrix, evidence]);
+      expect(
+        fixture.state.calls
+          .find(({ args }) => args[2] === "collect")
+          ?.args.slice(5),
+      ).toEqual(["ast-mcp-v" + version, first]);
+      fixture.state.checkoutSha = second;
+      await expect(
+        fixture.run(["benchmark", matrix, evidence]),
+      ).rejects.toThrow("checkout mismatch");
+    }
   });
 
   test("the first hosted release measures its qualified archive and publishes the gate summary", async () => {
@@ -495,36 +461,13 @@ describe("release orchestration", () => {
     expect(fixture.state.printed).toEqual(["Benchmark gate summary\n"]);
   });
 
-  test("draft benchmarks require the resolved identity and exact event checkout", async () => {
-    for (const [key, value] of [
-      ["RELEASE_DRAFT", ""],
-      ["RELEASE_DRAFT", "TRUE"],
-      ["RELEASE_TAG", "invalid"],
-      ["RELEASE_ID", "0"],
-      ["RELEASE_ID", "9007199254740992"],
-      ["CANDIDATE_SHA", "main"],
-      ["GITHUB_SHA", second],
-      ["GITHUB_REF", "refs/heads/other"],
-    ]) {
-      const fixture = runtime();
-      fixture.io.env[key!] = value!;
-      await expect(
-        fixture.run(["benchmark", matrix, "/evidence"]),
-      ).rejects.toThrow();
-      expect(fixture.state.calls.some(({ args }) => args[0] === "gh")).toBe(
-        false,
-      );
-    }
+  test("benchmarks require a release context", async () => {
     const fixture = runtime();
-    fixture.state.checkoutSha = second;
+    delete fixture.io.env.RELEASE_CONTEXT;
     await expect(
-      fixture.run(["benchmark", matrix, "/evidence"]),
-    ).rejects.toThrow("qualified event commit");
-    fixture.state.checkoutSha = first;
-    fixture.io.env.RELEASE_DRAFT = "false";
-    await expect(
-      fixture.run(["benchmark", matrix, "/evidence"]),
-    ).rejects.toThrow("requires a published release");
+      fixture.run(["benchmark", matrix, evidence]),
+    ).rejects.toThrow();
+    expect(fixture.state.calls).toEqual([]);
   });
 
   test("later releases verify the previous report and archive before interleaved comparison", async () => {
@@ -534,9 +477,15 @@ describe("release orchestration", () => {
     const measure = fixture.state.calls.find(
       ({ args }) => args[1] === "scripts/benchmark/shared-runtime-baseline.ts",
     )!;
+    expect(measure.args.find((arg) => arg.startsWith("--command="))).toContain(
+      "ast-mcp-previous",
+    );
+    const compare = measure.args.find((arg) =>
+      arg.startsWith("--compare-command="),
+    )!;
     expect(
-      measure.args.some((arg) => arg.startsWith("--compare-command=")),
-    ).toBe(true);
+      path.basename(JSON.parse(compare.slice("--compare-command=".length))[0]),
+    ).toBe("ast-mcp");
     const collect = fixture.state.calls.find(
       ({ args }) => args[2] === "collect",
     )!;
@@ -584,21 +533,14 @@ describe("release orchestration", () => {
     await fixture.run(["benchmark", matrix, evidence]);
   });
 
-  test("published recovery reuses a verified report and preserves authored historical notes", async () => {
+  test("published notes refresh docs only after report and identity verification", async () => {
     const fixture = runtime();
     fixture.published();
-    fixture.asset(
-      fixture.state.current,
-      "release-benchmarks.json",
-      "qualified-report",
+    fixture.state.verifyFailure = true;
+    await expect(fixture.run(["notes", report])).rejects.toThrow(
+      "invalid report",
     );
-    await fixture.run(["benchmark", matrix, evidence]);
-    expect(
-      fixture.state.calls.some(
-        ({ args }) =>
-          args[1] === "scripts/benchmark/shared-runtime-baseline.ts",
-      ),
-    ).toBe(false);
+    fixture.state.verifyFailure = false;
     await fixture.run(["notes", report]);
     expect(fixture.state.bodies).toEqual([]);
     expect(
@@ -606,33 +548,8 @@ describe("release orchestration", () => {
         args[4]?.includes("/actions/workflows/docs.yml/dispatches"),
       ),
     ).toBe(true);
-    fixture.state.current.tag_name = "ast-mcp-v0.9.1";
-    fixture.io.env.RELEASE_TAG = fixture.state.current.tag_name;
-    fixture.state.tags.set(fixture.state.current.tag_name, first);
-    fixture.state.current.assets = [];
-    await fixture.run(["benchmark", matrix, evidence]);
-    await fixture.run(["notes", report]);
-    expect(fixture.state.bodies).toEqual([]);
-  });
-
-  test("identity or report failures stop published recovery", async () => {
-    const fixture = runtime();
-    fixture.published();
-    await expect(fixture.run(["benchmark", matrix, evidence])).rejects.toThrow(
-      "Missing checksum",
-    );
-    fixture.asset(
-      fixture.state.current,
-      "release-benchmarks.json",
-      "qualified-report",
-    );
-    fixture.state.verifyFailure = true;
-    await expect(fixture.run(["benchmark", matrix, evidence])).rejects.toThrow(
-      "invalid report",
-    );
-    fixture.state.verifyFailure = false;
     fixture.state.tags.set(fixture.state.current.tag_name, second);
-    await expect(fixture.run(["benchmark", matrix, evidence])).rejects.toThrow(
+    await expect(fixture.run(["notes", report])).rejects.toThrow(
       "identity changed",
     );
   });
@@ -654,6 +571,17 @@ describe("release orchestration", () => {
       await expect(
         fixture.run(["benchmark", matrix, evidence]),
       ).rejects.toThrow(message!);
+    }
+    for (const entries of [
+      "ast-mcp-wrong",
+      "ast-mcp\nast-mcp-other",
+      "runtime/only",
+    ]) {
+      const fixture = runtime();
+      fixture.state.tarEntries = entries;
+      await expect(
+        fixture.run(["benchmark", matrix, evidence]),
+      ).rejects.toThrow("Expected");
     }
     for (const entries of ["/escape", "runtime/../../escape"]) {
       const fixture = runtime();
@@ -755,15 +683,16 @@ describe("release orchestration", () => {
   });
 
   test("publication verifies both the release response and resulting tag", async () => {
-    for (const issue of ["release", "tag"]) {
+    for (const issue of ["release", "notes", "tag"]) {
       const fixture = runtime();
       fixture.retain();
       if (issue === "release") fixture.state.promotedTarget = second;
+      else if (issue === "notes") fixture.state.corruptNotes = true;
       else fixture.state.publishedSha = second;
       await expect(
         fixture.run(["promote", matrix, report, rootPackage]),
       ).rejects.toThrow(
-        issue === "release"
+        issue !== "tag"
           ? "Published release does not match"
           : "Published tag does not match",
       );
@@ -821,7 +750,6 @@ describe("release orchestration", () => {
     for (const issue of ["tag", "target", "published", "asset"]) {
       const fixture = runtime();
       fixture.retain();
-      fixture.io.env.RECOVERY_TAG = fixture.state.current.tag_name;
       fixture.state.beforePromotion = () => {
         if (issue === "tag") fixture.state.current.tag_name = "ast-mcp-v0.9.3";
         if (issue === "target") fixture.state.current.target_commitish = second;
@@ -835,46 +763,11 @@ describe("release orchestration", () => {
     }
   });
 
-  test("published recovery restores exact archives before existing qualifications", async () => {
-    const fixture = runtime();
-    fixture.published();
-    fixture.retain();
-    const restoredRoot = path.join(fixtureDirectory, "restored-root");
-    const restoredMatrix = path.join(fixtureDirectory, "restored-matrix");
-    await fixture.run(["restore-root", restoredRoot]);
-    await fixture.run(["restore-matrix", restoredMatrix]);
-    expect(
-      fixture.state.files.get(path.join(restoredRoot, "ast-mcp.tgz")),
-    ).toBe("root-package");
-    expect(
-      fixture.state.files.get(
-        path.join(
-          restoredMatrix,
-          "standalone-bun-linux-x64",
-          "ast-mcp-npm-linux-x64.tgz",
-        ),
-      ),
-    ).toBe("npm-linux-x64");
-    expect(
-      fixture.state.files.get(
-        path.join(
-          restoredMatrix,
-          "standalone-bun-darwin-arm64",
-          "ast-mcp-darwin-arm64.tar.gz",
-        ),
-      ),
-    ).toBe("standalone-darwin-arm64");
-    const draft = runtime();
-    await expect(draft.run(["restore-root", restoredRoot])).rejects.toThrow(
-      "managed published",
-    );
-  });
-
   test("invalid command arguments and remote identity are rejected", async () => {
     for (const args of [
       [],
       ["unknown"],
-      ["resolve", "extra"],
+      ["resolve"],
       ["benchmark"],
       ["attach", matrix, report],
       ["promote"],
@@ -882,7 +775,7 @@ describe("release orchestration", () => {
       ["notes"],
       ["restore-root"],
       ["restore-matrix", "/directory", "extra"],
-      ["resolve", "a", "b", "c", "d"],
+      ["draft", "a", "b", "c", "d"],
     ])
       await expect(runtime().run(args)).rejects.toThrow();
     const fixture = runtime();
@@ -895,9 +788,7 @@ describe("release orchestration", () => {
     fixture.state.current.target_commitish = second;
     await expect(
       fixture.run(["attach", matrix, report, rootPackage]),
-    ).rejects.toThrow("without explicit recovery");
-    fixture.io.env.RECOVERY_TAG = fixture.state.current.tag_name;
-    await fixture.run(["attach", matrix, report, rootPackage]);
+    ).rejects.toThrow("Draft target changed");
   });
 
   test("legacy drafts cannot bypass evidence checks through direct commands", async () => {

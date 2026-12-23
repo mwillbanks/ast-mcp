@@ -14,6 +14,8 @@ Install ast-mcp into a repository so its native intelligence dependencies remain
 npm install --save-dev @mwillbanks/ast-mcp
 ```
 
+Available since NEXT_RELEASE, install a canary with `npm install --save-dev @mwillbanks/ast-mcp@canary`. To pin a build, replace `SHA` in `npm install --save-dev --save-exact @mwillbanks/ast-mcp@0.0.0-canary-gSHA` with the full lowercase 40-character main commit ID. Use `@latest` to return to stable.
+
 For a persistent global install, run `npm install -g @mwillbanks/ast-mcp`.
 
 Available since 0.9.0, npm selects the matching compiled executable automatically. Installation works with `--ignore-scripts`. The installed `ast-mcp` command uses Node to locate and start the executable. The executable embeds Bun and requires no separate Bun installation. Use `ast-mcp-bun` to run the fallback bundle directly with Bun on `PATH`. Compiled installations download the executable and its native runtime assets in addition to the regular package.

@@ -4,7 +4,7 @@ Thanks for helping improve ast-mcp. Changes should preserve its core promise: re
 
 ## Prerequisites
 
-- Bun 1.4.5, as specified in `package.json`
+- Bun 1.5.0, as specified in `package.json`
 - mise, which installs the pinned Rust toolchain and hk from `mise.toml`
 - native intelligence dependencies installed by `bun install`
 - a checkout with no unrelated changes in files you plan to edit
@@ -62,7 +62,7 @@ bun pm pack --dry-run
 
 `hk` is pinned in `mise.toml` and owns hooks and lint/check steps (format, typecheck, tests, Vale prose, fallow, skill checks). Pre-commit and PR checks run on changed files (`bun test --changed=<base>` and `fallow audit --changed-since=<base>` use the same base ref). Main/release runs the full suite.
 
-The repository's `bun run format` command runs `bun fmt`; `bun run format:check` runs `bun fmt --check`. Use `bun check --no-script` to invoke Bun's native checker without the repository's aggregate `check` script. General Oxlint diagnostics beyond these gates are no longer enabled.
+The repository's `bun run format` command runs `bun fmt`; `bun run format:check` runs `bun fmt --check`. Use `bun check --no-script` to invoke Bun's native checker without the repository's aggregate `check` script. Run `bun lint --no-script` for native JavaScript and TypeScript lint checks. The `hk` lint step uses the files selected by the hook, including website sources. The website lint script checks formatting, types, and native lint.
 
 Keep external GitHub Actions on `@vN` tags; full-SHA pins and NVIDIA's documented `@stable` SkillEvaluator entry points are the reviewed exceptions. Before merging an Action security update, verify that its major tag includes the fix.
 
@@ -82,7 +82,7 @@ The default timeout is 60 seconds. Set `AST_MCP_HOST_SMOKE_TIMEOUT_MS` to change
 
 Use a local Windows VM when one is available. If storage prevents that, create one temporary, isolated Windows debug workflow and connect to its runner before changing Windows code. The key-only OpenSSH and Bore workflow used for PR #18 is recorded at commit `f39a5d1` (`.github/workflows/windows-debug.yml`). Restrict it to the intended PR and actor. Fetch only that actor's registered GitHub SSH keys, disable password authentication, validate `sshd_config`, and restart `sshd` before exposing port 2222. Verify the pinned Bore ZIP SHA-256 before starting the tunnel. Delete the temporary workflow after native proof; do not make shell access a release gate.
 
-Windows Actions runners can expose the profile through an 8.3 alias. The caller's path spelling must remain native for config values. Resolve aliases separately when checking authorization, containment, and locks. Use this command prompt recipe in the PR checkout with Bun 1.4.5 and dependencies installed:
+Windows Actions runners can expose the profile through an 8.3 alias. The caller's path spelling must remain native for config values. Resolve aliases separately when checking authorization, containment, and locks. Use this command prompt recipe in the PR checkout with Bun 1.5.0 and dependencies installed:
 
 ```cmd
 set "PATH=%USERPROFILE%\.bun\bin;%PATH%"
@@ -106,8 +106,10 @@ An SSH service may not inherit Bun's Actions PATH. The recipe resolves Bun from 
 - Keep changes focused and explain the user-visible or boundary-level behavior.
 - Add regression coverage for changed security, path, transport, patch, installer, or lifecycle behavior.
 - Update canonical MCP skill resources, evaluation fixtures, and documentation when a public contract changes.
-- Use Conventional Commits so Release Please can determine the next version.
-- Record user-facing changes in the relevant docs, the unreleased notes draft, and the changelog.
+- Use Conventional Commits for commit messages. Changesets determines the release version.
+- Run `bun run changeset` and add a new file for the root package. Use one user-facing summary paragraph and an optional `## Details` section. Update the relevant user guide.
+- Run `bun run changeset --empty` for changes without release impact. Add at least one new changeset and increase the total count against the merge base. Editing or replacing an existing file does not count.
+- The commit hook checks staged changeset structure. The push hook and PR CI require a new changeset against the merge base. Only the bot-created release PR can qualify through a trusted exact-head CI dispatch instead.
 - Do not commit generated `dist/`, `website/.output/`, or dependency directories.
 
 ## CI runner capacity recovery
@@ -116,10 +118,10 @@ CI acceptance reports the expected and actual gate result, affected matrix jobs,
 
 The capacity recovery workflow runs trusted default-branch code after CI completes. It retries failed jobs only when GitHub confirms hosted runner assignment failed and no independent job failed. It permits three retries after the initial attempt; manual attempts also consume this budget. Test failures and ordinary cancellations require investigation. Each recovery decision appears in the recovery workflow summary. The workflow becomes active after it reaches the default branch.
 
-To merge without starting release automation, include `[skip release]` in the resulting main commit message. This marker suppresses the release job while preserving all CI qualification. Explicit release recovery dispatches remain available.
-
 ## Releases
 
-Releases are automated from `main`. A release-please Manifest plugin (`scripts/release/create-release-pr.ts`) generates the release pull request from the latest `main` when release automation runs on a push to `main`, stamping the authored changelog and documentation with the proposed version, creating the versioned release-notes page, and resetting the draft to a skeleton during generation. Because stamps live in the generated commit instead of follow-up commits on the candidate branch, later merges to `main` never conflict with the candidate. The dispatch job then validates the exact PR head and dispatches CI for it. Invalid inputs and formatting failures stop dispatch. If the branch moves after the dispatch job reads the head, CI rejects the mismatched `expected_sha` instead of testing the wrong commit.
+Every accepted commit on the first-parent history of `main` qualifies for a canary, including documentation and empty changesets. Commit messages do not opt out. Canary builds use a temporary Changesets snapshot and leave pending notes intact.
 
-Merging the release pull request builds the main npm tarball and six native tarballs. The workflow qualifies those artifacts on the supported targets and verifies their checksums. It publishes the platform packages before the main npm package and uses the versioned MDX page to generate GitHub release notes. See [CI and first npm publication](docs/ci.md#first-npm-publication-of-the-platform-packages) for the bootstrap and recovery procedure.
+Follow the [release authoring guide](.changeset/README.md). Do not edit generated release pages or the changelog. The website build previews pending notes. When a bump is pending, a verified canary refreshes the bot's `chore/changesets-release` PR. Review the generated version, changelog, stamped guides and versioned release page. Wait for CI on that exact head. Do not edit the branch manually.
+
+Merge the reviewed PR by squash or merge commit. CI verifies the base and merge canaries and regenerates the proposed tree before rebuilding for stable. See [release operations](docs/ci.md#release-operations) for setup, evidence and recovery.

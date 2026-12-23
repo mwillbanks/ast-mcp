@@ -167,7 +167,7 @@ Migration does not repair arbitrary malformed or unknown settings.
 Inspect diagnostics and use an authorized repair route. Never bypass local file policy.
 Use `config_core` and `config_paths` for supported version 2 edits when MCP remains available.
 
-## Select and update skills
+## Skill selection and maintenance
 
 Prefer MCP Skills when the host supports `io.modelcontextprotocol/skills`.
 Upgrade the server package and reconnect to obtain current bundled resources.

@@ -20,6 +20,12 @@ local bunTest = new Step {
     check = "sh -c 'if [ -n \"$HK_FROM_REF\" ]; then \(bunTestEnv) bun test --changed=\"$HK_FROM_REF\" --dots --bail --max-concurrency=1 --timeout=30000; else \(bunTestEnv) bun test --dots --bail --max-concurrency=1 --timeout=30000; fi'"
 }
 
+local bunLint = new Step {
+  glob = List("**/*.js", "**/*.mjs", "**/*.cjs", "**/*.jsx", "**/*.ts", "**/*.mts", "**/*.cts", "**/*.tsx")
+  exclude = List("**/node_modules/**", "dist/**", "website/.output/**")
+  check = "bun lint --no-script --report-unused-disable-directives -- {{files}}"
+}
+
 local preCommitBase = new Mapping<String, Step> {
   ["bun-fmt"] = (Builtins.bun_fmt) {
     glob = List("**/*.js", "**/*.mjs", "**/*.cjs", "**/*.ts", "**/*.mts", "**/*.cts", "**/*.jsx", "**/*.tsx", "**/*.mdx", "**/*.vue", "**/*.svelte", "**/*.json", "**/*.jsonc", "**/*.json5", "**/*.yaml", "**/*.yml", "**/*.toml", "**/*.md", "**/*.markdown", "**/*.html", "**/*.htm", "**/*.css", "**/*.scss", "**/*.less", "**/*.graphql", "**/*.gql", "**/*.handlebars", "**/*.hbs")
@@ -42,10 +48,16 @@ local preCommitBase = new Mapping<String, Step> {
 
 local preCommit = new Mapping<String, Step> {
   ...preCommitBase
+  ["changeset-structure"] = new Step {
+    glob = List(".changeset/**")
+    check = "bun scripts/release/changesets/intent.ts --staged"
+  }
+  ["bun-lint"] = bunLint
   ["bun-test"] = bunTestChanged
 }
 
 local prePush = new Mapping<String, Step> {
+  ["bun-lint"] = bunLint
   ["check-merge-conflict"] = Builtins.check_merge_conflict
   ["fallow"] = new Step {
     glob = List("**/*.ts", "**/*.tsx", "**/*.js", "**/*.jsx", "package.json", "fallow.toml")
@@ -76,9 +88,23 @@ local prePush = new Mapping<String, Step> {
   }
   ["skill-evaluator"] = new Step {
     glob = List("templates/skills/**")
-    // CLI Tier 1 checks (no LLM) on ranged runs (pre-push/PR); full and
-    // release runs rely on skill-validate above plus the NVIDIA workflow.
-    check = "sh -c 'if [ -z \"$HK_FROM_REF\" ]; then exit 0; fi; if command -v skillevaluator >/dev/null 2>&1; then skillevaluator tier1 templates/skills/ast-mcp --skip security --no-llm -r cli; elif command -v uvx >/dev/null 2>&1; then uvx skillevaluator tier1 templates/skills/ast-mcp --skip security --no-llm -r cli; else echo \"skillevaluator not installed; skipping locally (NVIDIA workflow runs Tier 1)\"; fi'"
+    // Run the full static Tier 1 scan when SkillSpector is installed.
+    // NVIDIA independently requires complete inspection on every skill PR.
+    check = """
+      if [ -z "$HK_FROM_REF" ]; then exit 0; fi
+      set -- tier1 templates/skills/ast-mcp --no-llm -r cli
+      if ! command -v skillspector >/dev/null 2>&1; then
+        echo "SkillSpector unavailable locally; CI runs the security scan"
+        set -- "$@" --skip security
+      fi
+      if command -v skillevaluator >/dev/null 2>&1; then
+        skillevaluator "$@"
+      elif command -v uvx >/dev/null 2>&1; then
+        uvx skillevaluator "$@"
+      else
+        echo "skillevaluator not installed; skipping locally (NVIDIA workflow runs Tier 1)"
+      fi
+      """
   }
 }
 
@@ -111,7 +137,12 @@ hooks {
     }
   }
   ["pre-push"] {
-    steps = prePush
+    steps {
+      ...prePush
+      ["changeset-intent"] = new Step {
+        check = "bun scripts/release/changesets/intent.ts --range origin/main \"${HK_TO_REF:-HEAD}\""
+      }
+    }
   }
   ["check"] {
     steps = checkSteps

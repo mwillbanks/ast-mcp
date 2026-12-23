@@ -998,13 +998,18 @@ export function createIntelligenceToolService(
               : result.freshness,
           };
         });
+      const loads = [
+        load(base, input.base.generationId),
+        load(target, input.target.generationId, targetConfig),
+      ] as const;
       const [
         { snapshot: from, ...baseResult },
         { snapshot: to, ...targetResult },
-      ] = await Promise.all([
-        load(base, input.base.generationId),
-        load(target, input.target.generationId, targetConfig),
-      ]);
+      ] = await Promise.all(loads).catch(async (error: unknown) => {
+        // Finish both readers' cleanup before releasing the request context.
+        await Promise.allSettled(loads);
+        throw error;
+      });
       const comparableTarget =
         base.repositoryId === target.repositoryId
           ? to

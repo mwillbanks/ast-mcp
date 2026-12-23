@@ -5,3 +5,4 @@ export class CaféService extends Parent {
   }
 }
 export const factory = () => new CaféService();
+/* global emit */

@@ -1,15 +1,20 @@
 name: CI
+run-name: ${{ inputs.canary_sha && format('Canary recovery {0}', inputs.canary_sha) || github.event.pull_request.title || github.event.head_commit.message || 'CI' }}
 
 on:
   pull_request:
   workflow_dispatch:
     inputs:
       expected_sha:
-        description: Exact release PR commit to validate
+        description: Exact branch or tag commit to validate
         required: false
         type: string
-      recovery_tag:
-        description: Draft or published release tag to qualify and publish
+      stable_sha:
+        description: Recover an approved release merge after its verified canary
+        required: false
+        type: string
+      canary_sha:
+        description: Recover an exact main commit as a canary
         required: false
         type: string
   push:
@@ -56,7 +61,6 @@ jobs:
       actions: read
     outputs:
       package: ${{ github.event_name == 'workflow_dispatch' && 'true' || steps.selection.outputs.package }}
-      release: ${{ github.event_name == 'workflow_dispatch' && 'true' || steps.filter.outputs.release }}
       templates: ${{ github.event_name == 'workflow_dispatch' && 'true' || steps.filter.outputs.templates }}
       website: ${{ github.event_name == 'workflow_dispatch' && 'true' || steps.selection.outputs.website == 'true' && 'true' || steps.filter.outputs.website }}
       full: ${{ steps.selection.outputs.full }}
@@ -72,18 +76,72 @@ jobs:
         with:
           fetch-depth: 0
           ref: ${{ github.event.pull_request.head.sha || inputs.expected_sha || github.sha }}
+          persist-credentials: false
       - name: Verify dispatched request
         if: github.event_name == 'workflow_dispatch'
         env:
           EXPECTED_SHA: ${{ inputs.expected_sha }}
-          RECOVERY_TAG: ${{ inputs.recovery_tag }}
+          CANARY_SHA: ${{ inputs.canary_sha }}
+          STABLE_SHA: ${{ inputs.stable_sha }}
         run: |
-          if [[ -n "$EXPECTED_SHA" && -n "$RECOVERY_TAG" ]] || [[ -z "$EXPECTED_SHA" && -z "$RECOVERY_TAG" ]]; then exit 1; fi
+          set -euo pipefail
+          if [[ -n "${STABLE_SHA:-}" ]]; then
+            test -z "$CANARY_SHA"
+            CANARY_SHA="$STABLE_SHA"
+          fi
+          if [[ -n "$EXPECTED_SHA" && -n "$CANARY_SHA" ]] || [[ -z "$EXPECTED_SHA" && -z "$CANARY_SHA" ]]; then exit 1; fi
           if [[ -n "$EXPECTED_SHA" ]]; then
             test "$GITHUB_SHA" = "$EXPECTED_SHA" && test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
           else
-            test "$GITHUB_REF" = refs/heads/main && test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+            test "$GITHUB_REF" = refs/heads/main
+            test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+            [[ "$CANARY_SHA" =~ ^[0-9a-f]{40}$ ]]
+            git rev-list --first-parent "$GITHUB_SHA" | grep -Fx "$CANARY_SHA"
           fi
+      - name: Verify trusted Changesets release dispatch
+        if: github.event_name == 'workflow_dispatch' && inputs.expected_sha != '' && github.ref == 'refs/heads/chore/changesets-release'
+        uses: actions/github-script@v9
+        env:
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
+        with:
+          script: |
+            const botId = 41898282;
+            const branch = "chore/changesets-release";
+            if (context.payload.sender?.id !== botId || context.ref !== "refs/heads/" + branch) {
+              throw new Error("Expected a GitHub Actions release dispatch");
+            }
+            const { data: pulls } = await github.rest.pulls.list({
+              ...context.repo, state: "open", base: "main", head: context.repo.owner + ":" + branch
+            });
+            if (pulls.length !== 1 || pulls[0].user?.id !== botId ||
+                pulls[0].head.repo?.full_name !== context.payload.repository.full_name ||
+                pulls[0].head.sha !== process.env.EXPECTED_SHA) {
+              throw new Error("Expected one bot-created release PR at the exact dispatched commit");
+            }
+      - uses: oven-sh/setup-bun@v2
+        if: github.event_name == 'pull_request' || inputs.expected_sha != ''
+        with:
+          bun-version-file: package.json
+      - name: Regenerate and authenticate the current release candidate
+        if: github.event_name == 'workflow_dispatch' && inputs.expected_sha != '' && github.ref == 'refs/heads/chore/changesets-release'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_TOKEN: ${{ github.token }}
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
+        run: |
+          bun ci --ignore-scripts
+          bun scripts/release/stable.ts
+      - name: Check PR release intent
+        if: github.event_name == 'pull_request' || (inputs.expected_sha != '' && github.ref != 'refs/heads/chore/changesets-release')
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || 'refs/remotes/origin/main' }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || inputs.expected_sha }}
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]] && git merge-base --is-ancestor "$HEAD_SHA" "$BASE_SHA"; then
+            exit 0
+          fi
+          bun install --frozen-lockfile --ignore-scripts
+          bun scripts/release/changesets/intent.ts --range "$BASE_SHA" "$HEAD_SHA"
       - uses: dorny/paths-filter@v4
         if: github.event_name != 'workflow_dispatch'
         id: filter
@@ -115,21 +173,12 @@ jobs:
               - '.github/workflows/ci.yml'
               - '.github/workflows/release.yml'
               - '.github/workflows/package-consumers.yml'
-            release:
-              - 'bun.lock'
-              - 'bunfig.toml'
-              - 'release-please-config.json'
-              - '.release-please-manifest.json'
-              - '.github/workflows/release.yml'
               - '.github/actions/checkout-release-candidate/action.yml'
-              - 'bin/**'
-              - 'package.json'
-              - 'scripts/**'
-              - 'src/**'
-              - 'templates/**'
             templates:
               - 'templates/**'
             website:
+              - '.changeset/**'
+              - 'scripts/release/changesets/**'
               - 'package.json'
               - 'bun.lock'
               - '.github/workflows/ci.yml'
@@ -339,6 +388,12 @@ jobs:
         with:
           path: ~/.bun/install/cache
           key: bun-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('package.json', 'bun.lock') }}-v1
+      - name: Cache embedding model for native qualification
+        if: runner.os == 'Linux'
+        uses: actions/cache@v6
+        with:
+          path: node_modules/@huggingface/transformers/.cache
+          key: embeddings-${{ runner.arch }}-${{ hashFiles('bun.lock', 'scripts/validation/qualify-intelligence-deps.ts') }}
       - name: Qualify native dependencies
         env:
           AST_MCP_QUALIFY_EMBEDDINGS: ${{ runner.os == 'Linux' && '1' || '0' }}
@@ -367,6 +422,8 @@ jobs:
         with:
           path: ~/.bun/install/cache
           key: website-bun-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('package.json', 'website/package.json', 'website/bun.lock') }}-v1
+      - name: Install release preview dependencies
+        run: bun ci --ignore-scripts
       - name: Install website dependencies
         run: bun ci --cwd website
       - uses: actions/cache/save@v6
@@ -501,25 +558,227 @@ jobs:
 
   release:
     name: Release
-    needs:
-      [
-        changes,
-        package-static,
-        package-consumers,
-        package-coverage,
-        package-platform-tests,
-        package-native,
-        website,
-        ci-acceptance,
-      ]
-    if: ${{ always() && github.ref == 'refs/heads/main' && (github.event_name == 'push' && !contains(github.event.head_commit.message, '[skip release]') || (github.event_name == 'workflow_dispatch' && inputs.recovery_tag != '')) && needs.changes.outputs.release == 'true' && needs.ci-acceptance.result == 'success' && needs.package-static.result == 'success' && needs.package-consumers.result == 'success' && needs.package-coverage.result == 'success' && needs.package-platform-tests.result == 'success' && needs.package-native.result == 'success' && (needs.website.result == 'success' || needs.website.result == 'skipped') }}
+    needs: ci-acceptance
+    if: ${{ !cancelled() && github.ref == 'refs/heads/main' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.canary_sha != '')) && needs.ci-acceptance.result == 'success' }}
     uses: ./.github/workflows/release.yml
     with:
-      recovery_tag: ${{ inputs.recovery_tag }}
-    secrets:
-      RELEASE_PLEASE_TOKEN: ${{ secrets.RELEASE_PLEASE_TOKEN }}
+      channel: canary
+      source_sha: ${{ inputs.canary_sha || github.sha }}
     permissions:
-      actions: write
+      actions: read
       contents: write
       id-token: write
+
+  capture-attribution:
+    name: Freeze Changesets attribution
+    needs: release
+    if: ${{ needs.release.result == 'success' && github.ref == 'refs/heads/main' && (!inputs.canary_sha || inputs.canary_sha == github.sha) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: read
+      actions: read
+    outputs:
+      snapshot: ${{ steps.capture.outputs.snapshot }}
+      digest: ${{ steps.capture.outputs.digest }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha || inputs.expected_sha || github.sha }}
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: package.json
+      - run: bun ci --ignore-scripts
+      - id: capture
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: bun scripts/release/attribution.ts
+
+  attest-attribution:
+    needs: capture-attribution
+    if: needs.capture-attribution.outputs.digest != ''
+    name: Attribution ${{ needs.capture-attribution.outputs.digest }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions: {}
+    steps:
+      - run: echo "Recorded release attribution"
+
+  version-pr:
+    name: Update Changesets release PR
+    needs: [capture-attribution, attest-attribution]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    concurrency:
+      group: ast-mcp-version-pr
+      queue: max
+    permissions:
+      contents: write
       pull-requests: write
+      actions: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha || inputs.expected_sha || github.sha }}
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: package.json
+      - run: bun ci --ignore-scripts
+      - name: Verify published canary and generate release tree
+        env:
+          GH_TOKEN: ${{ github.token }}
+          AST_MCP_ATTRIBUTION: ${{ needs.capture-attribution.outputs.snapshot }}
+        run: bun scripts/release/create-release-pr.ts
+
+  release-proof:
+    needs: [ci-acceptance, release]
+    if: ${{ !cancelled() && github.ref == 'refs/heads/main' && needs.ci-acceptance.result == 'success' && (needs.release.result == 'success' || (inputs.stable_sha != '' && needs.release.result == 'skipped')) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    outputs:
+      approved: ${{ steps.proof.outputs.approved }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha || inputs.expected_sha || github.sha }}
+          persist-credentials: false
+      - name: Select historical generator toolchain
+        if: inputs.stable_sha != '' || inputs.canary_sha != ''
+        env:
+          SOURCE_SHA: ${{ inputs.stable_sha || inputs.canary_sha }}
+        run: |
+          mkdir "$RUNNER_TEMP/generator"
+          git show "$SOURCE_SHA^1:package.json" > "$RUNNER_TEMP/generator/package.json"
+      - uses: oven-sh/setup-bun@v2
+        if: inputs.stable_sha != '' || inputs.canary_sha != ''
+        with:
+          bun-version-file: ${{ runner.temp }}/generator/package.json
+      - name: Keep the generator separate from the trusted main controller
+        if: inputs.stable_sha != '' || inputs.canary_sha != ''
+        run: |
+          cp "$(command -v bun)" "$RUNNER_TEMP/generator/bun"
+          echo "BASE_BUN=$RUNNER_TEMP/generator/bun" >> "$GITHUB_ENV"
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: package.json
+      - run: bun ci --ignore-scripts
+      - id: proof
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_TOKEN: ${{ github.token }}
+          CANARY_SHA: ${{ inputs.canary_sha }}
+          STABLE_SHA: ${{ inputs.stable_sha }}
+        run: bun scripts/release/stable.ts
+
+  stable:
+    needs: release-proof
+    if: ${{ !cancelled() && needs.release-proof.result == 'success' && needs.release-proof.outputs.approved != '' }}
+    uses: ./.github/workflows/release.yml
+    with:
+      channel: stable
+      source_sha: ${{ needs.release-proof.outputs.approved }}
+    permissions:
+      actions: read
+      contents: write
+      id-token: write
+
+  github-release:
+    needs: stable
+    if: ${{ !cancelled() && needs.stable.result == 'success' && needs.stable.outputs.evidence_url != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+      actions: read
+    outputs:
+      release_id: ${{ steps.draft.outputs.release_id }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RELEASE_CONTEXT: ${{ needs.stable.outputs.context }}
+      RELEASE_TAG: ast-mcp-v${{ fromJSON(needs.stable.outputs.context).version }}
+      CANDIDATE_SHA: ${{ fromJSON(needs.stable.outputs.context).sourceSha }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha || inputs.expected_sha || github.sha }}
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: package.json
+      - uses: actions/download-artifact@v8
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ fromJSON(needs.stable.outputs.receipt).runId }}
+          name: stable-standalone-release-matrix
+          path: standalone-matrix
+      - uses: actions/download-artifact@v8
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ fromJSON(needs.stable.outputs.receipt).runId }}
+          name: stable-release-benchmark-evidence
+          path: release-benchmarks
+      - uses: actions/download-artifact@v8
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ fromJSON(needs.stable.outputs.receipt).runId }}
+          name: stable-release-candidate
+          path: package-artifact
+      - name: Verify original stable assets inputs
+        env:
+          RECEIPT: ${{ needs.stable.outputs.receipt }}
+        run: bun scripts/release/recovery.ts assets
+      - id: draft
+        run: bun scripts/release/release-candidate.ts draft
+      - name: Publish verified archives and authored benchmark notes
+        env:
+          RELEASE_ID: ${{ steps.draft.outputs.release_id }}
+        run: |
+          bun scripts/release/release-candidate.ts attach standalone-matrix release-benchmarks/release-benchmarks.json package-artifact/ast-mcp.tgz
+          bun scripts/release/release-candidate.ts promote standalone-matrix release-benchmarks/release-benchmarks.json package-artifact/ast-mcp.tgz
+
+  benchmark-docs:
+    needs: [stable, github-release]
+    if: ${{ !cancelled() && needs.github-release.result == 'success' && needs.stable.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha || inputs.expected_sha || github.sha }}
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: package.json
+      - uses: actions/download-artifact@v8
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ fromJSON(needs.stable.outputs.receipt).runId }}
+          name: stable-release-benchmark-evidence
+          path: release-benchmarks
+      - name: Verify original stable docs inputs
+        env:
+          RECEIPT: ${{ needs.stable.outputs.receipt }}
+        run: bun scripts/release/recovery.ts docs
+      - name: Refresh published documentation
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ast-mcp-v${{ fromJSON(needs.stable.outputs.context).version }}
+          CANDIDATE_SHA: ${{ fromJSON(needs.stable.outputs.context).sourceSha }}
+          RELEASE_ID: ${{ needs.github-release.outputs.release_id }}
+        run: bun scripts/release/release-candidate.ts notes release-benchmarks/release-benchmarks.json

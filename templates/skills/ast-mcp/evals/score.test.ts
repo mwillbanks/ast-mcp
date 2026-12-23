@@ -14,7 +14,8 @@ test("threads file-operation policy through transcript scoring", async () => {
     }),
     record("response_item", {
       call_id: "policy-hash",
-      input: `// ast-mcp-eval:71\n${JSON.stringify({ filePaths: [temporaryPath] })}`,
+      input:
+        "// ast-mcp-eval:71\n" + JSON.stringify({ filePaths: [temporaryPath] }),
       name: "mcp__ast_mcp__file_hash",
       type: "custom_tool_call",
     }),
@@ -37,14 +38,16 @@ test("threads file-operation policy through transcript scoring", async () => {
     allowTempDirectory: false,
   });
   expect(protectedScore.errors).toContain(
-    `eval 71 file_hash input escapes transcript file-operation roots: ${temporaryPath}`,
+    "eval 71 file_hash input escapes transcript file-operation roots: " +
+      temporaryPath,
   );
   const unrestrictedScore = await scoreTranscript(sessionPath, false, {
     allowAnyPath: true,
     allowTempDirectory: false,
   });
   expect(unrestrictedScore.errors).not.toContain(
-    `eval 71 file_hash input escapes transcript file-operation roots: ${temporaryPath}`,
+    "eval 71 file_hash input escapes transcript file-operation roots: " +
+      temporaryPath,
   );
 });
 

@@ -462,6 +462,7 @@ export async function renameFilesSafely(
           try {
             await removeCreatedDirectories(createdDirectories);
           } catch (cleanupError) {
+            // eslint-disable-next-line no-unsafe-finally -- Report rollback failure with the original error and affected paths.
             throw Object.assign(
               new AggregateError(
                 [primaryFailure, cleanupError],

@@ -1,9 +1,20 @@
 import path from "node:path";
 
 import platforms from "../../bin/npm-platforms.json";
+import type { ReleaseContext } from "./context.ts";
+import { parseCanaryVersion, validateReleaseVersion } from "./identity.ts";
 
-const packageName = "@mwillbanks/ast-mcp";
+export const packageName = "@mwillbanks/ast-mcp";
 const registry = "https://registry.npmjs.org";
+
+// npm reads GITHUB_SHA for the signed source dependency. The dispatch and
+// workflow identity remain those of the trusted runner, even on recovery.
+export function npmEnvironment(
+  context: ReleaseContext,
+  env: NodeJS.ProcessEnv,
+) {
+  return { ...env, GITHUB_SHA: context.sourceSha };
+}
 
 type PublicationIo = {
   fetch: (url: string) => Promise<Response>;
@@ -55,13 +66,68 @@ async function verifyRegistry(
   return true;
 }
 
-function submit(archive: Archive, publish: PublicationIo["publish"]) {
+async function registryTags(
+  name: string,
+  fetchRegistry: PublicationIo["fetch"],
+) {
+  const response = await fetchRegistry(
+    `${registry}/-/package/${encodeURIComponent(name)}/dist-tags`,
+  );
+  if (!response.ok)
+    throw new Error(`Cannot verify npm tags for ${name}: ${response.status}`);
+  const tags = (await response.json()) as Record<string, unknown>;
+  if (!tags || typeof tags.latest !== "string")
+    throw new Error(`Invalid npm tags for ${name}`);
+  return tags;
+}
+
+// Called inside the shared release queue. Inspect every package because an
+// interrupted newer run may have advanced only a subset of the platform tags.
+async function publicationTag(
+  archives: Archive[],
+  context: ReleaseContext,
+  history: ReadonlySet<string>,
+  fetchRegistry: PublicationIo["fetch"],
+) {
+  if (context.channel === "stable") {
+    for (const { name } of archives) {
+      const latest = validateReleaseVersion(
+        (await registryTags(name, fetchRegistry)).latest,
+      );
+      if (Bun.semver.order(latest, context.version) > 0)
+        throw new Error("Cannot supersede a newer stable version for " + name);
+    }
+    return context.distributionTag;
+  }
+  if (!history.has(context.sourceSha))
+    throw new Error("Missing canary source history");
+  const advanced = await Promise.all(
+    archives.map(async ({ name }) => {
+      const tags = await registryTags(name, fetchRegistry);
+      if (tags.canary === undefined) return false;
+      const source = parseCanaryVersion(tags.canary);
+      if (!source) throw new Error(`Unexpected npm canary for ${name}`);
+      return !history.has(source);
+    }),
+  );
+  return advanced.includes(true)
+    ? "canary-" + context.sourceSha
+    : context.distributionTag;
+}
+
+function submit(
+  archive: Archive,
+  publish: PublicationIo["publish"],
+  tag: string,
+) {
   return publish([
     "npm",
     "publish",
     path.resolve(archive.file),
     "--access",
     "public",
+    "--tag",
+    tag,
     "--provenance",
     "--ignore-scripts",
     "--registry",
@@ -75,6 +141,7 @@ async function verifyPublished(
   submissions: Submission[],
   version: string,
   io: PublicationIo,
+  distTag: string,
 ): Promise<void> {
   const interval = 20_000;
   const maxWait = 20 * 60_000;
@@ -82,7 +149,12 @@ async function verifyPublished(
   for (let waited = 0; pending.length > 0; waited += interval) {
     if (waited > 0) await io.delay(interval);
     const visible = await Promise.all(
-      pending.map(({ archive }) => verifyRegistry(archive, version, io.fetch)),
+      pending.map(async ({ archive }) => {
+        if (!(await verifyRegistry(archive, version, io.fetch))) return false;
+        return (
+          (await registryTags(archive.name, io.fetch))[distTag] === version
+        );
+      }),
     );
     pending = pending.filter((_, index) => !visible[index]);
     if (waited === maxWait) break;
@@ -97,23 +169,7 @@ async function verifyPublished(
   }
 }
 
-export async function publishNpmRelease(
-  args: readonly string[],
-  io: PublicationIo,
-): Promise<void> {
-  const [tag, rootArchive, matrix] = args;
-  if (
-    args.length !== 3 ||
-    !tag ||
-    !/^ast-mcp-v\d+\.\d+\.\d+$/u.test(tag) ||
-    !rootArchive ||
-    !matrix
-  )
-    throw new Error(
-      "Usage: publish-npm.ts <release-tag> <root-archive> <matrix-directory>",
-    );
-
-  const version = tag.slice("ast-mcp-v".length);
+export async function verifyNpmArchives(rootArchive: string, matrix: string) {
   const root = await verifyArchive(packageName, rootArchive);
   const archives = [];
   for (const target of Object.keys(platforms))
@@ -128,24 +184,64 @@ export async function publishNpmRelease(
       ),
     );
   archives.push(root);
+  return { root, archives };
+}
+
+export async function publishNpmRelease(
+  args: readonly string[],
+  io: PublicationIo,
+  context: ReleaseContext,
+  history: ReadonlySet<string>,
+  mode: string,
+): Promise<Record<string, string>> {
+  const [tag, rootArchive, matrix] = args;
+  if (
+    args.length !== 3 ||
+    !tag ||
+    tag !== "ast-mcp-v" + context.version ||
+    !rootArchive ||
+    !matrix
+  )
+    throw new Error(
+      "Usage: publish-npm.ts <release-tag> <root-archive> <matrix-directory>",
+    );
+
+  const version = tag.slice("ast-mcp-v".length);
+  const { root, archives } = await verifyNpmArchives(rootArchive, matrix);
   const existing = await Promise.all(
     archives.map((archive) => verifyRegistry(archive, version, io.fetch)),
   );
-  let submissions: Submission[] = [];
+  if (
+    context.channel === "canary" &&
+    mode !== "rolling" &&
+    mode !== "historical"
+  )
+    throw new Error("Missing canary reservation");
+  const distTag =
+    context.channel === "canary" && mode === "historical"
+      ? "canary-" + context.sourceSha
+      : await publicationTag(archives, context, history, io.fetch);
+  const submissions: Submission[] = [];
   for (const [index, archive] of archives.entries()) {
     if (existing[index]) {
+      // A retry must not turn a failed tag propagation into a success.
+      // Historical versions may originally have held the rolling tag.
+      if (distTag === context.distributionTag)
+        submissions.push({ archive, exitCode: 0 });
       console.log(`Verified existing ${archive.name}@${version}`);
       continue;
     }
     if (archive === root) {
-      // A nonzero exit can mean another run uploaded this exact version.
-      const failedPlatforms = submissions.filter(
-        ({ exitCode }) => exitCode !== 0,
-      );
-      await verifyPublished(failedPlatforms, version, io);
-      submissions = submissions.filter(({ exitCode }) => exitCode === 0);
+      await verifyPublished(submissions, version, io, distTag);
+      submissions.length = 0;
     }
-    submissions.push({ archive, exitCode: await submit(archive, io.publish) });
+    submissions.push({
+      archive,
+      exitCode: await submit(archive, io.publish, distTag),
+    });
   }
-  await verifyPublished(submissions, version, io);
+  await verifyPublished(submissions, version, io, distTag);
+  return Object.fromEntries(
+    archives.map(({ name, integrity }) => [name, integrity]),
+  );
 }

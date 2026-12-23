@@ -1,6 +1,8 @@
 import { statSync } from "node:fs";
 import path from "node:path";
 
+import { isEmbeddedBunExecutable } from "../intelligence/parser/native-process.ts";
+
 const bridgeOption = "--shared-stdio";
 const brokerOption = "--broker";
 
@@ -57,8 +59,7 @@ function sourceIdentity(entry: string): string | undefined {
 function launchIdentity(): { command: string[]; key: string } {
   const main = Bun.main;
   const executable = process.execPath;
-  const embedded =
-    main.startsWith("/$bunfs/") || /^[a-z]:\\~BUN\\/iu.test(main);
+  const embedded = isEmbeddedBunExecutable();
   const entry = embedded ? executable : main;
   return {
     command: embedded ? [executable] : [executable, "run", main],
@@ -105,8 +106,11 @@ export async function runSharedCli(args: string[]): Promise<boolean> {
     ]);
     if (process.platform === "win32" || typeof Bun.ModuleGraph !== "function")
       throw new Error("Shared stdio is not available on this runtime");
-    const runtimes = new ProjectRuntimes(Bun.main);
-    const lanes = new CommittedRetrievalLanes(Bun.main);
+    const entry = isEmbeddedBunExecutable()
+      ? path.join(path.dirname(process.execPath), "runtime", "graph.js")
+      : Bun.main;
+    const runtimes = new ProjectRuntimes(entry);
+    const lanes = new CommittedRetrievalLanes(entry);
     const intelligence: typeof runtimes.intelligence = {
       ...runtimes.intelligence,
       async retrieve(input, workspace, signal) {

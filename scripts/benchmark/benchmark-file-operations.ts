@@ -814,6 +814,7 @@ export async function worker(
           : String(failure),
       );
       if (!observation)
+        // eslint-disable-next-line no-unsafe-finally -- Report cleanup failure when there is no observation to annotate.
         throw new AggregateError(cleanupFailures, "Benchmark cleanup failed");
       if (observation.success) observation.phase = "cleanup";
       observation.success = false;

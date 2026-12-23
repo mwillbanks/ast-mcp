@@ -65,7 +65,7 @@ function applyOption(
       options.service = true;
       return index;
     default:
-      throw new Error(`Unknown argument: ${option}`);
+      throw new Error("Unknown argument: " + option);
   }
 }
 function validateOptions(options: MutableCheckOptions) {
@@ -91,7 +91,13 @@ function clientHost(host: string) {
 }
 function endpointUrl(host: string, port: number) {
   const client = clientHost(host);
-  return `http://${client.includes(":") ? `[${client}]` : client}:${port}/mcp`;
+  return [
+    "http://",
+    client.includes(":") ? "[" + client + "]" : client,
+    ":",
+    port,
+    "/mcp",
+  ].join("");
 }
 function parse(args: string[]): CheckOptions {
   const options: MutableCheckOptions = {
@@ -237,7 +243,7 @@ async function terminateMcpProcess(
     try {
       const taskkill = Bun.spawn(
         ["taskkill.exe", "/PID", String(processHandle.pid), "/T", "/F"],
-        { stderr: "ignore", stdin: "ignore", stdout: "ignore" },
+        { stderr: null, stdin: null, stdout: null },
       );
       forcedOnWindows =
         (await mcpDeadline<number | undefined>(
@@ -291,7 +297,10 @@ async function terminateMcpProcess(
 /** Describe an identity mismatch without exposing checkout or Git paths. */
 function workspaceSelectionFailure(field: string, relationship: string): Error {
   return new Error(
-    `MCP smoke did not select the requested workspace: ${field} ${relationship}`,
+    "MCP smoke did not select the requested workspace: " +
+      field +
+      " " +
+      relationship,
   );
 }
 
@@ -312,7 +321,7 @@ async function expectedWorkspaceAnchor(root: string, timeoutMs: number) {
       environment[name] = value;
   }
   environment.GIT_OPTIONAL_LOCKS = "0";
-  let child: Bun.Subprocess<"ignore", "pipe", "ignore">;
+  let child: Bun.Subprocess<null, "pipe", null>;
   try {
     child = Bun.spawn(
       [
@@ -326,8 +335,8 @@ async function expectedWorkspaceAnchor(root: string, timeoutMs: number) {
         cwd: root,
         detached: process.platform !== "win32",
         env: environment,
-        stderr: "ignore",
-        stdin: "ignore",
+        stderr: null,
+        stdin: null,
         stdout: "pipe",
       },
     );
@@ -386,6 +395,7 @@ async function expectedWorkspaceAnchor(root: string, timeoutMs: number) {
   } finally {
     const termination = await terminateMcpProcess(child, true);
     if (!termination.exited)
+      // eslint-disable-next-line no-unsafe-finally -- Fail the smoke check if the owned process cannot be reaped.
       throw workspaceSelectionFailure(
         "canonicalRootAnchor",
         "repository inspection did not terminate",
@@ -439,7 +449,7 @@ export async function smokeMcpStdio(
   const send = async (message: Record<string, unknown>) => {
     try {
       if (typeof message.id === "number") requestIds.add(message.id);
-      process.stdin.write(`${JSON.stringify(message)}\n`);
+      process.stdin.write(JSON.stringify(message) + "\n");
       await mcpDeadline(
         Promise.resolve(process.stdin.flush()),
         Math.max(1, deadline - Date.now()),
@@ -534,7 +544,7 @@ export async function smokeMcpStdio(
       (name) => !exposedTools.includes(name),
     );
     if (missing.length)
-      throw new Error(`MCP smoke is missing tools: ${missing.join(", ")}`);
+      throw new Error("MCP smoke is missing tools: " + missing.join(", "));
     const openedResult = opened.result as
       | {
           structuredContent?: {
@@ -672,7 +682,7 @@ export async function smokeMcpStdio(
           shutdownError = new Error(
             termination.forced || stoppedCode === 0
               ? "MCP smoke shutdown exceeded five seconds"
-              : `MCP smoke exited with code ${stoppedCode}`,
+              : "MCP smoke exited with code " + stoppedCode,
           );
         }
       } else if (exitCode !== 0) {
@@ -680,7 +690,9 @@ export async function smokeMcpStdio(
           .slice(-8_192)
           .trim();
         shutdownError = new Error(
-          `MCP smoke exited with code ${exitCode}${diagnostic ? `: ${diagnostic}` : ""}`,
+          "MCP smoke exited with code " +
+            exitCode +
+            (diagnostic ? ": " + diagnostic : ""),
         );
       }
       if (process.exitCode !== null && globalThis.process.platform !== "win32")
@@ -716,7 +728,7 @@ async function sourceLaunchReceipt(
   try {
     const value = JSON.parse(
       await readFile(
-        path.join(home, ".ast-mcp/installations", `local-${digest}.json`),
+        path.join(home, ".ast-mcp/installations", "local-" + digest + ".json"),
         "utf8",
       ),
     );
@@ -878,7 +890,7 @@ async function hookCurrent(
     if (
       packageHook &&
       (hook.type !== "command" ||
-        command !== `${JSON.stringify(entry)} hook` ||
+        command !== JSON.stringify(entry) + " hook" ||
         !(await astMcpEntry(entry, root, home)))
     )
       continue;
@@ -888,7 +900,7 @@ async function hookCurrent(
   const [{ command, entry, verified }] = managed;
   if (
     verified ||
-    (command === `${JSON.stringify(entry)} hook` &&
+    (command === JSON.stringify(entry) + " hook" &&
       (await astMcpEntry(entry, root, home)))
   )
     return true;
@@ -901,7 +913,11 @@ async function hookCurrent(
       true,
     ) &&
     command ===
-      `${JSON.stringify(receipt.runtime)} ${JSON.stringify(receipt.script)} hook`
+      [
+        JSON.stringify(receipt.runtime),
+        JSON.stringify(receipt.script),
+        "hook",
+      ].join(" ")
   );
 }
 
@@ -998,7 +1014,7 @@ async function matchingStdioBinary(
   if (!entry || !Array.isArray(entry.args)) return undefined;
   for (const binary of installedBinaryCandidates(root, home)) {
     const configured = root
-      ? `./${path.relative(root, binary).split(path.sep).join("/")}`
+      ? "./" + path.relative(root, binary).split(path.sep).join("/")
       : binary;
     for (const args of stdioLaunchArgs) {
       const expected = commandForPlatform(configured, [...args]);
@@ -1068,7 +1084,7 @@ async function jsonMcpCurrent(
 function codexHttpMcpCurrent(block: string, url: string | undefined) {
   return (
     block.includes("[mcp_servers.ast-mcp]") &&
-    block.includes(`url = ${JSON.stringify(url)}`) &&
+    block.includes("url = " + JSON.stringify(url)) &&
     !block.includes("command =")
   );
 }
@@ -1281,10 +1297,10 @@ function serviceFile(options: CheckOptions, home: string) {
     .update(path.resolve(options.root))
     .digest("hex")
     .slice(0, 12);
-  const id = options.scope === "global" ? "ast-mcp" : `ast-mcp-${digest}`;
+  const id = options.scope === "global" ? "ast-mcp" : "ast-mcp-" + digest;
   return process.platform === "darwin"
-    ? path.join(home, "Library/LaunchAgents", `com.mwillbanks.${id}.plist`)
-    : path.join(home, ".config/systemd/user", `${id}.service`);
+    ? path.join(home, "Library/LaunchAgents", "com.mwillbanks." + id + ".plist")
+    : path.join(home, ".config/systemd/user", id + ".service");
 }
 function decodeServiceXml(value: string) {
   return value
@@ -1379,25 +1395,32 @@ function installOperation(checks: InstallChecks) {
     ? ("update" as const)
     : ("install" as const);
 }
-function commandSuffix(options: CheckOptions, _global: boolean) {
-  return `--scope ${options.scope} --target ${options.target}${options.transport === "http" ? ` --transport http --host ${JSON.stringify(options.host)} --port ${options.port}` : ""}${options.service ? " --service" : ""}`;
-}
 function installCommands(options: CheckOptions, global: boolean) {
-  const suffix = commandSuffix(options, global);
-  const updateCommand = global
-    ? `ast-mcp update ${suffix}`
-    : `./node_modules/.bin/ast-mcp update ${suffix}`;
+  const flags = ["--scope", options.scope, "--target", options.target];
+  if (options.transport === "http")
+    flags.push(
+      "--transport",
+      "http",
+      "--host",
+      JSON.stringify(options.host),
+      "--port",
+      String(options.port),
+    );
+  if (options.service) flags.push("--service");
+  const binary = global ? "ast-mcp" : "./node_modules/.bin/ast-mcp";
+  const install = [
+    "bun",
+    "add",
+    global ? "--global" : "--dev",
+    "@mwillbanks/ast-mcp",
+    "&&",
+  ];
+  const update = [binary, "update", ...flags];
   return {
-    installCommand: global
-      ? `bun add --global @mwillbanks/ast-mcp && ast-mcp install ${suffix}`
-      : `bun add --dev @mwillbanks/ast-mcp && ./node_modules/.bin/ast-mcp install ${suffix}`,
-    repairCommand: global
-      ? `bun add --global @mwillbanks/ast-mcp && ${updateCommand}`
-      : `bun add --dev @mwillbanks/ast-mcp && ${updateCommand}`,
-    uninstallCommand: global
-      ? `ast-mcp uninstall ${suffix}`
-      : `./node_modules/.bin/ast-mcp uninstall ${suffix}`,
-    updateCommand,
+    installCommand: [...install, binary, "install", ...flags].join(" "),
+    repairCommand: [...install, ...update].join(" "),
+    uninstallCommand: [binary, "uninstall", ...flags].join(" "),
+    updateCommand: update.join(" "),
   };
 }
 export async function checkInstall(
@@ -1487,6 +1510,6 @@ export async function checkInstall(
   };
 }
 export async function runCheckInstallCli(args = process.argv.slice(2)) {
-  process.stdout.write(`${JSON.stringify(await checkInstall(args))}\n`);
+  process.stdout.write(JSON.stringify(await checkInstall(args)) + "\n");
 }
 if (import.meta.main) await runCheckInstallCli();

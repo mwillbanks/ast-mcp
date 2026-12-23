@@ -1,5 +1,6 @@
+import { canaryVersion, isReleaseSource } from "./identity.ts";
+
 const releaseTag = /^ast-mcp-v(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)$/;
-const commitSha = /^[a-f0-9]{40}$/;
 const clients = [1, 4, 16] as const;
 const layouts = ["same", "mixed"] as const;
 const workloads = ["read", "write", "indexed"] as const;
@@ -81,13 +82,15 @@ function text(value: unknown, label: string): string {
   return value;
 }
 
-function identity(value: unknown): ReleaseIdentity {
+function identity(value: unknown, allowSnapshot = false): ReleaseIdentity {
   const input = object(value, "release identity");
   if (
     typeof input.tag !== "string" ||
-    !releaseTag.test(input.tag) ||
-    typeof input.sha !== "string" ||
-    !commitSha.test(input.sha)
+    !isReleaseSource(input.sha) ||
+    !(
+      releaseTag.test(input.tag) ||
+      (allowSnapshot && input.tag === "ast-mcp-v" + canaryVersion(input.sha))
+    )
   )
     throw new Error("Invalid release tag or commit");
   return { tag: input.tag, sha: input.sha };
@@ -283,7 +286,7 @@ export function collectReleaseBenchmarks(
   provenance: Runner,
 ): ReleaseBenchmarkReport {
   const raw = object(value, "benchmark output");
-  const current = identity(release);
+  const current = identity(release, true);
   const previous = previousRelease === null ? null : identity(previousRelease);
   const host = object(raw.host, "benchmark host");
   const config = object(raw.config, "benchmark configuration");
@@ -429,8 +432,8 @@ export function verifyReleaseBenchmarks(
   expected: ReleaseIdentity,
 ): ReleaseBenchmarkReport {
   const input = object(value, "benchmark report");
-  const release = identity(input.release);
-  const target = identity(expected);
+  const release = identity(input.release, true);
+  const target = identity(expected, true);
   if (
     input.schema !== schema ||
     release.tag !== target.tag ||

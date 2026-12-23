@@ -3,13 +3,19 @@ name: Release
 on:
   workflow_call:
     inputs:
-      recovery_tag:
-        description: Draft or published release tag to qualify and publish
-        required: false
-        type: string
-    secrets:
-      RELEASE_PLEASE_TOKEN:
+      channel:
         required: true
+        type: string
+      source_sha:
+        required: true
+        type: string
+    outputs:
+      evidence_url:
+        value: ${{ jobs.recovery.outputs.evidence_url || jobs.benchmarks.outputs.evidence_url || jobs.evidence.outputs.evidence_url }}
+      receipt:
+        value: ${{ jobs.recovery.outputs.receipt || jobs.benchmarks.outputs.receipt || jobs.evidence.outputs.receipt }}
+      context:
+        value: ${{ jobs.release.outputs.context }}
 
 permissions: {}
 
@@ -22,80 +28,60 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
-      contents: write
-      pull-requests: write
+      contents: read
     outputs:
-      release_created: ${{ steps.candidate.outputs.release_created }}
-      tag_name: ${{ steps.candidate.outputs.tag_name }}
-      candidate_sha: ${{ steps.candidate.outputs.candidate_sha }}
-      release_id: ${{ steps.candidate.outputs.release_id }}
-      draft: ${{ steps.candidate.outputs.draft }}
-      legacy: ${{ steps.candidate.outputs.legacy }}
-      published_recovery: ${{ steps.candidate.outputs.published_recovery }}
-      prs_created: ${{ steps.release-pr.outputs.prs_created }}
-      prs: ${{ steps.release-pr.outputs.prs }}
+      context: ${{ steps.resolve.outputs.context }}
+      candidate_sha: ${{ fromJSON(steps.resolve.outputs.context).sourceSha }}
     steps:
-      - name: Require main for release execution
-        run: test "$GITHUB_REF" = refs/heads/main
-      - uses: googleapis/release-please-action@v5
-        id: release
-        if: inputs.recovery_tag == ''
-        continue-on-error: true
-        with:
-          # Workflow changes in the release target require a workflow-scoped token.
-          token: ${{ secrets.RELEASE_PLEASE_TOKEN }}
-          skip-github-pull-request: true
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
+          ref: ${{ github.sha }}
           persist-credentials: false
+      - uses: ./.github/actions/checkout-release-candidate
+        with:
+          sha: ${{ inputs.source_sha }}
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version-file: package.json
-      - name: Resolve immutable release candidate
-        id: candidate
+      - run: bun ci --ignore-scripts
+      - name: Resolve immutable release context
+        id: resolve
         env:
-          GH_TOKEN: ${{ github.token }}
-          CREATED_TAG: ${{ steps.release.outputs.tag_name }}
-          RELEASE_OUTCOME: ${{ steps.release.outcome }}
-          RECOVERY_TAG: ${{ inputs.recovery_tag }}
-        run: bun scripts/release/release-candidate.ts resolve
-      - name: Install dependencies for the release PR plugin
-        if: inputs.recovery_tag == '' && steps.candidate.outputs.release_created != 'true' && steps.candidate.outputs.pending_draft != 'true'
-        run: bun ci --ignore-scripts
-      - name: Create or refresh the release PR with stamped release notes
-        id: release-pr
-        if: inputs.recovery_tag == '' && steps.candidate.outputs.release_created != 'true' && steps.candidate.outputs.pending_draft != 'true'
-        env:
-          RELEASE_PLEASE_TOKEN: ${{ secrets.RELEASE_PLEASE_TOKEN }}
-        run: bun scripts/release/create-release-pr.ts
+          RELEASE_CHANNEL: ${{ inputs.channel }}
+        run: bun scripts/release/context.ts resolve
 
-  dispatch-ci:
+  recovery:
     needs: release
-    if: ${{ needs.release.outputs.prs_created == 'true' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 5
     permissions:
-      pull-requests: read
-      actions: write
+      actions: read
+      contents: read
+    outputs:
+      mode: ${{ steps.lookup.outputs.mode }}
+      evidence_url: ${{ steps.lookup.outputs.evidence_url }}
+      receipt: ${{ steps.lookup.outputs.receipt }}
     steps:
       - uses: actions/checkout@v7
         with:
+          fetch-depth: 0
+          ref: ${{ github.sha }}
           persist-credentials: false
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version-file: package.json
-      - name: Dispatch CI for the release PR
+      - id: lookup
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          RELEASE_PRS: ${{ needs.release.outputs.prs }}
-        run: bun scripts/release/dispatch-release-ci.ts
+          RELEASE_CONTEXT: ${{ needs.release.outputs.context }}
+          GH_TOKEN: ${{ github.token }}
+        run: bun scripts/release/record-evidence.ts lookup
 
   validate:
     permissions:
       contents: read
-    needs: release
-    if: ${{ needs.release.outputs.release_created == 'true' }}
+    needs: [release, recovery]
+    if: needs.recovery.outputs.mode == 'qualify'
     strategy:
       fail-fast: false
       matrix:
@@ -125,6 +111,16 @@ jobs:
         with:
           path: ~/.bun/install/cache
           key: bun-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('package.json', 'bun.lock') }}-v1
+      - name: Bind the qualified package version
+        env:
+          RELEASE_CONTEXT: ${{ needs.release.outputs.context }}
+        run: bun scripts/release/context.ts apply
+      - name: Cache embedding model for native qualification
+        if: runner.os == 'Linux'
+        uses: actions/cache@v6
+        with:
+          path: node_modules/@huggingface/transformers/.cache
+          key: embeddings-${{ runner.arch }}-${{ hashFiles('bun.lock', 'scripts/validation/qualify-intelligence-deps.ts') }}
       - name: Qualify native dependencies
         env:
           AST_MCP_QUALIFY_EMBEDDINGS: ${{ runner.os == 'Linux' && '1' || '0' }}
@@ -137,12 +133,10 @@ jobs:
   build:
     permissions:
       contents: read
-    needs: release
-    if: ${{ needs.release.outputs.release_created == 'true' }}
+    needs: [release, recovery]
+    if: needs.recovery.outputs.mode == 'qualify'
     runs-on: ubuntu-latest
-    timeout-minutes: 30
-    outputs:
-      native_npm: ${{ steps.pack.outputs.native_npm }}
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
         with:
@@ -156,53 +150,25 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun ci
-      - name: hk checks (full release qualification)
-        if: ${{ hashFiles('hk.pkl') != '' && hashFiles('mise.toml') != '' }}
-        uses: jdx/hk-action@010c88ef0d95f8abe028a35e999333363df0ac00 # v0.1.0
-        with:
-          install: false
-          mise: true
-          command: check
-          files: all
-          github-annotations: true
-          fail-on-error: true
-      - name: Validate tagged source (legacy, pre-hk candidate)
-        if: ${{ hashFiles('hk.pkl') == '' || hashFiles('mise.toml') == '' }}
+      - run: bun ci --cwd website
+      - uses: jdx/mise-action@v3
+      - name: Full hk checks including coverage and lean budgets
         env:
           AST_MCP_SKIP_PACKAGE_SMOKE: "1"
-        run: |
-          bun run check
-          bun run skill:check
-          bun run evals:check
-      - name: Restore the published package archive
-        if: needs.release.outputs.published_recovery == 'true'
+        run: mise exec -- hk run coverage --all --github-annotations
+      - name: Bind the qualified package version
         env:
-          GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ needs.release.outputs.tag_name }}
-          CANDIDATE_SHA: ${{ needs.release.outputs.candidate_sha }}
-          RELEASE_ID: ${{ needs.release.outputs.release_id }}
-        run: bun scripts/release/release-candidate.ts restore-root "${RUNNER_TEMP}/package-artifact"
+          RELEASE_CONTEXT: ${{ needs.release.outputs.context }}
+        run: bun scripts/release/context.ts apply
       - name: Build one package archive
-        id: pack
         shell: bash
-        env:
-          PUBLISHED_RECOVERY: ${{ needs.release.outputs.published_recovery }}
         run: |
           mkdir -p "$RUNNER_TEMP/package-artifact"
-          if [[ "$PUBLISHED_RECOVERY" == true ]]; then
-            echo "native_npm=true" >> "$GITHUB_OUTPUT"
-          elif [[ -f scripts/build/pack-npm.ts ]]; then
-            bun scripts/build/pack-npm.ts root "$RUNNER_TEMP/package-artifact/ast-mcp.tgz"
-            echo "native_npm=true" >> "$GITHUB_OUTPUT"
-          else
-            bun pm pack --filename "$RUNNER_TEMP/package-artifact/ast-mcp.tgz"
-            echo "native_npm=false" >> "$GITHUB_OUTPUT"
-          fi
-          if [[ "$PUBLISHED_RECOVERY" == true ]]; then exit 0; fi
+          bun scripts/build/pack-npm.ts root "$RUNNER_TEMP/package-artifact/ast-mcp.tgz"
           bun -e 'const path = process.env.RUNNER_TEMP + "/package-artifact/ast-mcp.tgz"; await Bun.write(path + ".sha256", new Bun.CryptoHasher("sha256").update(await Bun.file(path).arrayBuffer()).digest("hex") + "\n")'
       - uses: actions/upload-artifact@v7
         with:
-          name: release-candidate
+          name: ${{ inputs.channel }}-release-candidate
           path: ${{ runner.temp }}/package-artifact/*
           if-no-files-found: error
           retention-days: 7
@@ -211,61 +177,82 @@ jobs:
     permissions:
       contents: read
     needs: [release, build]
-    if: ${{ needs.release.outputs.release_created == 'true' }}
     uses: ./.github/workflows/package-consumers.yml
     with:
-      artifact_name: release-candidate
+      artifact_name: ${{ inputs.channel }}-release-candidate
+      release_context: ${{ needs.release.outputs.context }}
       release_sha: ${{ needs.release.outputs.candidate_sha }}
 
   standalone:
     needs: [release, build]
-    if: ${{ needs.release.outputs.release_created == 'true' }}
     permissions:
       contents: read
     uses: ./.github/workflows/standalone.yml
     with:
       ref: ${{ needs.release.outputs.candidate_sha }}
-      package_artifact_name: release-candidate
-      native_npm: ${{ needs.build.outputs.native_npm == 'true' }}
-      recovery_tag: ${{ needs.release.outputs.published_recovery == 'true' && needs.release.outputs.tag_name || '' }}
-      recovery_release_id: ${{ needs.release.outputs.release_id }}
+      package_artifact_name: ${{ inputs.channel }}-release-candidate
+      release_context: ${{ needs.release.outputs.context }}
+      artifact_prefix: ${{ inputs.channel }}-
 
   benchmarks:
     needs: [release, validate, build, consumers, standalone]
-    if: ${{ needs.release.outputs.release_created == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 55
     permissions:
+      actions: read
       contents: read
+    outputs:
+      receipt: ${{ steps.retry.outputs.receipt }}
+      evidence_url: ${{ steps.retry.outputs.evidence_url }}
     steps:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
           ref: ${{ github.sha }}
           persist-credentials: false
+      # A failed-job rerun can retain a successful lookup from before another dispatch.
       - uses: oven-sh/setup-bun@v2
+        if: github.run_attempt != '1'
         with:
           bun-version-file: package.json
-      - run: bun ci
-      - uses: actions/download-artifact@v8
+      - id: retry
+        if: github.run_attempt != '1'
+        env:
+          RELEASE_CONTEXT: ${{ needs.release.outputs.context }}
+          GH_TOKEN: ${{ github.token }}
+        run: bun scripts/release/record-evidence.ts lookup
+      - uses: ./.github/actions/checkout-release-candidate
+        if: steps.retry.outputs.mode != 'reuse'
         with:
-          name: standalone-release-matrix
+          sha: ${{ needs.release.outputs.candidate_sha }}
+      - uses: oven-sh/setup-bun@v2
+        if: steps.retry.outputs.mode != 'reuse'
+        with:
+          bun-version-file: package.json
+      - name: Bind the qualified package version
+        if: steps.retry.outputs.mode != 'reuse'
+        env:
+          RELEASE_CONTEXT: ${{ needs.release.outputs.context }}
+        run: bun scripts/release/context.ts apply
+      - run: bun ci
+        if: steps.retry.outputs.mode != 'reuse'
+      - uses: actions/download-artifact@v8
+        if: steps.retry.outputs.mode != 'reuse'
+        with:
+          name: ${{ inputs.channel }}-standalone-release-matrix
           path: standalone-matrix
       - name: Measure and gate the qualified release binary
+        if: steps.retry.outputs.mode != 'reuse'
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ needs.release.outputs.tag_name }}
-          CANDIDATE_SHA: ${{ needs.release.outputs.candidate_sha }}
-          RELEASE_ID: ${{ needs.release.outputs.release_id }}
-          RECOVERY_TAG: ${{ inputs.recovery_tag }}
-          RELEASE_DRAFT: ${{ needs.release.outputs.draft }}
+          RELEASE_CONTEXT: ${{ needs.release.outputs.context }}
         run: bun scripts/release/release-candidate.ts benchmark standalone-matrix "${RUNNER_TEMP}/release-benchmarks"
       - uses: actions/upload-artifact@v7
-        if: always()
+        if: always() && steps.retry.outputs.mode != 'reuse'
         with:
-          name: release-benchmark-evidence
+          name: ${{ inputs.channel }}-release-benchmark-evidence
           path: ${{ runner.temp }}/release-benchmarks/*.json
-          if-no-files-found: ${{ needs.release.outputs.legacy == 'true' && 'ignore' || 'error' }}
+          if-no-files-found: error
           retention-days: 30
       - name: Summarize benchmark failure
         if: failure()
@@ -273,12 +260,15 @@ jobs:
           echo '## Release benchmark gate failed' >> "$GITHUB_STEP_SUMMARY"
           echo 'Publication is blocked. Inspect the failed step logs and release-benchmark-evidence artifact for workload, report, or archive diagnostics.' >> "$GITHUB_STEP_SUMMARY"
 
-  publish-standalone:
+  reserve:
+    if: needs.benchmarks.outputs.evidence_url == ''
     needs: [release, validate, build, consumers, standalone, benchmarks]
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 5
     permissions:
       contents: write
+    outputs:
+      mode: ${{ steps.reserve.outputs.mode }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -288,48 +278,24 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version-file: package.json
-      - uses: actions/download-artifact@v8
-        with:
-          name: standalone-release-matrix
-          path: standalone-matrix
-      - uses: actions/download-artifact@v8
-        if: needs.release.outputs.legacy != 'true'
-        with:
-          name: release-benchmark-evidence
-          path: release-benchmarks
-      - uses: actions/download-artifact@v8
-        with:
-          name: release-candidate
-          path: package-artifact
-      - name: Attach qualified assets and promote the gated draft
+      - id: reserve
+        if: inputs.channel == 'canary'
         env:
+          SOURCE_SHA: ${{ inputs.source_sha }}
           GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ needs.release.outputs.tag_name }}
-          CANDIDATE_SHA: ${{ needs.release.outputs.candidate_sha }}
-          RELEASE_ID: ${{ needs.release.outputs.release_id }}
-          RECOVERY_TAG: ${{ inputs.recovery_tag }}
-        run: |
-          bun scripts/release/release-candidate.ts attach standalone-matrix release-benchmarks/release-benchmarks.json package-artifact/ast-mcp.tgz
-          bun scripts/release/release-candidate.ts promote standalone-matrix release-benchmarks/release-benchmarks.json package-artifact/ast-mcp.tgz
+        run: bun scripts/release/canary-controller.ts reserve
 
   publish:
     needs:
-      [
-        release,
-        validate,
-        build,
-        consumers,
-        standalone,
-        benchmarks,
-        publish-standalone,
-      ]
-    if: ${{ needs.release.outputs.release_created == 'true' && needs.validate.result == 'success' && needs.consumers.result == 'success' && needs.standalone.result == 'success' && needs.benchmarks.result == 'success' && needs.publish-standalone.result == 'success' }}
+      [release, validate, build, consumers, standalone, benchmarks, reserve]
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
       contents: read
       id-token: write
     outputs:
+      receipt: ${{ steps.publish.outputs.receipt }}
+      digest: ${{ steps.publish.outputs.digest }}
       registry_version: ${{ steps.publish.outputs.registry_version }}
     steps:
       - uses: actions/checkout@v7
@@ -337,9 +303,6 @@ jobs:
           fetch-depth: 0
           ref: ${{ github.sha }}
           persist-credentials: false
-      - uses: ./.github/actions/checkout-release-candidate
-        with:
-          sha: ${{ needs.release.outputs.candidate_sha }}
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version-file: package.json
@@ -351,46 +314,48 @@ jobs:
         run: npm install --global 'npm@~12.2.3'
       - uses: actions/download-artifact@v8
         with:
-          name: release-candidate
+          name: ${{ inputs.channel }}-release-candidate
           path: package-artifact
       - uses: actions/download-artifact@v8
         with:
-          name: standalone-release-matrix
+          name: ${{ inputs.channel }}-standalone-release-matrix
           path: standalone-matrix
+      - uses: actions/download-artifact@v8
+        with:
+          name: ${{ inputs.channel }}-release-benchmark-evidence
+          path: benchmark-evidence
       - name: Publish and verify the qualified npm archives
         id: publish
         shell: bash
         env:
-          RELEASE_TAG: ${{ needs.release.outputs.tag_name }}
+          RELEASE_CONTEXT: ${{ needs.release.outputs.context }}
+          SOURCE_SHA: ${{ inputs.source_sha }}
+          RELEASE_CHANNEL: ${{ inputs.channel }}
+          GH_TOKEN: ${{ github.token }}
+          CANARY_MODE: ${{ needs.reserve.outputs.mode }}
+          VERSION: ${{ fromJSON(needs.release.outputs.context).version }}
         run: |
           set -euo pipefail
-          if [[ -f scripts/release/publish-npm.ts ]]; then
-            bun scripts/release/publish-npm.ts "$RELEASE_TAG" package-artifact/ast-mcp.tgz standalone-matrix
-            echo "registry_version=${RELEASE_TAG#ast-mcp-v}" >> "$GITHUB_OUTPUT"
-          else
-            read -r digest _ < <(sha256sum package-artifact/ast-mcp.tgz)
-            test "$digest" = "$(cat package-artifact/ast-mcp.tgz.sha256)"
-            npm publish ./package-artifact/ast-mcp.tgz --access public --provenance --ignore-scripts
-          fi
+          bun scripts/release/publish-npm.ts "ast-mcp-v$VERSION" package-artifact/ast-mcp.tgz standalone-matrix
+          echo "registry_version=$VERSION" >> "$GITHUB_OUTPUT"
 
   verify-registry:
     needs: [release, publish]
-    if: ${{ needs.publish.outputs.registry_version != '' }}
     permissions:
       contents: read
     uses: ./.github/workflows/standalone.yml
     with:
       ref: ${{ needs.release.outputs.candidate_sha }}
+      release_context: ${{ needs.release.outputs.context }}
       registry_version: ${{ needs.publish.outputs.registry_version }}
 
-  publish-notes:
-    needs: [release, publish-standalone, benchmarks]
-    if: ${{ needs.publish-standalone.result == 'success' && needs.benchmarks.result == 'success' }}
+  pending:
+    needs: [release, publish]
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 5
     permissions:
+      actions: read
       contents: write
-      actions: write
     steps:
       - uses: actions/checkout@v7
         with:
@@ -400,15 +365,49 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version-file: package.json
-      - uses: actions/download-artifact@v8
-        if: needs.release.outputs.legacy != 'true'
-        with:
-          name: release-benchmark-evidence
-          path: release-benchmarks
-      - name: Refresh benchmark documentation for the published release
+      - name: Reserve the receipt before verification completes
         env:
+          RELEASE_CONTEXT: ${{ needs.release.outputs.context }}
+          RECEIPT: ${{ needs.publish.outputs.receipt }}
           GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ needs.release.outputs.tag_name }}
-          CANDIDATE_SHA: ${{ needs.release.outputs.candidate_sha }}
-          RELEASE_ID: ${{ needs.release.outputs.release_id }}
-        run: bun scripts/release/release-candidate.ts notes release-benchmarks/release-benchmarks.json
+        run: bun scripts/release/record-evidence.ts reserve
+
+  verified:
+    name: Verified ${{ needs.publish.outputs.digest }}
+    needs: [publish, pending, verify-registry]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Bind registry verification to the publication receipt
+        env:
+          RECEIPT: ${{ needs.publish.outputs.receipt }}
+          DIGEST: ${{ needs.publish.outputs.digest }}
+        run: |
+          test -n "$RECEIPT"
+          test "$(printf '%s' "$RECEIPT" | sha256sum | cut -d ' ' -f 1)" = "$DIGEST"
+
+  evidence:
+    needs: [release, verified]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      evidence_url: ${{ steps.record.outputs.evidence_url }}
+      receipt: ${{ steps.record.outputs.receipt }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: package.json
+      - id: record
+        env:
+          RELEASE_CONTEXT: ${{ needs.release.outputs.context }}
+          GH_TOKEN: ${{ github.token }}
+        run: bun scripts/release/record-evidence.ts verify

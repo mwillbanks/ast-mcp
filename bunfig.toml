@@ -9,7 +9,7 @@ scanner = "@socketsecurity/bun-security-scanner"
 [test]
 preload = ["./tests/support/hermetic-suite.ts"]
 onlyFailures = true
-# Omit coverage=false: Bun 1.4.3 otherwise ignores the CLI coverage flag.
+# Omit coverage=false: Keep coverage opt-in through the CLI flag.
 coverageThreshold = 0.95
 coverageSkipTestFiles = true
 # Bun applies thresholds per file and miscounts scorer callback functions.

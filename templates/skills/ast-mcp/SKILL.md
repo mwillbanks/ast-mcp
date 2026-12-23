@@ -112,7 +112,7 @@ Inspect incomplete and truncated bulk intelligence coverage, including budget om
 Stop on stale hashes, ambiguous matches, stale receipts, capped reads, permission failures.
 Reinspect the target and rebuild the operation through the supported route.
 Distinguish path policy from OS permissions. Do not broaden access without authorization.
-Change `ast-mcp.toml` through `config_core` and `config_paths`, never whole-file writers.
+Change the workspace configuration described in [configuration.md](references/configuration.md) through `config_core` and `config_paths`, never whole-file writers.
 
 SQL validation is optional. No SQL request means no validator call. A configured dialect alone does not trigger validation.
 Advisory results never block a safe patch. Required validation is opt-in and can be overridden per operation with `sql: { policy: "skip" }`.

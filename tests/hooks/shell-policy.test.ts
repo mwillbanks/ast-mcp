@@ -123,6 +123,10 @@ const windowsMutationCases: Array<{
   { command: "New-Item file -ItemType File", dialect: "powershell" },
   { command: "del file", dialect: "powershell" },
   { command: "Remove-Item file", dialect: "powershell" },
+  {
+    command: "Remove-ItemProperty -Path file -Name data",
+    dialect: "powershell",
+  },
   { command: "sc file value", dialect: "powershell" },
   { command: "Set-Content file value", dialect: "powershell" },
   { command: "'value' | sc file", dialect: "powershell" },

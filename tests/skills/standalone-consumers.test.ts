@@ -154,6 +154,13 @@ for (const [surface, binaries] of [
         ),
       ).toContain(base);
       expect(calls).toBe(5);
+      expect(spawn.mock.calls.map(([argv]) => argv)).toEqual([
+        ["yarn", "bin", "ast-mcp-fixture"],
+        ["bun", "pm", "bin", "-g"],
+        ["pnpm", "bin", "-g"],
+        ["yarn", "global", "bin"],
+        ["npm", "prefix", "-g"],
+      ]);
     } finally {
       spawn.mockRestore();
     }

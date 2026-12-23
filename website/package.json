@@ -1,7 +1,7 @@
 {
   "name": "ast-mcp-docs",
   "private": true,
-  "packageManager": "bun@1.4.5",
+  "packageManager": "bun@1.5.0",
   "overrides": {
     "@parcel/watcher": "~2.6.0",
     "dompurify": "~3.5.1"
@@ -13,7 +13,8 @@
     "dev": "bun run --preload ./scripts/mdx-preload.ts scripts/dev.ts",
     "format": "bun fmt .",
     "format:check": "bun fmt --check .",
-    "lint": "bun run format:check && bun run typecheck",
+    "lint": "bun run format:check && bun run typecheck && bun lint --no-script --report-unused-disable-directives",
+    "prebuild": "bun ../scripts/release/changesets/documents.ts",
     "preview": "bun run scripts/preview.ts",
     "prepare": "bun run scripts/generate.ts",
     "test": "bun test --bail tests",
@@ -34,7 +35,7 @@
     "@playwright/test": "~1.66.0",
     "@socketsecurity/bun-security-scanner": "~1.1.3",
     "@tailwindcss/cli": "~4.3.5",
-    "@types/bun": "~1.4.5",
+    "@types/bun": "~1.5.0",
     "@types/mdx": "~2.0.14",
     "@types/node": "~26.6.12",
     "@types/react": "~19.3.4",

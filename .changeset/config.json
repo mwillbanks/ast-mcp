@@ -1,0 +1,11 @@
+{
+  "$schema": "https://unpkg.com/@changesets/config/schema.json",
+  "changelog": [
+    "../scripts/release/changesets/changelog.ts",
+    { "repo": "mwillbanks/ast-mcp" }
+  ],
+  "commit": false,
+  "access": "public",
+  "baseBranch": "main",
+  "snapshot": { "useCalculatedVersion": false, "prereleaseTemplate": "{tag}" }
+}

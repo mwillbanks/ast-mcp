@@ -5,10 +5,19 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 
 import platforms from "../../bin/npm-platforms.json";
+import {
+  parseCanaryVersion,
+  validateReleaseVersion,
+} from "../release/identity";
 import { bundleOnnx } from "./bundle-onnx";
+import { standaloneLancePackage } from "./standalone";
 
 const root = path.resolve(import.meta.dir, "../..");
 type Target = keyof typeof platforms;
+
+export function assertArchiveVersion(version: string) {
+  if (!parseCanaryVersion(version)) validateReleaseVersion(version);
+}
 
 function target(value: string): Target {
   if (!Object.hasOwn(platforms, value))
@@ -16,9 +25,9 @@ function target(value: string): Target {
   return value as Target;
 }
 
-async function execute(argv: string[]) {
+async function execute(argv: string[], cwd = root) {
   const child = Bun.spawn(argv, {
-    cwd: root,
+    cwd,
     env: { ...process.env, COPYFILE_DISABLE: "1" },
     stderr: "inherit",
     stdout: "inherit",
@@ -46,19 +55,33 @@ async function packageArchive(
   platformPackage: boolean,
 ) {
   await mkdir(path.dirname(destination), { recursive: true });
-  // Keep runtime/node_modules verbatim. npm packlist normally filters dependency trees.
   const temporary = await mkdtemp(
     path.join(path.dirname(destination), ".npm-pack-"),
   );
   try {
     const archive = path.join(temporary, "package.tgz");
-    await execute(["tar", "-C", stage, "-czf", archive, "package"]);
     if (platformPackage) {
+      // Packlists filter runtime/node_modules, including standalone native addons.
+      await execute(["tar", "-C", stage, "-czf", archive, "package"]);
       const maximumBytes = 200_000_000;
       const bytes = Bun.file(archive).size;
       assert(
         bytes <= maximumBytes,
         `${destination} is ${bytes} bytes, exceeding the ${maximumBytes}-byte npm platform package budget`,
+      );
+    } else {
+      // The first pack ran prepack. Do not rebuild the staged ONNX bundle.
+      await execute(
+        [
+          process.execPath,
+          "pm",
+          "pack",
+          "--ignore-scripts",
+          "--quiet",
+          "--filename",
+          archive,
+        ],
+        path.join(stage, "package"),
       );
     }
     const digest = await sha256(archive);
@@ -74,14 +97,22 @@ async function packageArchive(
   }
 }
 
-async function rootArchive(stage: string, destination: string) {
+async function rootArchive(
+  stage: string,
+  destination: string,
+  sourceDirectory: string,
+  bundle: typeof bundleOnnx,
+) {
   const baseArchive = path.join(stage, "fallback.tgz");
-  await execute([process.execPath, "pm", "pack", "--filename", baseArchive]);
+  await execute(
+    [process.execPath, "pm", "pack", "--quiet", "--filename", baseArchive],
+    sourceDirectory,
+  );
   await execute(["tar", "-xzf", baseArchive, "-C", stage]);
   const manifestFile = path.join(stage, "package", "package.json");
   const manifest = await Bun.file(manifestFile).json();
   assert.equal(manifest.name, "@mwillbanks/ast-mcp");
-  assert.match(manifest.version, /^\d+\.\d+\.\d+$/u);
+  assertArchiveVersion(manifest.version);
   manifest.optionalDependencies = {
     ...manifest.optionalDependencies,
     ...Object.fromEntries(
@@ -91,7 +122,7 @@ async function rootArchive(stage: string, destination: string) {
       ]),
     ),
   };
-  await bundleOnnx(path.dirname(manifestFile), manifest);
+  await bundle(path.dirname(manifestFile), manifest);
   await Bun.write(manifestFile, JSON.stringify(manifest, null, 2) + "\n");
   await packageArchive(stage, destination, false);
 }
@@ -107,15 +138,37 @@ async function platformArchive(
   await mkdir(packageDirectory);
   await execute(["tar", "-xzf", standaloneArchive, "-C", packageDirectory]);
   const sourceManifest = await Bun.file(path.join(root, "package.json")).json();
+  assertArchiveVersion(sourceManifest.version);
   const executable = path.join(
     packageDirectory,
-    platform === "windows-x64" ? "ast-mcp-bytecode.exe" : "ast-mcp-bytecode",
+    platform === "windows-x64" ? "ast-mcp.exe" : "ast-mcp",
   );
   await chmod(executable, 0o755);
   await copyFile(
     path.join(root, "LICENSE"),
     path.join(packageDirectory, "LICENSE"),
   );
+  // The standalone archive is self-contained. npm installs the exact native
+  // LanceDB dependency instead of shipping a second copy in the platform tar.
+  const lance = standaloneLancePackage(platform);
+  const lanceDirectory = path.join(
+    packageDirectory,
+    "runtime",
+    "node_modules",
+    lance,
+  );
+  const addon = await Bun.file(
+    path.join(lanceDirectory, "package.json"),
+  ).json();
+  assert.equal(addon.name, lance);
+  assert.match(addon.version, /^\d+\.\d+\.\d+$/u);
+  assert(
+    Bun.semver.satisfies(
+      addon.version,
+      sourceManifest.optionalDependencies[lance],
+    ),
+  );
+  await rm(lanceDirectory, { recursive: true });
   const metadata = platforms[platform];
   await Bun.write(
     path.join(packageDirectory, "package.json"),
@@ -124,6 +177,7 @@ async function platformArchive(
         name: `${sourceManifest.name}-${platform}`,
         version: sourceManifest.version,
         description: `AST-MCP standalone executable for ${platform}`,
+        dependencies: { [lance]: addon.version },
         os: [metadata.os],
         cpu: [metadata.cpu],
         ...("libc" in metadata ? { libc: [metadata.libc] } : {}),
@@ -138,9 +192,12 @@ async function platformArchive(
   await packageArchive(stage, destination, true);
 }
 
-if (import.meta.main) {
-  const [mode, destination, platform, standaloneArchive, ...extra] =
-    process.argv.slice(2);
+export async function packNpm(
+  argv: string[],
+  sourceDirectory = root,
+  bundle = bundleOnnx,
+) {
+  const [mode, destination, platform, standaloneArchive, ...extra] = argv;
   assert(
     destination &&
       extra.length === 0 &&
@@ -150,7 +207,13 @@ if (import.meta.main) {
   );
   const stage = await mkdtemp(path.join(tmpdir(), "ast-mcp-npm-pack-"));
   try {
-    if (mode === "root") await rootArchive(stage, path.resolve(destination));
+    if (mode === "root")
+      await rootArchive(
+        stage,
+        path.resolve(destination),
+        sourceDirectory,
+        bundle,
+      );
     else
       await platformArchive(
         stage,
@@ -162,3 +225,5 @@ if (import.meta.main) {
     await rm(stage, { force: true, recursive: true });
   }
 }
+
+if (import.meta.main) await packNpm(process.argv.slice(2));

@@ -50,50 +50,58 @@ if (suite.evals.length < known.size * 3)
 const ids = new Set<number>();
 for (const evaluation of suite.evals) {
   if (ids.has(evaluation.id))
-    errors.push(`duplicate eval id: ${evaluation.id}`);
+    errors.push("duplicate eval id: " + evaluation.id);
   ids.add(evaluation.id);
 
   if (!known.has(evaluation.surface))
-    errors.push(`unknown surface: ${evaluation.surface}`);
+    errors.push("unknown surface: " + evaluation.surface);
 
   for (const tool of [
     ...evaluation.required_tools,
     ...evaluation.forbidden_tools,
   ])
     if (!known.has(tool))
-      errors.push(`eval ${evaluation.id} references unknown tool: ${tool}`);
+      errors.push(
+        "eval " + evaluation.id + " references unknown tool: " + tool,
+      );
 
   if (!evaluation.prompt || !evaluation.expected_output)
-    errors.push(`eval ${evaluation.id} must define prompt and expected_output`);
+    errors.push(
+      "eval " + evaluation.id + " must define prompt and expected_output",
+    );
 
   if (evaluation.assertions.length < 3)
-    errors.push(`eval ${evaluation.id} needs at least three assertions`);
+    errors.push("eval " + evaluation.id + " needs at least three assertions");
 }
 
 for (const surface of known) {
   const cases = suite.evals.filter(
     (evaluation) => evaluation.surface === surface,
   );
-  if (cases.length < 3) errors.push(`${surface} has fewer than three cases`);
+  if (cases.length < 3) errors.push(surface + " has fewer than three cases");
   if (
     cases.filter((evaluation) => evaluation.category === "positive").length < 1
   )
-    errors.push(`${surface} has no positive case`);
+    errors.push(surface + " has no positive case");
   if (
     cases.filter((evaluation) => evaluation.category === "variant").length < 1
   )
-    errors.push(`${surface} has no variant case`);
+    errors.push(surface + " has no variant case");
   if (
     cases.filter((evaluation) => evaluation.category === "negative").length < 1
   )
-    errors.push(`${surface} has no negative case`);
+    errors.push(surface + " has no negative case");
 }
 
 if (errors.length > 0) {
-  console.error(errors.map((error) => `- ${error}`).join("\n"));
+  console.error(errors.map((error) => "- " + error).join("\n"));
   process.exit(1);
 }
 
 console.log(
-  `Validated ${suite.evals.length} eval cases across ${suite.mcp_tools.length} MCP surfaces.`,
+  "Validated " +
+    suite.evals.length +
+    " eval cases across " +
+    suite.mcp_tools.length +
+    " MCP surfaces.",
 );

@@ -12,8 +12,8 @@ test("recognizes direct Bun and native hook commands in both hook readers", () =
     for (const entry of [
       "./node_modules/.bin/ast-mcp-bun",
       "C:\\Program Files\\npm\\ast-mcp-bun.cmd",
-      "./node_modules/@mwillbanks/ast-mcp-linux-x64/ast-mcp-bytecode",
-      "C:\\Program Files\\npm\\node_modules\\@mwillbanks\\ast-mcp-windows-x64\\ast-mcp-bytecode.exe",
+      "./node_modules/@mwillbanks/ast-mcp-linux-x64/ast-mcp",
+      "C:\\Program Files\\npm\\node_modules\\@mwillbanks\\ast-mcp-windows-x64\\ast-mcp.exe",
     ]) {
       expect(readHook(`${JSON.stringify(entry)} hook`)).toBe(entry);
       expect(readHook(`${JSON.stringify(entry)} mcp`)).toBeUndefined();
@@ -26,7 +26,7 @@ test("requires exact ownership evidence for direct Bun and native hooks", () => 
   for (const ownsHook of [isManagedHook, skillIsManagedHook]) {
     const selected = '"./node_modules/.bin/ast-mcp" hook';
     const known = '"./node_modules/.bin/ast-mcp-bun" hook';
-    const custom = '"/custom/ast-mcp-bytecode.exe" hook';
+    const custom = '"/custom/ast-mcp.exe" hook';
     const ownsPackageHook = (command: string) => command === known;
     expect(
       ownsHook({ type: "command", command: known }, "preToolUse", selected),
@@ -228,8 +228,14 @@ describe("agent hook", () => {
     const write = spyOn(process.stdout, "write").mockImplementation(() => true);
     try {
       expect(await runHook(Promise.resolve({ tool_name: "Write" }))).toBe(0);
-      expect(await runHook(Promise.reject(new Error("bad input")))).toBe(2);
+      const message = 'bad input\n"second line"';
+      expect(await runHook(Promise.reject(new Error(message)))).toBe(2);
       expect(write).toHaveBeenCalledTimes(2);
+      const denial = decisionPayload({
+        denied: true,
+        reason: "Invalid hook input: Error: " + message,
+      });
+      expect(write.mock.calls[1]).toEqual([JSON.stringify(denial) + "\n"]);
     } finally {
       write.mockRestore();
     }

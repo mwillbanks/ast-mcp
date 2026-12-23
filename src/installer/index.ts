@@ -122,7 +122,7 @@ function stableGlobalCliEntry(
 }
 
 function resolvedCliAlias(alias: string, platform: NodeJS.Platform): string {
-  if (!/^ast-mcp-bytecode(?:[.]exe)?$/iu.test(path.basename(process.execPath)))
+  if (!/^ast-mcp(?:[.]exe)?$/iu.test(path.basename(process.execPath)))
     return alias;
   const executable = realpathSync(process.execPath);
   return (
@@ -241,10 +241,21 @@ function installerHookOwnership(
           directories,
           executableNames(name, platform),
         ).filter((candidate) => isExecutable(candidate, platform));
+      const cliAliases = aliases("ast-mcp");
       const paths = [
         ...aliases("ast-mcp-bun"),
-        ...aliases("ast-mcp").flatMap((alias) =>
-          npmNativeBinaries(alias, platform),
+        ...cliAliases,
+        ...cliAliases.flatMap((alias) =>
+          npmNativeBinaries(alias, platform).flatMap((binary) => [
+            binary,
+            // Only a verified current package can own its retired sibling hook.
+            path.join(
+              path.dirname(binary),
+              platform === "win32"
+                ? "ast-mcp-bytecode.exe"
+                : "ast-mcp-bytecode",
+            ),
+          ]),
         ),
       ];
       entries = new Set(

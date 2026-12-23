@@ -2,9 +2,8 @@
 # fixtures are dynamically loaded by source-owned tests as test runtime roots.
 entry = [
   "bin/ast-mcp.ts",
-  # Packaged npm launcher and the authored release workflow input.
+  # Packaged npm launcher.
   "bin/ast-mcp-launch.cjs",
-  "website/content/release-drafts/*.mdx",
   # Collected by the fumadocs-mdx macro, which static analysis cannot trace.
   "website/content/docs/**/*.mdx",
   "scripts/testing/regenerate-document-goldens.ts",
@@ -14,6 +13,9 @@ entry = [
   "website/src/styles/app.css",
   "tests/fixtures/intelligence/**/*.{ts,tsx,js,jsx,mts,cts,mjs,cjs,mdx,astro,vue,svelte}",
 ]
+
+# Loaded dynamically by Changesets during release preparation only.
+supportEntry = ["scripts/release/changesets/changelog.ts"]
 
 # Generated host-install surfaces and the standalone evaluator policy mirror are
 # validated by source-owned tests.

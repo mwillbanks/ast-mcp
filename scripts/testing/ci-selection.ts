@@ -1,5 +1,6 @@
 import { appendFileSync } from "node:fs";
 
+import { isChangeset } from "../release/changesets/path.ts";
 import { discoverTestFiles } from "./test-shard.ts";
 
 export const platforms = ["macos-latest", "windows-latest"] as const;
@@ -82,6 +83,7 @@ function documentationOnly(paths: readonly string[]): boolean {
     paths.length > 0 &&
     paths.every(
       (path) =>
+        isChangeset(path) ||
         /^(?:docs|website)\//.test(path) ||
         ["CHANGELOG.md", ".github/workflows/docs.yml"].includes(path),
     )

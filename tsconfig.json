@@ -23,6 +23,8 @@
     "scripts/validation/check-template-drift.ts",
     "scripts/validation/check-runtime-imports.ts",
     "scripts/validation/check-unit-timing.ts",
+    "scripts/validation/model-fetch.ts",
+    "scripts/validation/qualify-intelligence-deps.ts",
     "scripts/validation/source-directory.ts",
     "scripts/validation/check-tool-reference.ts",
     "scripts/build/**/*.ts",

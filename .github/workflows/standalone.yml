@@ -3,6 +3,10 @@ name: Standalone executables
 on:
   workflow_call:
     inputs:
+      release_context:
+        type: string
+      artifact_prefix:
+        type: string
       ref:
         required: true
         type: string
@@ -12,12 +16,6 @@ on:
         type: boolean
       package_artifact_name:
         description: Exact main npm package artifact from the release build
-        type: string
-      recovery_tag:
-        description: Reuse exact qualified archives from a managed published release
-        type: string
-      recovery_release_id:
-        description: Immutable GitHub release identifier for recovery
         type: string
       registry_version:
         description: Verify this published version instead of building candidate archives
@@ -39,8 +37,89 @@ permissions:
   contents: read
 
 jobs:
-  build:
+  compile:
     if: inputs.registry_version == ''
+    strategy: &native-targets
+      fail-fast: false
+      matrix:
+        include:
+          - { target: darwin-arm64, os: macos-15 }
+          - { target: linux-arm64, os: ubuntu-24.04-arm }
+          - { target: linux-x64, os: ubuntu-24.04 }
+          - {
+              target: linux-arm64-musl,
+              os: ubuntu-24.04-arm,
+              musl: true,
+              gcompat: gcompat,
+            }
+          - { target: linux-x64-musl, os: ubuntu-24.04, musl: true }
+          - { target: windows-x64, os: windows-2025 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        if: inputs.ref == ''
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        if: inputs.ref != ''
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: ./.github/actions/checkout-release-candidate
+        if: inputs.ref != ''
+        with:
+          sha: ${{ inputs.ref }}
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: package.json
+      - name: Bind the qualified package version
+        if: inputs.release_context != ''
+        env:
+          RELEASE_CONTEXT: ${{ inputs.release_context }}
+        run: bun scripts/release/context.ts apply
+      - name: Compile trimmed AOT executable on the target host
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+          MUSL: ${{ matrix.musl }}
+          EXTRA_APK: ${{ matrix.gcompat }}
+        run: |
+          set -euo pipefail
+          target="bun-$TARGET"
+          build="$RUNNER_TEMP/build-$target"
+          if [[ "$MUSL" == true ]]; then
+            docker run --rm -v "$PWD:/repo" -v "$RUNNER_TEMP:/artifacts" -w /repo \
+              -e EXTRA_APK -e TARGET oven/bun:"$(bun --version)"-alpine \
+              sh -ec '
+                apk add --no-cache git $EXTRA_APK
+                git config --global --add safe.directory /repo
+                bun ci
+                bun run build --standalone "/artifacts/build-bun-$TARGET" --target "bun-$TARGET"
+              '
+          else
+            bun ci
+            bun run build --standalone "$build" --target "$target"
+          fi
+          executable=ast-mcp
+          if [[ "$target" == bun-windows-* ]]; then executable+=.exe; fi
+          cd "$RUNNER_TEMP"
+          COPYFILE_DISABLE=1 tar -czf "ast-mcp-$TARGET.tar.gz" -C "build-$target" "$executable" runtime
+          bun -e 'const file = Bun.argv[1]; const hash = new Bun.CryptoHasher("sha256"); for await (const chunk of Bun.file(file).stream()) hash.update(chunk); console.log(hash.digest("hex") + "  " + file)' "ast-mcp-$TARGET.tar.gz" > "ast-mcp-$TARGET.tar.gz.sha256"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ inputs.artifact_prefix }}standalone-bun-${{ matrix.target }}
+          path: ${{ runner.temp }}/ast-mcp-${{ matrix.target }}.tar.gz*
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+  build:
+    needs: compile
+    if: ${{ !cancelled() && inputs.registry_version == '' && needs.compile.result == 'success' }}
     runs-on: macos-15
     timeout-minutes: 30
     steps:
@@ -63,42 +142,35 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version-file: package.json
-      - name: Install locked build and target dependencies
-        if: inputs.recovery_tag == ''
-        run: bun ci --os='*' --cpu='*' --libc='*'
-      - name: Restore exact published standalone and npm archives
-        if: inputs.recovery_tag != ''
+      - name: Bind the qualified package version
+        if: inputs.release_context != ''
         env:
-          GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ inputs.recovery_tag }}
-          CANDIDATE_SHA: ${{ inputs.ref }}
-          RELEASE_ID: ${{ inputs.recovery_release_id }}
-        run: bun scripts/release/release-candidate.ts restore-matrix "$RUNNER_TEMP"
-      - name: Compile ESM bytecode and archive runtime assets
-        if: inputs.recovery_tag == ''
+          RELEASE_CONTEXT: ${{ inputs.release_context }}
+        run: bun scripts/release/context.ts apply
+      - run: bun ci --ignore-scripts
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: ${{ inputs.artifact_prefix }}standalone-bun-*
+          path: ${{ runner.temp }}
+      - name: Normalize the channel-specific artifact directories
+        if: inputs.artifact_prefix != ''
         shell: bash
         env:
-          NATIVE_NPM: ${{ github.event_name == 'pull_request' || inputs.native_npm }}
+          PREFIX: ${{ inputs.artifact_prefix }}
         run: |
           set -euo pipefail
-          for target in bun-darwin-arm64 bun-linux-arm64 bun-linux-x64 bun-linux-arm64-musl bun-linux-x64-musl bun-windows-x64; do
-            build="$RUNNER_TEMP/build-$target"
-            assets="$RUNNER_TEMP/standalone-$target"
-            mkdir "$assets"
-            bun run build --standalone "$build" --target "$target"
-            if [[ "$NATIVE_NPM" == true && "$target" == bun-linux-arm64 ]]; then
-              # The pinned GNU arm64 addon includes a large static symbol table.
-              "$(brew --prefix llvm@18)/bin/llvm-strip" --strip-unneeded \
-                "$build/runtime/node_modules/@lancedb/lancedb-linux-arm64-gnu/lancedb.linux-arm64-gnu.node"
-            fi
-            executable=ast-mcp-bytecode
-            if [[ "$target" == bun-windows-* ]]; then executable+=.exe; fi
-            archive="ast-mcp-${target#bun-}.tar.gz"
-            COPYFILE_DISABLE=1 tar -czf "$assets/$archive" -C "$build" "$executable" runtime
-            (cd "$assets" && shasum -a 256 "$archive" > "$archive.sha256")
-            if [[ "$NATIVE_NPM" == true ]]; then
-              bun scripts/build/pack-npm.ts platform "$assets/ast-mcp-npm-${target#bun-}.tgz" "${target#bun-}" "$assets/$archive"
-            fi
+          cd "$RUNNER_TEMP"
+          for archive in "${PREFIX}"standalone-bun-*; do
+            mv "$archive" "${archive#"$PREFIX"}"
+          done
+      - name: Pack the checksummed native archives
+        if: github.event_name == 'pull_request' || inputs.native_npm
+        shell: bash
+        run: |
+          set -euo pipefail
+          for assets in "$RUNNER_TEMP"/standalone-bun-*; do
+            target="${assets##*/standalone-bun-}"
+            bun scripts/build/pack-npm.ts platform "$assets/ast-mcp-npm-$target.tgz" "$target" "$assets/ast-mcp-$target.tar.gz"
           done
       - name: Pack main package for pull request qualification
         if: github.event_name == 'pull_request'
@@ -106,7 +178,7 @@ jobs:
         run: bun scripts/build/pack-npm.ts root "$RUNNER_TEMP/native-npm-pr-root/ast-mcp.tgz"
       - uses: actions/upload-artifact@v7
         with:
-          name: standalone-release-matrix
+          name: ${{ inputs.artifact_prefix }}standalone-release-matrix
           path: ${{ runner.temp }}/standalone-*/*
           if-no-files-found: error
           compression-level: 0
@@ -122,21 +194,7 @@ jobs:
   qualify:
     needs: build
     if: ${{ !cancelled() && (needs.build.result == 'success' || inputs.registry_version != '') }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { target: darwin-arm64, os: macos-15 }
-          - { target: linux-arm64, os: ubuntu-24.04-arm }
-          - { target: linux-x64, os: ubuntu-24.04 }
-          - {
-              target: linux-arm64-musl,
-              os: ubuntu-24.04-arm,
-              musl: true,
-              gcompat: gcompat,
-            }
-          - { target: linux-x64-musl, os: ubuntu-24.04, musl: true }
-          - { target: windows-x64, os: windows-2025 }
+    strategy: *native-targets
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     steps:
@@ -158,11 +216,16 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version-file: package.json
+      - name: Bind the qualified package version
+        if: inputs.release_context != ''
+        env:
+          RELEASE_CONTEXT: ${{ inputs.release_context }}
+        run: bun scripts/release/context.ts apply
       - run: bun ci --ignore-scripts
       - uses: actions/download-artifact@v8
         if: inputs.registry_version == ''
         with:
-          name: standalone-release-matrix
+          name: ${{ inputs.artifact_prefix }}standalone-release-matrix
           path: ${{ runner.temp }}/standalone-matrix
       - name: Verify and extract the target archive
         if: inputs.registry_version == ''
@@ -180,7 +243,7 @@ jobs:
       - name: Qualify the standalone executable
         if: ${{ !matrix.musl && inputs.registry_version == '' }}
         shell: bash
-        run: bun scripts/build/qualify-standalone.ts "$RUNNER_TEMP/standalone" --bytecode-only --with-pm
+        run: bun scripts/build/qualify-standalone.ts "$RUNNER_TEMP/standalone" --compiled-only --with-pm
       - name: Qualify the standalone executable on Alpine
         if: matrix.musl && inputs.registry_version == ''
         shell: bash
@@ -189,7 +252,7 @@ jobs:
         run: |
           docker run --rm -v "$PWD:/repo:ro" -v "$RUNNER_TEMP/standalone:/artifact:ro" -w /repo \
             -e EXTRA_APK oven/bun:"$(bun --version)"-alpine \
-            sh -ec 'apk add --no-cache git $EXTRA_APK && bun scripts/build/qualify-standalone.ts /artifact --bytecode-only --with-pm'
+            sh -ec 'apk add --no-cache git $EXTRA_APK && bun scripts/build/qualify-standalone.ts /artifact --compiled-only --with-pm'
       - uses: actions/download-artifact@v8
         if: inputs.registry_version == '' && (github.event_name == 'pull_request' || inputs.native_npm)
         with:
