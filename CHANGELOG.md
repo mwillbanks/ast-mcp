@@ -1,5 +1,45 @@
 # Changelog
 
+## 0.10.0
+
+### Minor Changes
+
+- [`1118d35`](https://github.com/mwillbanks/ast-mcp/commit/1118d35e7bed9d5f5983eb5f1e04c3f9c6a70516) Thanks [@mwillbanks](https://github.com/mwillbanks)! - Add the `text_search` tool: literal (or regex) line search without AST parsing, returning 1-based `path:line:column` matches with scan coverage and a continuation cursor for truncated results. Oversized and binary files are reported under scan omitted paths by reason instead of failing the call. Available since 0.10.0.
+
+### Patch Changes
+
+- [#108](https://github.com/mwillbanks/ast-mcp/pull/108) [`a8fb167`](https://github.com/mwillbanks/ast-mcp/commit/a8fb167c66cc34151bddbe2486ff1a51fcbdaa1c) Thanks [@mwillbanks](https://github.com/mwillbanks)! - Reduce repeated index reads during retrieval while preserving generation isolation and schema checks. Available since 0.10.0.
+
+- [#109](https://github.com/mwillbanks/ast-mcp/pull/109) [`ca2c811`](https://github.com/mwillbanks/ast-mcp/commit/ca2c81156ae5087688e85b2694c033e495abeb9c) Thanks [@mwillbanks](https://github.com/mwillbanks)! - Open indexed workspaces without scanning tables for unused row counts. Explicit index status requests still report counts and coverage. Available since 0.10.0.
+
+- [`1118d35`](https://github.com/mwillbanks/ast-mcp/commit/1118d35e7bed9d5f5983eb5f1e04c3f9c6a70516) Thanks [@mwillbanks](https://github.com/mwillbanks)! - Add `file_read` match-lines reads: `match` returns matching lines with optional context and a `matches` array (`{line, column, text}`), with zero matches returning empty `matches` instead of an error. Available since 0.10.0.
+
+- [`1118d35`](https://github.com/mwillbanks/ast-mcp/commit/1118d35e7bed9d5f5983eb5f1e04c3f9c6a70516) Thanks [@mwillbanks](https://github.com/mwillbanks)! - Breaking: remove source formatting (`[formatting]`, `[dependencies] dprint_binary`, and related environment overrides); patches and writes no longer auto-format, and removed keys are silently stripped at load. V1 migration deletes removed sections with a warning. Removed since 0.10.0.
+
+- [`1118d35`](https://github.com/mwillbanks/ast-mcp/commit/1118d35e7bed9d5f5983eb5f1e04c3f9c6a70516) Thanks [@mwillbanks](https://github.com/mwillbanks)! - Bundle Bun 1.5 with ahead-of-time compilation and trimmed builds. Publish fully qualified canaries through Changesets. Available since 0.10.0.
+
+- [`1118d35`](https://github.com/mwillbanks/ast-mcp/commit/1118d35e7bed9d5f5983eb5f1e04c3f9c6a70516) Thanks [@mwillbanks](https://github.com/mwillbanks)! - Emit repo-relative scan, intelligence, and file-tool result paths (batch keys, `filePath` fields, `file_hash`, capabilities, rename destinations, and created/removed directory lists) when a workspace is selected, with no `../` segments, and resolved-absolute paths without one; file-tool results under a workspace also echo `workspaceId` so relative paths can be re-supplied on the next call. Available since 0.10.0.
+
+- [`1118d35`](https://github.com/mwillbanks/ast-mcp/commit/1118d35e7bed9d5f5983eb5f1e04c3f9c6a70516) Thanks [@mwillbanks](https://github.com/mwillbanks)! - Make `file_read` lean by default: capabilities are included only when `includeCapabilities` is true; every result still carries the streaming whole-file SHA-256. Available since 0.10.0.
+
+- [`1118d35`](https://github.com/mwillbanks/ast-mcp/commit/1118d35e7bed9d5f5983eb5f1e04c3f9c6a70516) Thanks [@mwillbanks](https://github.com/mwillbanks)! - Move hooks and lint/check steps to hk: changed-file PR checks (`bun test --changed`, `fallow audit --changed-since`), Vale prose rules, conventional-commit and merge-conflict builtins, and no-LLM NVIDIA SkillEvaluator Tier 1 PR checks. Available since 0.10.0.
+
+- [`1118d35`](https://github.com/mwillbanks/ast-mcp/commit/1118d35e7bed9d5f5983eb5f1e04c3f9c6a70516) Thanks [@mwillbanks](https://github.com/mwillbanks)! - Note bare `ast-mcp` with piped stdin now prints a stderr hint to use `ast-mcp mcp`; stdout help is unchanged. Available since 0.10.0.
+
+- [`1118d35`](https://github.com/mwillbanks/ast-mcp/commit/1118d35e7bed9d5f5983eb5f1e04c3f9c6a70516) Thanks [@mwillbanks](https://github.com/mwillbanks)! - Preserve comments when the installer edits commented JSONC host configs. Available since 0.10.0.
+
+- [`1118d35`](https://github.com/mwillbanks/ast-mcp/commit/1118d35e7bed9d5f5983eb5f1e04c3f9c6a70516) Thanks [@mwillbanks](https://github.com/mwillbanks)! - Refresh dependencies to their latest releases: MCP SDK 2.5.0 (opt-in OpenTelemetry, off by default), refreshed ast-grep grammars, PostHog 6.9.2, fallow 3.58.0, and website fumadocs-core/ui 16.20.5 with fumadocs-mdx 16.1.2 (Macro API migration); Vale 3.31.0 and the pinned hk revision in `mise.toml` also refresh; configs pinning older grammar versions now load and fall back to bundled grammars. Available since 0.10.0.
+
+- [`1118d35`](https://github.com/mwillbanks/ast-mcp/commit/1118d35e7bed9d5f5983eb5f1e04c3f9c6a70516) Thanks [@mwillbanks](https://github.com/mwillbanks)! - Remove the unused direct `sharp` dependency and override. Removed since 0.10.0.
+
+- [`1118d35`](https://github.com/mwillbanks/ast-mcp/commit/1118d35e7bed9d5f5983eb5f1e04c3f9c6a70516) Thanks [@mwillbanks](https://github.com/mwillbanks)! - Return one settled outcome per request for `file_read`, `file_capabilities`, and `file_hash` (`{status:'fulfilled',value}` or `{status:'rejected',error:{message,code?,suggestedNextCall?}}`), so one bad file never loses sibling results. If every item rejects, the call itself errors with the first item's error. Available since 0.10.0.
+
+- [`1118d35`](https://github.com/mwillbanks/ast-mcp/commit/1118d35e7bed9d5f5983eb5f1e04c3f9c6a70516) Thanks [@mwillbanks](https://github.com/mwillbanks)! - Supporting scans carry only a top-level `cursor` when truncated or windowed, instead of re-scanning from zero. Available since 0.10.0.
+
+- [`1118d35`](https://github.com/mwillbanks/ast-mcp/commit/1118d35e7bed9d5f5983eb5f1e04c3f9c6a70516) Thanks [@mwillbanks](https://github.com/mwillbanks)! - Surface a best-effort index summary on `workspace_open` (`workspace.index`) without blocking the open, kicking a background refresh when stale or pending. Available since 0.10.0.
+
+- [`1118d35`](https://github.com/mwillbanks/ast-mcp/commit/1118d35e7bed9d5f5983eb5f1e04c3f9c6a70516) Thanks [@mwillbanks](https://github.com/mwillbanks)! - The top-level `cursor` is absent when the page itself was truncated, so following it cannot skip lost items. Available since 0.10.0.
+
 ## 0.9.3
 
 - Scan package and website installs with Socket and audit both dependency lockfiles in CI. Available since 0.9.3.

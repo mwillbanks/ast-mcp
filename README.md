@@ -52,7 +52,7 @@ A stale hash, ambiguous match, capped preview, unsupported route, or lost MCP co
 
 Available since 0.9.0. The npm package selects a compiled executable on supported platforms. It embeds Bun and ships with its native runtime assets. On supported platforms, the npm-installed `ast-mcp` command starts the compiled executable with a Node launcher and requires no separate Bun installation. When the platform package is absent, the launcher runs the JavaScript bundle with an installed Bun runtime. Run `ast-mcp-bun` to invoke the bundle directly.
 
-Available since NEXT_RELEASE. Standalone archives contain a trimmed, ahead-of-time compiled `ast-mcp` executable (`ast-mcp.exe` on Windows). Keep the adjacent `runtime` directory with the executable. The archive includes the native LanceDB library. The npm platform package installs that same version as a required dependency. Build on the target operating system, architecture and Linux libc with `bun run build --standalone <new-directory>`.
+Available since 0.10.0. Standalone archives contain a trimmed, ahead-of-time compiled `ast-mcp` executable (`ast-mcp.exe` on Windows). Keep the adjacent `runtime` directory with the executable. The archive includes the native LanceDB library. The npm platform package installs that same version as a required dependency. Build on the target operating system, architecture and Linux libc with `bun run build --standalone <new-directory>`.
 
 Native Bun, tree-sitter, ast-grep, LanceDB, and Transformers components power code intelligence. JSON and JSONC configuration parsing uses Bun support without another parsing dependency. Extracted-package tests exercise parse, index, status, retrieval, and guarded writes through both stdio and Streamable HTTP.
 
@@ -70,7 +70,7 @@ The hooks nudge common direct editor and manual mutation attempts toward ast-mcp
 npm install --save-dev @mwillbanks/ast-mcp
 ```
 
-Available since NEXT_RELEASE, install a canary with `npm install --save-dev @mwillbanks/ast-mcp@canary`. To pin a build, replace `SHA` in `npm install --save-dev --save-exact @mwillbanks/ast-mcp@0.0.0-canary-gSHA` with the full lowercase 40-character main commit ID. Use `@latest` to return to stable.
+Available since 0.10.0, install a canary with `npm install --save-dev @mwillbanks/ast-mcp@canary`. To pin a build, replace `SHA` in `npm install --save-dev --save-exact @mwillbanks/ast-mcp@0.0.0-canary-gSHA` with the full lowercase 40-character main commit ID. Use `@latest` to return to stable.
 
 ```bash
 ./node_modules/.bin/ast-mcp install \

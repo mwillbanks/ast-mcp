@@ -470,7 +470,7 @@ Returns exported native AST symbols. Bulk budget omissions return incomplete, tr
 
 ## text_search
 
-Searches literal text (regex=true for a regular expression) line by line without AST parsing. Returns 1-based path:line:column matches (total counts this call's items) with scan coverage; truncated or windowed results carry a top-level `cursor` for the remaining matches. Oversized and binary files are reported under scan omitted paths by reason instead of failing the call. Available since NEXT_RELEASE.
+Searches literal text (regex=true for a regular expression) line by line without AST parsing. Returns 1-based path:line:column matches (total counts this call's items) with scan coverage; truncated or windowed results carry a top-level `cursor` for the remaining matches. Oversized and binary files are reported under scan omitted paths by reason instead of failing the call. Available since 0.10.0.
 
 **Choose this tool:** Find every literal occurrence of a string, or a regular-expression match when `regex: true`, without parsing ASTs. Supply `pattern`; matching is case-sensitive unless `caseSensitive: false`.
 
