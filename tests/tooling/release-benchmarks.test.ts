@@ -252,6 +252,83 @@ describe("release benchmark evidence", () => {
     ).toContain("100.00 → 100.00 (+0.00%)");
   });
 
+  test.each([
+    {
+      control: [204, 205, 125, 123, 126],
+      candidate: [205, 132, 212, 139, 209],
+      failures: 2,
+    },
+    {
+      control: [50, 100, 200, 300, 400],
+      candidate: [200, 300, 400, 50, 100],
+      failures: 3,
+    },
+  ])(
+    "gates matched rounds even when independent medians disagree: $failures failures",
+    ({ control, candidate, failures }) => {
+      const input = raw();
+      for (const cell of input.results) {
+        if (
+          cell.clients !== 1 ||
+          cell.workload !== "read" ||
+          cell.layout !== "same"
+        )
+          continue;
+        cell.latency.workflow = phase(
+          2,
+          (cell.variant === "baseline" ? control : candidate)[cell.round - 1]!,
+        );
+      }
+      input.results.sort(
+        (a, b) =>
+          (a.variant === "candidate" ? -a.round : a.round) -
+          (b.variant === "candidate" ? -b.round : b.round),
+      );
+      const report = collectReleaseBenchmarks(
+        input,
+        release,
+        previous,
+        provenance,
+      );
+      const latency = report.comparisons.find(
+        (entry) => entry.metric === "workflowP95Ms",
+      )!;
+      expect(latency.regressedRounds).toBe(failures);
+      expect(report.passed).toBe(failures < 3);
+      if (report.passed) {
+        expect(verifyReleaseBenchmarks(report, release)).toEqual(report);
+        latency.regressedRounds = 0;
+        expect(() => verifyReleaseBenchmarks(report, release)).toThrow(
+          "comparisons",
+        );
+      } else {
+        expect(() => verifyReleaseBenchmarks(report, release)).toThrow(
+          "regression",
+        );
+      }
+    },
+  );
+
+  test("preserves published v1 comparisons and rejects unknown versions", () => {
+    const report = collectReleaseBenchmarks(
+      raw(),
+      release,
+      previous,
+      provenance,
+    );
+    const legacy = {
+      ...report,
+      schema: "ast-mcp.release-benchmarks.v1" as const,
+      comparisons: report.comparisons.map(
+        ({ regressedRounds, ...entry }) => entry,
+      ),
+    };
+    expect(verifyReleaseBenchmarks(legacy, release)).toEqual(legacy);
+    expect(() =>
+      verifyReleaseBenchmarks({ ...legacy, schema: "unknown" }, release),
+    ).toThrow("does not match");
+  });
+
   test("rejects provenance, configuration, missing and duplicate cells", () => {
     const wrongHost = raw();
     wrongHost.platform = "darwin";
