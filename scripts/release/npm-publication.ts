@@ -221,26 +221,32 @@ export async function publishNpmRelease(
     context.channel === "canary" && mode === "historical"
       ? "canary-" + context.sourceSha
       : await publicationTag(archives, context, history, io.fetch);
+  async function publishArchive(
+    archive: Archive,
+    index: number,
+  ): Promise<Submission | undefined> {
+    if (!existing[index])
+      return { archive, exitCode: await submit(archive, io.publish, distTag) };
+    console.log(`Verified existing ${archive.name}@${version}`);
+    // Historical versions may originally have held the rolling tag.
+    return distTag === context.distributionTag
+      ? { archive, exitCode: 0 }
+      : undefined;
+  }
+
+  // Drain every platform upload even if one fails to launch. Verify all
+  // platform bytes and tags before exposing the root package.
+  const uploads = await Promise.allSettled(
+    archives.slice(0, -1).map(publishArchive),
+  );
   const submissions: Submission[] = [];
-  for (const [index, archive] of archives.entries()) {
-    if (existing[index]) {
-      // A retry must not turn a failed tag propagation into a success.
-      // Historical versions may originally have held the rolling tag.
-      if (distTag === context.distributionTag)
-        submissions.push({ archive, exitCode: 0 });
-      console.log(`Verified existing ${archive.name}@${version}`);
-      continue;
-    }
-    if (archive === root) {
-      await verifyPublished(submissions, version, io, distTag);
-      submissions.length = 0;
-    }
-    submissions.push({
-      archive,
-      exitCode: await submit(archive, io.publish, distTag),
-    });
+  for (const result of uploads) {
+    if (result.status === "rejected") throw result.reason;
+    if (result.value) submissions.push(result.value);
   }
   await verifyPublished(submissions, version, io, distTag);
+  const main = await publishArchive(root, archives.length - 1);
+  if (main) await verifyPublished([main], version, io, distTag);
   return Object.fromEntries(
     archives.map(({ name, integrity }) => [name, integrity]),
   );

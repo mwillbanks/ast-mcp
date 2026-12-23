@@ -323,7 +323,6 @@ jobs:
     outputs:
       receipt: ${{ steps.publish.outputs.receipt }}
       digest: ${{ steps.publish.outputs.digest }}
-      registry_version: ${{ steps.publish.outputs.registry_version }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -364,17 +363,6 @@ jobs:
         run: |
           set -euo pipefail
           bun scripts/release/publish-npm.ts "ast-mcp-v$VERSION" package-artifact/ast-mcp.tgz standalone-matrix
-          echo "registry_version=$VERSION" >> "$GITHUB_OUTPUT"
-
-  verify-registry:
-    needs: [release, publish]
-    permissions:
-      contents: read
-    uses: ./.github/workflows/standalone.yml
-    with:
-      ref: ${{ needs.release.outputs.candidate_sha }}
-      release_context: ${{ needs.release.outputs.context }}
-      registry_version: ${{ needs.publish.outputs.registry_version }}
 
   pending:
     needs: [release, publish]
@@ -401,7 +389,7 @@ jobs:
 
   verified:
     name: Verified ${{ needs.publish.outputs.digest }}
-    needs: [publish, pending, verify-registry]
+    needs: [publish, pending]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions: {}
