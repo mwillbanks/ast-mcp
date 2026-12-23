@@ -667,7 +667,7 @@ appendFileSync(process.env.AST_MCP_FIXTURE_TEST_MARKER!, ${JSON.stringify(name)}
   });
 });
 describe("release workflow contracts", () => {
-  test("dispatch requires exact commit and forces every cohort", () => {
+  test("dispatch binds the main tip or explicit commit and forces every cohort", () => {
     expect(ci.on.workflow_dispatch).toEqual({
       inputs: {
         expected_sha: {
@@ -682,7 +682,8 @@ describe("release workflow contracts", () => {
           type: "string",
         },
         canary_sha: {
-          description: "Recover an exact main commit as a canary",
+          description:
+            "Recover a main commit as a canary. Leave all inputs blank for the main tip.",
           required: false,
           type: "string",
         },
@@ -700,7 +701,11 @@ describe("release workflow contracts", () => {
     expect(verification?.if).toBe("github.event_name == 'workflow_dispatch'");
     expect(verification?.env?.EXPECTED_SHA).toBe("${{ inputs.expected_sha }}");
     expect(verification?.env?.CANARY_SHA).toBe("${{ inputs.canary_sha }}");
+    expect(verification?.env?.STABLE_SHA).toBe("${{ inputs.stable_sha }}");
     expect(verification?.run).toContain("git rev-parse HEAD");
+    expect((ci as Workflow & { "run-name": string })["run-name"]).toContain(
+      "format('Canary recovery {0}', inputs.canary_sha || github.sha)",
+    );
     expect(verification?.run).toContain('"$EXPECTED_SHA"');
     expect(verification?.run).toContain('"$GITHUB_REF" = refs/heads/main');
   });
@@ -711,7 +716,7 @@ describe("release workflow contracts", () => {
     if (!verification?.run) throw new Error("Missing dispatch verification");
     const head = (await $`git rev-parse HEAD`.text()).trim();
     const other = head === "a".repeat(40) ? "b".repeat(40) : "a".repeat(40);
-    for (const [event, expected, recovery, ref, exitCode] of [
+    for (const [event, expected, recovery, ref, exitCode, stable = ""] of [
       [head, head, "", "refs/heads/main", 0],
       [head, head, "", "refs/heads/feature", 0],
       [head, head, "", "refs/tags/qualification", 0],
@@ -721,7 +726,15 @@ describe("release workflow contracts", () => {
       [head, "", other, "refs/heads/main", 1],
       [head, "", "ast-mcp-v0.6.1", "refs/heads/main", 1],
       [head, "", head, "refs/heads/other", 1],
-      [head, "", "", "refs/heads/main", 1],
+      [head, "", "", "refs/heads/main", 0],
+      [head, "", "", "refs/heads/feature", 1],
+      [head, "", "", "refs/tags/main", 1],
+      [head, "", "", "refs/heads/main", 0, head],
+      [head, "", "", "refs/heads/main", 1, other],
+      [head, "", "", "refs/heads/feature", 1, head],
+      [head, head, "", "refs/heads/main", 1, head],
+      [head, "", head, "refs/heads/main", 1, head],
+      [head, head, head, "refs/heads/main", 1, head],
       [head, head, head, "refs/heads/main", 1],
     ] as const) {
       const result = await $`bash -c ${verification.run}`
@@ -731,10 +744,13 @@ describe("release workflow contracts", () => {
           GITHUB_REF: ref,
           EXPECTED_SHA: expected,
           CANARY_SHA: recovery,
+          STABLE_SHA: stable,
         })
         .quiet()
         .nothrow();
       expect(result.exitCode).toBe(exitCode);
+      if (exitCode) expect(result.stderr.toString()).toContain("::error::");
+      else if (!expected) expect(result.stdout.toString().trim()).toBe(head);
     }
   });
   test("every CI checkout uses requested head", () => {
@@ -857,16 +873,25 @@ describe("release workflow contracts", () => {
   });
   test("every accepted main push enters publication regardless of paths or skip markers", () => {
     expect(job(ci, "release").if).toBe(
-      "${{ !cancelled() && github.ref == 'refs/heads/main' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.canary_sha != '')) && needs.ci-acceptance.result == 'success' }}",
+      "${{ !cancelled() && github.ref == 'refs/heads/main' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && !inputs.expected_sha && !inputs.stable_sha)) && needs.ci-acceptance.result == 'success' }}",
     );
     expect(job(release, "publish").if).toBeUndefined();
   });
   test("the reconciler uses trusted main code on pushes and a fallback schedule", async () => {
     const reconcile = await workflow("canary-reconcile");
+    expect(reconcile.on).toHaveProperty("workflow_dispatch");
+    expect(reconcile.on.pull_request).toMatchObject({
+      paths: expect.arrayContaining([".github/workflows/canary-reconcile.yml"]),
+    });
+    const check = job(reconcile, "check-history");
+    expect(check.if).toBe("github.event_name == 'pull_request'");
+    expect(check.permissions).toEqual({ contents: "read" });
+    expect(check.steps?.[0]?.with?.["persist-credentials"]).toBeFalse();
+    expect(check.steps?.at(-1)?.run).toContain("mainHistory");
     expect(reconcile.on.push).toEqual({ branches: ["main"] });
     expect(reconcile.on.schedule).toEqual([{ cron: "17,47 * * * *" }]);
     expect(reconcile.concurrency).toEqual({
-      group: "canary-reconcile",
+      group: "canary-reconcile${{ github.event.pull_request.number || '' }}",
       queue: "max",
     });
     const handler = job(reconcile, "reconcile");

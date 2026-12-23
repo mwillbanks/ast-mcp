@@ -1,6 +1,11 @@
 name: Reconcile main canaries
 
 on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - ".github/workflows/canary-reconcile.yml"
+      - "scripts/release/canary-*.ts"
   push:
     branches: [main]
   schedule:
@@ -9,10 +14,33 @@ on:
 permissions: {}
 
 concurrency:
-  group: canary-reconcile
+  group: canary-reconcile${{ github.event.pull_request.number || '' }}
   queue: max
 
 jobs:
+  check-history:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: package.json
+      - name: Verify the reconciliation boundary against the PR base
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          bun -e '
+            import { mainHistory } from "./scripts/release/canary-state.ts";
+            const history = await mainHistory(process.cwd());
+            if (!history.includes(process.env.BASE_SHA)) throw new Error("PR base outside canary history");
+          '
   reconcile:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
