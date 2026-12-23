@@ -50,16 +50,14 @@ test("CI dispatch authorization agrees with the release branch and bot policy", 
   const guards = [
     ["Verify trusted Changesets release dispatch", "=="],
     ["Regenerate and authenticate the current release candidate", "=="],
-    ["Check PR release intent", "!="],
+    ["Check dispatched branch release intent", "!="],
   ] as const;
-  const lines = ci.split("\n");
+  const { jobs } = Bun.YAML.parse(ci) as {
+    jobs: { checks: { steps: { name?: string; if?: string }[] } };
+  };
   for (const [step, operator] of guards) {
-    const stepLine = lines.findIndex(
-      (line) => line.trim() === "- name: " + step,
-    );
-    expect(stepLine, step).toBeGreaterThanOrEqual(0);
-    const guard = lines[stepLine + 1]?.trim();
-    expect(guard, step).toStartWith("if: ");
+    const guard = jobs.checks.steps.find(({ name }) => name === step)?.if;
+    expect(guard, step).toBeDefined();
     expect(
       guard?.match(/github\.ref\s*([!=]=)\s*'([^']+)'/u)?.slice(1),
       step,

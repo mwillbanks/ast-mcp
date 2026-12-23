@@ -43,7 +43,7 @@ Never assert exact hash, fingerprint, digest, or checksum values against generat
 
 `bun run tests:timing:check` enforces the unit boundary through aliases, generated child scripts, and transitive fixture imports. It runs within lint and coverage qualification. Fixed dates remain valid. Keep unavoidable process, network, worker termination, and operating-system contracts under `tests/integration/`, with native helpers under `tests/integration/support/`. Unit tests must not import these helpers. Use readiness events instead of polling; clear watchdogs and terminate owned resources. Runner safety timeouts bound failures and must not become behavioral timing assertions.
 
-Platform test shards use longest-first allocation from measured durations in `scripts/testing/test-durations.json`. Assignment is deterministic, covers every discovered test exactly once, and runs each shard serially. Refresh measurements after material suite changes. Run `AST_MCP_SKIP_PACKAGE_SMOKE=1 bun run test --reporter=junit --reporter-outfile=/tmp/ast-mcp-test-results.xml`, then generate proposed weights with `bun scripts/testing/test-durations.ts /tmp/ast-mcp-test-results.xml`. The converter rejects failed, incomplete, or mismatched reports. Review its output before updating the checked-in snapshot. CI retains timing reports for each platform and shard. Keep Linux per-file coverage qualification and all native and packed-consumer platform checks intact.
+Bun balances the optional platform test shards using `scripts/testing/test-durations.json`. The original weights are milliseconds measured on macOS ARM64 with Bun 1.4.4. To refresh them after a material suite change, run `AST_MCP_SKIP_PACKAGE_SMOKE=1 bun run test --timings=scripts/testing/test-durations.json --update-timings`. Review the timing diff only after the complete run passes. Use the same file for every shard and do not update it during a sharded run.
 
 Keep boundary contracts executable. Use explicit phase handshakes or injected clocks for cancellation and deadline tests. Fixed delays before configuration or preflight cannot prove the lock-wait phase. Freeze configuration identity inputs for cached reloads and test ambient environment and caller mutation. Treat filesystem events as hints and compare fingerprints before invalidation. Track directory selection identity separately from configuration content; ordinary child operations must preserve workspace generations and grants. Test Windows and POSIX path spellings on every host, preserve user-owned configuration through install-update-uninstall cycles, and validate remote diagnostic payloads before reusing them. Capture external service state before mutation and validate original dependencies before every recovery command. Run independent recovery despite unrelated file conflicts. Keep optional diagnostics separate from required protocol success. Preserve observed approval outcomes and propagate unrelated failures. Prefer shared parsers and ownership helpers over duplicated conditionals; add regression matrices when a source-pattern lint cannot establish behavior safely.
 
@@ -60,7 +60,7 @@ bun run --cwd website test:browser
 bun pm pack --dry-run
 ```
 
-`hk` is pinned in `mise.toml` and owns hooks and lint/check steps (format, typecheck, tests, Vale prose, fallow, skill checks). Pre-commit and PR checks run on changed files (`bun test --changed=<base>` and `fallow audit --changed-since=<base>` use the same base ref). Main/release runs the full suite.
+`hk` is pinned in `mise.toml` and owns hooks and lint/check steps (format, typecheck, tests, Vale prose, fallow, skill checks). Pre-commit and PR checks run on changed files (`bun test --changed=<base>` and `fallow audit --changed-since=<base>` use the same base ref). Main runs the full suite with coverage. Release jobs reuse those results only for the same commit.
 
 The repository's `bun run format` command runs `bun fmt`; `bun run format:check` runs `bun fmt --check`. Use `bun check --no-script` to invoke Bun's native checker without the repository's aggregate `check` script. Run `bun lint --no-script` for native JavaScript and TypeScript lint checks. The `hk` lint step uses the files selected by the hook, including website sources. The website lint script checks formatting, types, and native lint.
 
@@ -91,10 +91,9 @@ set "TMP=%TEMP%"
 bun --version
 set AST_MCP_SKIP_PACKAGE_SMOKE=1
 bun test --max-concurrency=1 --timeout=30000 tests/config/index.test.ts tests/cli/config.test.ts tests/runtime/git-worktrees.test.ts tests/intelligence/workspace/concurrency.test.ts
-bun scripts/testing/test-shard.ts --shard 0 --shards 3
-bun scripts/testing/test-shard.ts --shard 1 --shards 3
-bun scripts/testing/test-shard.ts --shard 2 --shards 3
-bun test --dots --max-concurrency=1 --timeout=30000
+bun test --max-concurrency=1 --timeout=30000 --shard=1/3 --timings=scripts/testing/test-durations.json
+bun test --max-concurrency=1 --timeout=30000 --shard=2/3 --timings=scripts/testing/test-durations.json
+bun test --max-concurrency=1 --timeout=30000 --shard=3/3 --timings=scripts/testing/test-durations.json
 bun run intelligence:qualify
 bun test tests/integration/mcp.test.ts --test-name-pattern "calls native code intelligence through the server"
 ```
@@ -112,11 +111,9 @@ An SSH service may not inherit Bun's Actions PATH. The recipe resolves Bun from 
 - The commit hook checks staged changeset structure. The push hook and PR CI require a new changeset against the merge base. Only the bot-created release PR can qualify through a trusted exact-head CI dispatch instead.
 - Do not commit generated `dist/`, `website/.output/`, or dependency directories.
 
-## CI runner capacity recovery
+## CI runner capacity
 
-CI acceptance reports the expected and actual gate result, affected matrix jobs, failed steps, runner assignment, and GitHub annotations. Missing diagnostic metadata cannot turn a failed gate into success.
-
-The capacity recovery workflow runs trusted default-branch code after CI completes. It retries failed jobs only when GitHub confirms hosted runner assignment failed and no independent job failed. It permits three retries after the initial attempt; manual attempts also consume this budget. Test failures and ordinary cancellations require investigation. Each recovery decision appears in the recovery workflow summary. The workflow becomes active after it reaches the default branch.
+Use the failed job’s annotations in GitHub Actions to distinguish runner allocation failures from validation failures. For a confirmed allocation failure, use **Re-run failed jobs**. Investigate test failures locally before pushing a fix.
 
 ## Releases
 

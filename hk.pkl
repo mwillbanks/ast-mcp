@@ -125,7 +125,61 @@ local coverageSteps = new Mapping<String, Step> {
   }
 }
 
+// Let hk select affected inputs and pass its base to Bun and Fallow.
+// Merge groups build the combined tree even when only documentation changed.
+local event = read?("env:GITHUB_EVENT_NAME")
+local libraryInputs = List("bin/**", "src/**", "scripts/build/**", "templates/**", "package.json", "bun.lock", "bunfig.toml", "tsconfig.json", "hk.pkl", "mise.toml", ".github/workflows/ci.yml", ".github/workflows/release.yml")
+local libraryBuild = new Step {
+  check = "bun run build"
+}
+local ciAudit = new Step {
+  check = "bun run audit:deps"
+}
+
 hooks {
+  ["ci"] {
+    steps {
+      ...checkSteps
+      when (event == "pull_request") {
+        ["changeset-intent"] = new Step {
+          check = #"bun scripts/release/changesets/intent.ts --range "$HK_FROM_REF" HEAD"#
+        }
+      }
+      ["audit"] = ciAudit
+      ["build"] = (libraryBuild) {
+        when (event != "merge_group") {
+          glob = libraryInputs
+        }
+      }
+    }
+  }
+  ["ci-full"] {
+    steps {
+      ...preCommitBase
+      ...prePush
+      ["audit"] = ciAudit
+      ["coverage"] = new Step {
+        check = "\(bunTestEnv) bun run test:coverage"
+      }
+      // On main the release job builds the versioned library during packing.
+      when (event != "push" || read?("env:GITHUB_REF") != "refs/heads/main") {
+        ["build"] = libraryBuild
+      }
+    }
+  }
+  ["ci-website"] {
+    steps {
+      ["website"] = new Step {
+        glob = List("website/**", "docs/**", ".changeset/**", "scripts/release/**", "hk.pkl", "mise.toml", "package.json", "bun.lock", "bunfig.toml", "tsconfig.json", ".github/workflows/ci.yml", ".github/workflows/docs.yml")
+        check = """
+          bun run --cwd website lint &&
+          bun run --cwd website test &&
+          bun run --cwd website playwright install --with-deps chromium &&
+          bun run --cwd website test:browser
+          """
+      }
+    }
+  }
   ["pre-commit"] {
     fix = true
     stash = "git"

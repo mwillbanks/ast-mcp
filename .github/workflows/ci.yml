@@ -31,48 +31,10 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  dependency-audit:
-    name: Dependency audit
+  checks:
+    name: Library checks
     runs-on: ubuntu-latest
-    timeout-minutes: 10
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ github.event.pull_request.head.sha || inputs.expected_sha || github.sha }}
-          persist-credentials: false
-      - uses: oven-sh/setup-bun@v2
-        id: setup
-        with:
-          bun-version-file: package.json
-      - name: Audit package dependencies
-        run: bun audit
-      - name: Audit website dependencies
-        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
-        working-directory: website
-        run: bun audit
-
-  changes:
-    name: Detect changes
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    permissions:
-      contents: read
-      pull-requests: read
-      actions: read
-    outputs:
-      package: ${{ github.event_name == 'workflow_dispatch' && 'true' || steps.selection.outputs.package }}
-      templates: ${{ github.event_name == 'workflow_dispatch' && 'true' || steps.filter.outputs.templates }}
-      website: ${{ github.event_name == 'workflow_dispatch' && 'true' || github.event_name == 'merge_group' && 'true' || steps.selection.outputs.website == 'true' && 'true' || steps.filter.outputs.website }}
-      full: ${{ steps.selection.outputs.full }}
-      coverage: ${{ steps.selection.outputs.coverage }}
-      selected_tests: ${{ steps.selection.outputs.selected_tests }}
-      platforms: ${{ steps.selection.outputs.platforms }}
-      consumers: ${{ steps.selection.outputs.consumers }}
-      consumer_matrix: ${{ steps.selection.outputs.consumer_matrix }}
-      native: ${{ steps.selection.outputs.native }}
-      native_matrix: ${{ steps.selection.outputs.native_matrix }}
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v7
         with:
@@ -121,9 +83,9 @@ jobs:
               throw new Error("Expected one bot-created release PR at the exact dispatched commit");
             }
       - uses: oven-sh/setup-bun@v2
-        if: github.event_name == 'pull_request' || inputs.expected_sha != ''
         with:
           bun-version-file: package.json
+      - run: bun ci
       - name: Regenerate and authenticate the current release candidate
         if: github.event_name == 'workflow_dispatch' && inputs.expected_sha != '' && github.ref == 'refs/heads/chore/changesets-release'
         env:
@@ -131,256 +93,109 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
           EXPECTED_SHA: ${{ inputs.expected_sha }}
         run: |
-          bun ci --ignore-scripts
           bun scripts/release/stable.ts
-      - name: Check PR release intent
-        if: github.event_name == 'pull_request' || (inputs.expected_sha != '' && github.ref != 'refs/heads/chore/changesets-release')
+      - name: Check dispatched branch release intent
+        if: inputs.expected_sha != '' && github.ref != 'refs/heads/chore/changesets-release'
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha || 'refs/remotes/origin/main' }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha || inputs.expected_sha }}
+          BASE_SHA: refs/remotes/origin/main
+          HEAD_SHA: ${{ inputs.expected_sha }}
         run: |
-          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]] && git merge-base --is-ancestor "$HEAD_SHA" "$BASE_SHA"; then
+          if git merge-base --is-ancestor "$HEAD_SHA" "$BASE_SHA"; then
             exit 0
           fi
-          bun install --frozen-lockfile --ignore-scripts
           bun scripts/release/changesets/intent.ts --range "$BASE_SHA" "$HEAD_SHA"
-      - uses: dorny/paths-filter@v4
-        if: github.event_name == 'push' || github.event_name == 'pull_request'
-        id: filter
-        with:
-          filters: |
-            consumer_contract:
-              - 'tests/integration/package-consumers.test.ts'
-              - 'tests/support/skills-protocol.ts'
-            package:
-              - 'LICENSE'
-              - 'README.md'
-              - 'bin/**'
-              - '.oxfmtrc.json'
-              - 'bun.lock'
-              - 'bunfig.toml'
-              - 'docker/**'
-              - 'fallow.toml'
-              - 'logo.svg'
-              - 'osv-scanner.toml'
-              - 'package.json'
-              - 'scripts/**'
-              - 'src/**'
-              - 'templates/**'
-              - 'tests/**'
-              - 'tsconfig.json'
-              - 'hk.pkl'
-              - 'mise.toml'
-              - '.vale.ini'
-              - '.vale/**'
-              - '.github/workflows/skill-checks.yml'
-              - '.github/workflows/comment-skill-checks.yml'
-              - '.github/workflows/ci.yml'
-              - '.github/workflows/release.yml'
-              - '.github/workflows/canary-reconcile.yml'
-              - '.github/workflows/package-consumers.yml'
-              - '.github/actions/checkout-release-candidate/action.yml'
-            templates:
-              - 'templates/**'
-            website:
-              - '.changeset/**'
-              - 'scripts/release/changesets/**'
-              - 'package.json'
-              - 'bun.lock'
-              - '.github/workflows/ci.yml'
-              - 'website/**'
-              - '.github/workflows/docs.yml'
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version-file: package.json
-      - name: Select affected and previously failing areas
-        id: selection
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          CI_LIBRARY_ONLY: ${{ github.event_name != 'workflow_dispatch' || !inputs.expected_sha || github.ref == 'refs/heads/chore/changesets-release' }}
-          CI_WINDOWS_CONSUMER: ${{ github.event_name == 'pull_request' && steps.filter.outputs.consumer_contract == 'true' }}
-        run: bun scripts/testing/ci-selection.ts
-
-  package-static:
-    name: Package static checks and distribution
-    needs: changes
-    if: ${{ needs.changes.outputs.package == 'true' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ github.event.pull_request.head.sha || inputs.expected_sha || github.sha }}
-          fetch-depth: 0
-          persist-credentials: false
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version-file: package.json
-      - uses: actions/cache/restore@v6
-        id: bun_cache
-        with:
-          path: ~/.bun/install/cache
-          key: bun-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('package.json', 'bun.lock') }}-v1
-      - name: Install package dependencies
-        run: bun ci
-      - uses: actions/cache/save@v6
-        if: steps.bun_cache.outputs.cache-hit != 'true'
-        with:
-          path: ~/.bun/install/cache
-          key: bun-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('package.json', 'bun.lock') }}-v1
-      - uses: actions/cache/restore@v6
-        id: website_bun_cache
-        with:
-          path: ~/.bun/install/cache
-          key: website-bun-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('package.json', 'website/package.json', 'website/bun.lock') }}-v1
-      - name: Install website dependencies for Fallow
-        run: bun ci --cwd website
-      - uses: actions/cache/save@v6
-        if: steps.website_bun_cache.outputs.cache-hit != 'true'
-        with:
-          path: ~/.bun/install/cache
-          key: website-bun-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('package.json', 'website/package.json', 'website/bun.lock') }}-v1
       - uses: jdx/mise-action@v3
-      - name: Static checks without duplicating the test job
+      - run: bun ci --cwd website
+      - name: Run ci
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
         run: |
-          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
-            mise exec -- hk check --from-ref "$BASE_SHA" --skip-step bun-test --github-annotations
+          if [[ -n "$BASE_SHA" ]]; then
+            mise exec -- hk run ci --from-ref "$BASE_SHA"
           else
-            mise exec -- hk check --all --skip-step bun-test --github-annotations
+            mise exec -- hk run ci-full --all
           fi
-      - name: Build library
-        if: needs.changes.outputs.consumers != 'true' && github.event_name != 'push'
-        run: bun run build
       - name: Build one package archive
-        if: needs.changes.outputs.consumers == 'true'
+        if: &diagnostics github.event_name == 'workflow_dispatch' && inputs.expected_sha != '' && github.ref != 'refs/heads/chore/changesets-release'
         shell: bash
         run: |
           mkdir -p "$RUNNER_TEMP/package-artifact"
           bun scripts/build/pack-npm.ts root "$RUNNER_TEMP/package-artifact/ast-mcp.tgz"
           bun -e 'const path = process.env.RUNNER_TEMP + "/package-artifact/ast-mcp.tgz"; await Bun.write(path + ".sha256", new Bun.CryptoHasher("sha256").update(await Bun.file(path).arrayBuffer()).digest("hex") + "\n")'
       - uses: actions/upload-artifact@v7
-        if: needs.changes.outputs.consumers == 'true'
+        if: *diagnostics
         with:
           name: package-candidate
           path: ${{ runner.temp }}/package-artifact/*
           if-no-files-found: error
           retention-days: 7
 
-  package-consumers:
-    name: Packed package consumers
-    needs: [changes, package-static]
-    if: ${{ needs.changes.outputs.consumers == 'true' }}
-    uses: ./.github/workflows/package-consumers.yml
-    with:
-      artifact_name: package-candidate
-      matrix: ${{ needs.changes.outputs.consumer_matrix }}
-      checkout_ref: ${{ github.event.pull_request.head.sha || inputs.expected_sha || github.sha }}
-
-  package-coverage:
-    name: ${{ needs.changes.outputs.coverage == 'true' && 'Package tests and 95% coverage (Linux)' || 'Affected package tests (Linux)' }}
-    needs: changes
-    if: ${{ needs.changes.outputs.package == 'true' }}
+  website:
+    name: Website checks
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ github.event.pull_request.head.sha || inputs.expected_sha || github.sha }}
           fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha || inputs.expected_sha || github.sha }}
           persist-credentials: false
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version-file: package.json
-      - uses: actions/cache/restore@v6
-        id: bun_cache
-        with:
-          path: ~/.bun/install/cache
-          key: bun-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('package.json', 'bun.lock') }}-v1
-      - run: bun ci
-      - uses: actions/cache/save@v6
-        if: steps.bun_cache.outputs.cache-hit != 'true'
-        with:
-          path: ~/.bun/install/cache
-          key: bun-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('package.json', 'bun.lock') }}-v1
-      - name: Warm formatter plugins
-        run: bun run tools:check
-      - name: Test package with 95% coverage
-        if: needs.changes.outputs.coverage == 'true'
+      - run: bun ci --ignore-scripts
+      - uses: jdx/mise-action@v3
+      - run: bun ci --cwd website
+      - name: Run ci-website
         env:
-          AST_MCP_SKIP_PACKAGE_SMOKE: "1"
-        run: bun run test:coverage --reporter=junit --reporter-outfile=${{ runner.temp }}/test-results.xml
-      - name: Test affected package files
-        if: needs.changes.outputs.coverage != 'true'
-        env:
-          AST_MCP_SKIP_PACKAGE_SMOKE: "1"
-          AST_MCP_SELECTED_TESTS: ${{ needs.changes.outputs.selected_tests }}
-          AST_MCP_TEST_REPORT: ${{ runner.temp }}/test-results.xml
-        run: bun scripts/testing/test-shard.ts --selected
-      - name: Retain test duration measurements
-        if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: test-timings-linux
-          path: ${{ runner.temp }}/test-results.xml
-          if-no-files-found: ignore
-          retention-days: 7
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+        run: |
+          if [[ -n "$BASE_SHA" ]]; then
+            mise exec -- hk run ci-website --from-ref "$BASE_SHA"
+          else
+            mise exec -- hk run ci-website --all
+          fi
+
+  package-consumers:
+    if: *diagnostics
+    needs: checks
+    uses: ./.github/workflows/package-consumers.yml
+    with:
+      artifact_name: package-candidate
+      checkout_ref: ${{ inputs.expected_sha }}
 
   package-platform-tests:
-    name: ${{ matrix.selected && format('Affected package tests ({0})', matrix.os) || format('Package tests ({0}, shard {1})', matrix.os, matrix.shard) }}
-    needs: changes
-    if: ${{ needs.changes.outputs.full == 'true' }}
+    if: *diagnostics
+    needs: checks
     strategy:
       fail-fast: false
-      matrix: ${{ fromJSON(needs.changes.outputs.platforms) }}
+      matrix:
+        os: [macos-latest, windows-latest]
+        shard: [1, 2, 3]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v7
         with:
+          fetch-depth: 0
           ref: ${{ github.event.pull_request.head.sha || inputs.expected_sha || github.sha }}
           persist-credentials: false
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version-file: package.json
-      - uses: actions/cache/restore@v6
-        id: bun_cache
-        with:
-          path: ~/.bun/install/cache
-          key: bun-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('package.json', 'bun.lock') }}-v1
       - run: bun ci
-      - uses: actions/cache/save@v6
-        if: steps.bun_cache.outputs.cache-hit != 'true'
-        with:
-          path: ~/.bun/install/cache
-          key: bun-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('package.json', 'bun.lock') }}-v1
       - name: Test package shard
         env:
           AST_MCP_SKIP_PACKAGE_SMOKE: "1"
-          AST_MCP_SELECTED_TESTS: ${{ needs.changes.outputs.selected_tests }}
-          SELECTED: ${{ matrix.selected }}
-          SHARD: ${{ matrix.shard }}
-          SHARDS: ${{ matrix.shards }}
-          AST_MCP_TEST_REPORT: ${{ runner.temp }}/test-results.xml
-        run: |
-          bun -e 'const args = process.env.SELECTED === "true" ? ["--selected"] : ["--shard", process.env.SHARD, "--shards", process.env.SHARDS]; const child = Bun.spawnSync([process.execPath, "scripts/testing/test-shard.ts", ...args], {stdin:"inherit",stdout:"inherit",stderr:"inherit"}); process.exit(child.exitCode ?? 1)'
-      - name: Retain test duration measurements
-        if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: test-timings-${{ matrix.os }}-${{ matrix.shard }}
-          path: ${{ runner.temp }}/test-results.xml
-          if-no-files-found: ignore
-          retention-days: 7
+        run: bun run test --shard=${{ matrix.shard }}/3 --timings=scripts/testing/test-durations.json
 
   package-native:
-    name: Native package qualification (${{ matrix.os }})
-    needs: changes
-    if: ${{ needs.changes.outputs.native == 'true' }}
+    if: *diagnostics
+    needs: checks
     strategy:
       fail-fast: false
-      matrix: ${{ fromJSON(needs.changes.outputs.native_matrix) }}
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     steps:
@@ -417,169 +232,14 @@ jobs:
       - name: Verify native MCP stdio handshake
         run: bun run test tests/integration/mcp.test.ts --test-name-pattern "calls native code intelligence through the server"
 
-  website:
-    name: Website validation
-    needs: changes
-    if: ${{ needs.changes.outputs.website == 'true' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ github.event.pull_request.head.sha || inputs.expected_sha || github.sha }}
-          persist-credentials: false
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version-file: package.json
-      - uses: actions/cache/restore@v6
-        id: bun_cache
-        with:
-          path: ~/.bun/install/cache
-          key: website-bun-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('package.json', 'website/package.json', 'website/bun.lock') }}-v1
-      - name: Install release preview dependencies
-        run: bun ci --ignore-scripts
-      - name: Install website dependencies
-        run: bun ci --cwd website
-      - uses: actions/cache/save@v6
-        if: steps.bun_cache.outputs.cache-hit != 'true'
-        with:
-          path: ~/.bun/install/cache
-          key: website-bun-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('package.json', 'website/package.json', 'website/bun.lock') }}-v1
-      - name: Lint website
-        run: bun run --cwd website lint
-      - name: Test website
-        run: bun run --cwd website test
-      - name: Install Chromium for browser regressions
-        run: bun run --cwd website playwright install --with-deps chromium
-      - name: Validate root and Pages builds and browser behavior
-        run: bun run --cwd website test:browser
-
-  ci-acceptance:
-    outputs:
-      library_checked_sha: ${{ needs.changes.outputs.package == 'true' && needs.changes.outputs.coverage == 'true' && github.sha || '' }}
-    name: ${{ format('{0} CI acceptance [PR {1}; base {2}; website {3}]', needs.changes.outputs.package != 'true' && 'No package' || needs.changes.outputs.full == 'true' && 'Full' || 'Selected', github.event.pull_request.number || 0, github.event.pull_request.base.sha || github.sha, needs.changes.outputs.website == 'true' && 'true' || 'false') }}
-    needs:
-      [
-        changes,
-        package-static,
-        package-coverage,
-        package-platform-tests,
-        package-consumers,
-        package-native,
-        website,
-        dependency-audit,
-      ]
-    if: always()
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      actions: read
-      checks: read
-    steps:
-      - uses: actions/github-script@v9
-        env:
-          RESULTS: ${{ toJSON(needs) }}
-          GITHUB_JOB_NAME: ${{ format('{0} CI acceptance [PR {1}; base {2}; website {3}]', needs.changes.outputs.package != 'true' && 'No package' || needs.changes.outputs.full == 'true' && 'Full' || 'Selected', github.event.pull_request.number || 0, github.event.pull_request.base.sha || github.sha, needs.changes.outputs.website == 'true' && 'true' || 'false') }}
-        with:
-          script: |
-            const results = JSON.parse(process.env.RESULTS);
-            const failures = [];
-            const outputs = results.changes?.outputs ?? {};
-            for (const flag of ["package", "full", "coverage", "website", "consumers", "native"]) {
-              if (outputs[flag] !== "true" && outputs[flag] !== "false") {
-                failures.push(flag + " must be an exact boolean string");
-              }
-            }
-            if (results.changes?.result !== "success") failures.push("changes: expected success; actual " + (results.changes?.result ?? "missing"));
-            if (results["dependency-audit"]?.result !== "success") failures.push("dependency-audit: expected success; actual " + (results["dependency-audit"]?.result ?? "missing"));
-            const packageExpected = outputs.package === "true" ? "success" : "skipped";
-            for (const key of ["package-static", "package-coverage"]) {
-              if (results[key]?.result !== packageExpected) failures.push(key + ": expected " + packageExpected + "; actual " + (results[key]?.result ?? "missing"));
-            }
-            for (const [key, flag] of [["package-platform-tests", "full"], ["package-consumers", "consumers"], ["package-native", "native"], ["website", "website"]]) {
-              const expected = outputs[flag] === "true" ? "success" : "skipped";
-              if (results[key]?.result !== expected) failures.push(key + ": expected " + expected + "; actual " + (results[key]?.result ?? "missing"));
-            }
-            if (outputs.full === "true") {
-              for (const flag of ["package", "coverage", "consumers", "native"]) {
-                if (outputs[flag] !== "true") failures.push("Full qualification requires " + flag);
-              }
-              // These supported sets belong to the reviewed workflow, independently
-              // of the selector's full label and generated matrices.
-              const expectedPlatforms = ["macos-latest", "windows-latest"].flatMap(os =>
-                [0, 1, 2].map(shard => ({ os, shard, shards: 3, selected: false })));
-              const consumerPlatforms = [
-                { os: "macos-15", platform: "darwin", arch: "arm64" },
-                { os: "ubuntu-24.04-arm", platform: "linux", arch: "arm64" },
-                { os: "ubuntu-24.04", platform: "linux", arch: "x64" },
-                { os: "windows-2025", platform: "win32", arch: "x64" },
-              ];
-              const expectedConsumers = consumerPlatforms.flatMap(platform =>
-                ["bun", "npm"].map(installer => ({ platform, installer })));
-              const expectedNative = ["ubuntu-latest", "macos-latest", "windows-latest"].map(os => ({ os }));
-              function canonical(value) {
-                if (Array.isArray(value)) return "[" + value.map(canonical).join(",") + "]";
-                if (value !== null && typeof value === "object")
-                  return "{" + Object.keys(value).sort().map(key => JSON.stringify(key) + ":" + canonical(value[key])).join(",") + "}";
-                return JSON.stringify(value);
-              }
-              for (const [name, expected] of [["platforms", expectedPlatforms], ["consumer_matrix", expectedConsumers], ["native_matrix", expectedNative]]) {
-                try {
-                  const matrix = JSON.parse(outputs[name]);
-                  if (!matrix || Object.keys(matrix).length !== 1 || !Array.isArray(matrix.include) ||
-                      matrix.include.length !== expected.length) throw new Error("Invalid matrix shape");
-                  const actual = matrix.include.map(canonical).sort();
-                  const supported = expected.map(canonical).sort();
-                  if (new Set(actual).size !== actual.length || actual.some((value, index) => value !== supported[index]))
-                    throw new Error("Unsupported matrix entries");
-                } catch {
-                  failures.push(name + " does not match the full supported matrix");
-                }
-              }
-            }
-            if (failures.length) {
-              // Surface the originating matrix job and runner annotations.
-              // Metadata failures must never hide the original qualification failure.
-              try {
-                const jobs = await github.paginate(github.rest.actions.listJobsForWorkflowRunAttempt, {
-                  ...context.repo, run_id: context.runId,
-                  attempt_number: Number(process.env.GITHUB_RUN_ATTEMPT), per_page: 100
-                });
-                for (const job of jobs) {
-                  if (job.name === process.env.GITHUB_JOB_NAME || job.conclusion === "success" || job.conclusion === "skipped") continue;
-                  const steps = (job.steps ?? []).filter(step => step.conclusion && !["success", "skipped"].includes(step.conclusion));
-                  failures.push(job.name + ": status " + job.status + "; conclusion " + (job.conclusion ?? "pending") +
-                    "; runner " + (job.runner_name || "not assigned") + "; " + job.html_url);
-                  for (const step of steps) failures.push("  Step " + step.name + ": " + step.conclusion);
-                  try {
-                    const annotations = await github.paginate(github.rest.checks.listAnnotations, {
-                      ...context.repo, check_run_id: job.id, per_page: 100
-                    });
-                    for (const annotation of annotations) failures.push("  " + annotation.annotation_level + ": " + annotation.message);
-                  } catch (error) {
-                    failures.push("  Runner annotations unavailable: " + error.message);
-                  }
-                }
-              } catch (error) {
-                failures.push("Upstream job diagnostics unavailable: " + error.message);
-              }
-              core.setFailed(failures.join("\n"));
-              await core.summary.addRaw("CI qualification failed.\n\n" + failures.join("\n")).write();
-              return;
-            }
-            await core.summary.addRaw(outputs.package !== "true"
-              ? "Documentation/website scope completed; package qualification was not requested."
-              : outputs.full === "true" ? "Full exact-head qualification completed."
-              : "Library checks completed. Platform matrix not requested.").write();
-
   release:
     name: Release
-    needs: ci-acceptance
-    if: ${{ !cancelled() && github.ref == 'refs/heads/main' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && !inputs.expected_sha && !inputs.stable_sha)) && needs.ci-acceptance.result == 'success' }}
+    needs: [checks, website]
+    if: ${{ !cancelled() && github.ref == 'refs/heads/main' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && !inputs.expected_sha && !inputs.stable_sha)) && needs.checks.result == 'success' && needs.website.result == 'success' }}
     uses: ./.github/workflows/release.yml
     with:
       channel: canary
-      library_checked_sha: ${{ needs.ci-acceptance.outputs.library_checked_sha }}
+      library_checked_sha: ${{ github.sha }}
       source_sha: ${{ inputs.canary_sha || github.sha }}
     permissions:
       actions: read
@@ -654,8 +314,8 @@ jobs:
         run: bun scripts/release/create-release-pr.ts
 
   release-proof:
-    needs: [ci-acceptance, release]
-    if: ${{ !cancelled() && github.ref == 'refs/heads/main' && needs.ci-acceptance.result == 'success' && (needs.release.result == 'success' || (inputs.stable_sha != '' && needs.release.result == 'skipped')) }}
+    needs: [checks, website, release]
+    if: ${{ !cancelled() && github.ref == 'refs/heads/main' && needs.checks.result == 'success' && needs.website.result == 'success' && (needs.release.result == 'success' || (inputs.stable_sha != '' && needs.release.result == 'skipped')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -664,7 +324,6 @@ jobs:
       pull-requests: read
     outputs:
       approved: ${{ steps.proof.outputs.approved }}
-      library_checked_sha: ${{ needs.ci-acceptance.outputs.library_checked_sha }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -705,7 +364,7 @@ jobs:
     uses: ./.github/workflows/release.yml
     with:
       channel: stable
-      library_checked_sha: ${{ needs.release-proof.outputs.library_checked_sha }}
+      library_checked_sha: ${{ github.sha }}
       source_sha: ${{ needs.release-proof.outputs.approved }}
     permissions:
       actions: read
