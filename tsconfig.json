@@ -27,6 +27,8 @@
     "scripts/validation/qualify-intelligence-deps.ts",
     "scripts/validation/source-directory.ts",
     "scripts/validation/check-tool-reference.ts",
+    "scripts/benchmark/benchmark-lean-surface.ts",
+    "scripts/benchmark/lean-gate.ts",
     "scripts/build/**/*.ts",
     "scripts/release/**/*.ts",
     "scripts/testing/test-shard.ts",

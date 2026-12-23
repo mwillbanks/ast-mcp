@@ -279,6 +279,24 @@ describe("Arrow storage boundary", () => {
     );
   });
 
+  test("classifies legacy tags only during initialization and rechecks live metadata", () => {
+    const current = TABLE_SCHEMAS.embeddings;
+    const legacy = new Schema(
+      current.fields.filter(
+        (field) => field.name !== "publication_generation_id",
+      ),
+    );
+    expect(assertCompatibleSchema("embeddings", current, true)).toBe("current");
+    expect(assertCompatibleSchema("embeddings", legacy, true)).toBe("legacy");
+    expect(() => assertCompatibleSchema("embeddings", legacy)).toThrow(
+      "does not match",
+    );
+    legacy.metadata.set("unexpected", "changed");
+    expect(() => assertCompatibleSchema("embeddings", legacy, true)).toThrow(
+      "does not match",
+    );
+  });
+
   test("compares field order, nested nullability, precision, and metadata instead of display strings", () => {
     const expected = TABLE_SCHEMAS.embeddings;
     const changeVector = (child: Field) =>

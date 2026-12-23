@@ -1,7 +1,7 @@
 import { z } from "zod";
 
 import {
-  createIdentity,
+  identityForSchema,
   EvidenceRangeSchema,
   GenerationIdSchema,
   NonEmptyStringSchema,
@@ -372,47 +372,23 @@ export const RevisionMembershipIdentityInputSchema =
     membershipId: true,
   });
 
-export function graphNodeIdentity(
-  input: z.input<typeof GraphNodeIdentityInputSchema>,
-): string {
-  return createIdentity(
-    "graph-node",
-    GraphNodeIdentityInputSchema.parse(input),
-  );
-}
-
-export function graphOccurrenceIdentity(
-  input: z.input<typeof GraphOccurrenceIdentityInputSchema>,
-): string {
-  return createIdentity(
-    "graph-occurrence",
-    GraphOccurrenceIdentityInputSchema.parse(input),
-  );
-}
-
-export function graphEdgeIdentity(
-  input: z.input<typeof GraphEdgeIdentityInputSchema>,
-): string {
-  return createIdentity(
-    "graph-edge",
-    GraphEdgeIdentityInputSchema.parse(input),
-  );
-}
-
-export function graphEvidenceIdentity(
-  input: z.input<typeof GraphEvidenceIdentityInputSchema>,
-): string {
-  return createIdentity(
-    "graph-evidence",
-    GraphEvidenceIdentityInputSchema.parse(input),
-  );
-}
-
-export function revisionMembershipIdentity(
-  input: z.input<typeof RevisionMembershipIdentityInputSchema>,
-): string {
-  return createIdentity(
-    "revision-membership",
-    RevisionMembershipIdentityInputSchema.parse(input),
-  );
-}
+export const graphNodeIdentity = identityForSchema(
+  "graph-node",
+  GraphNodeIdentityInputSchema,
+);
+export const graphOccurrenceIdentity = identityForSchema(
+  "graph-occurrence",
+  GraphOccurrenceIdentityInputSchema,
+);
+export const graphEdgeIdentity = identityForSchema(
+  "graph-edge",
+  GraphEdgeIdentityInputSchema,
+);
+export const graphEvidenceIdentity = identityForSchema(
+  "graph-evidence",
+  GraphEvidenceIdentityInputSchema,
+);
+export const revisionMembershipIdentity = identityForSchema(
+  "revision-membership",
+  RevisionMembershipIdentityInputSchema,
+);

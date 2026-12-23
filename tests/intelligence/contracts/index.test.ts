@@ -812,6 +812,27 @@ describe("contract invariant branches", () => {
     ).toThrow(/endByte|end position/);
   });
 
+  test("keeps canonical identity coordinates independent of insertion order and rejects invalid nested leaves", () => {
+    const input = {
+      kind: "function",
+      properties: [{ name: "x", values: [1, false, null] }],
+    };
+    expect(canonicalIdentityPayload(input)).toBe(
+      '{"kind":"function","properties":[{"name":"x","values":[1,false,null]}]}',
+    );
+    expect(createIdentity("graph-node", input)).toBe(
+      createIdentity("graph-node", {
+        properties: input.properties,
+        kind: input.kind,
+      }),
+    );
+    for (const invalid of [NaN, Infinity, undefined, new Date(0), 1n]) {
+      expect(() =>
+        createIdentity("graph-node", { nested: [invalid] } as never),
+      ).toThrow();
+    }
+  });
+
   test("enforces resolved revision invariants", () => {
     expect(() =>
       ResolvedRevisionSchema.parse({
@@ -1288,6 +1309,26 @@ describe("reviewed contract boundaries", () => {
       confidence: 1,
       evidenceId: graphEvidenceIdentity(evidenceInput),
     };
+    expect(edgeId).toBe(
+      createIdentity("graph-edge", {
+        discriminator: edge.discriminator,
+        kind: edge.kind,
+        sourceNodeId,
+        targetNodeId,
+      }),
+    );
+    expect(occurrence.occurrenceId).toBe(
+      createIdentity("graph-occurrence", occurrenceInput),
+    );
+    expect(evidence.evidenceId).toBe(
+      createIdentity("graph-evidence", evidenceInput),
+    );
+    expect(() =>
+      graphEvidenceIdentity({
+        ...evidenceInput,
+        range: { ...range, startByte: NaN },
+      }),
+    ).toThrow();
     const relationship = {
       edge,
       evidence: [evidence],
@@ -1395,6 +1436,13 @@ describe("reviewed contract boundaries", () => {
       nodeId: graphNodeIdentity(nodeInput),
       properties: [],
     };
+    expect(node.nodeId).toBe(
+      "graph-node:v1:932f032c5379b2a90756327461b4012229507e0990d63afc7e53cd6a22ca0e85",
+    );
+    expect(node.nodeId).toBe(createIdentity("graph-node", nodeInput));
+    expect(graphNodeIdentity({ ...nodeInput, canonicalName: " pkg.fn " })).toBe(
+      node.nodeId,
+    );
     expect(GraphNodeSchema.parse(node).nodeId).toBe(node.nodeId);
     expect(() =>
       GraphNodeSchema.parse({
@@ -1440,6 +1488,9 @@ describe("reviewed contract boundaries", () => {
       ...membershipInput,
       membershipId: revisionMembershipIdentity(membershipInput),
     };
+    expect(membership.membershipId).toBe(
+      createIdentity("revision-membership", membershipInput),
+    );
     expect(RevisionMembershipSchema.parse(membership).membershipId).toBe(
       membership.membershipId,
     );

@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import path from "node:path";
 
 import { z } from "zod";
@@ -125,16 +124,18 @@ export type IdentityValue =
   | { readonly [key: string]: IdentityValue };
 
 export const IdentityValueSchema: z.ZodType<IdentityValue> = z.lazy(() =>
+  // Stable coordinates are predominantly records of strings. Match those
+  // first so every graph identity avoids speculative failed scalar parses.
   z.union([
+    z.string(),
+    z.record(z.string(), IdentityValueSchema),
     z.null(),
     z.boolean(),
     z.custom<number>(
       (value) => typeof value === "number" && Number.isFinite(value),
       "Identity numbers must be finite",
     ),
-    z.string(),
     z.array(IdentityValueSchema),
-    z.record(z.string(), IdentityValueSchema),
   ]),
 );
 
@@ -183,8 +184,28 @@ export function createIdentity(
   value: IdentityValue,
 ): Identity {
   const parsed = CreateIdentityInputSchema.parse({ namespace, value });
-  const digest = createHash("sha256")
-    .update(canonicalValue(parsed.value))
-    .digest("hex");
-  return IdentitySchema.parse(`${parsed.namespace}:v1:${digest}`);
+  return digestIdentity(parsed.namespace, parsed.value);
+}
+
+function digestIdentity(
+  namespace: string,
+  coordinates: IdentityValue,
+): Identity {
+  const digest = Bun.CryptoHasher.hash(
+    "sha256",
+    canonicalValue(coordinates),
+    "hex",
+  );
+  return IdentitySchema.parse(`${namespace}:v1:${digest}`);
+}
+
+// Strict coordinate schemas already validate every leaf, including nested
+// ranges. Do not run the generic recursive JSON union over the same tree.
+export function identityForSchema<S extends z.ZodType<IdentityValue>>(
+  namespace: string,
+  schema: S,
+) {
+  const prefix = IdentityNamespaceSchema.parse(namespace);
+  return (input: z.input<S>): Identity =>
+    digestIdentity(prefix, schema.parse(input));
 }

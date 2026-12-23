@@ -1313,6 +1313,29 @@ describe("release workflow contracts", () => {
       step.run?.includes("hk run coverage --all"),
     );
     expect(coverage).toBeGreaterThan(0);
+    const gate = producer[coverage]!.run!;
+    expect(gate).toContain(
+      'if [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]; then',
+    );
+    expect(gate).toContain("set -euo pipefail");
+    expect(gate).toContain("hk run coverage --all --github-annotations\n");
+    const historical = gate.split("else")[1]!;
+    let position = -1;
+    for (const command of [
+      "hk run coverage --all --github-annotations --skip-step coverage",
+      "bun run test:coverage",
+      'git archive "$GITHUB_SHA" scripts/benchmark/ | tar -x -C "$controller"',
+      'ln -s "$GITHUB_WORKSPACE/src" "$controller/src"',
+      'ln -s "$GITHUB_WORKSPACE/node_modules" "$controller/node_modules"',
+      'bun "$controller/scripts/benchmark/benchmark-lean-surface.ts"',
+    ]) {
+      const next = historical.indexOf(command);
+      expect(next).toBeGreaterThan(position);
+      position = next;
+    }
+    expect(coverage).toBeLessThan(
+      producer.findIndex((step) => step.run?.includes("context.ts apply")),
+    );
     expect(coverage).toBeLessThan(
       producer.findIndex((step) => step.run?.includes("pack-npm.ts root")),
     );

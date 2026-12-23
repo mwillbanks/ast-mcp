@@ -2,9 +2,8 @@ import { createHash, randomUUID } from "node:crypto";
 import { stat } from "node:fs/promises";
 import path from "node:path";
 
-import type { Connection, SchemaLike, Table } from "@lancedb/lancedb";
+import type { Connection, Table } from "@lancedb/lancedb";
 import * as lancedb from "@lancedb/lancedb";
-import { Schema } from "apache-arrow";
 
 import { acquireTransactionLock } from "../../runtime/transaction-lock.ts";
 import * as artifactContracts from "../contracts/artifacts.ts";
@@ -29,7 +28,7 @@ import {
   type StorageDomain,
   StorageDomainSchema,
 } from "../contracts/storage.ts";
-import { arrowSchemaSignature, toLanceSchema } from "./arrow.ts";
+import { toLanceSchema } from "./arrow.ts";
 import {
   type CoordinatorLease,
   type CoordinatorOptions,
@@ -342,27 +341,6 @@ async function latestPublishedGeneration(
   });
 }
 
-function isLegacyPublicationTagSchema(
-  tableName: LanceTableName,
-  actual: SchemaLike,
-): boolean {
-  if (
-    !COMPLETE_GENERATION_TABLES.includes(
-      tableName as PublicationGenerationTable,
-    )
-  ) {
-    return false;
-  }
-  const expected = TABLE_SCHEMAS[tableName];
-  const legacy = new Schema(
-    expected.fields.filter(
-      (field) => field.name !== "publication_generation_id",
-    ),
-    expected.metadata,
-  );
-  return arrowSchemaSignature(actual) === arrowSchemaSignature(legacy);
-}
-
 export class ReaderPinExpiredError extends StorageError {
   constructor(
     readonly pinId: string,
@@ -377,6 +355,10 @@ export class ReaderPinExpiredError extends StorageError {
 }
 
 export class PinnedGenerationReader {
+  private readonly membershipPredicates = new Map<
+    PublicationGenerationTable,
+    string | null
+  >();
   private closed = false;
   private expired = false;
 
@@ -408,6 +390,7 @@ export class PinnedGenerationReader {
   private async closeResources(): Promise<void> {
     if (this.closed) return;
     this.closed = true;
+    this.membershipPredicates.clear();
     for (const table of this.tables.values()) table.close();
     await this.store.releaseReaderPin(this.pin.pinId);
   }
@@ -448,6 +431,36 @@ export class PinnedGenerationReader {
     }
   }
 
+  private async membershipPredicate(
+    tableName: PublicationGenerationTable,
+    timeoutMs?: number,
+  ): Promise<string | null> {
+    const cached = this.membershipPredicates.get(tableName);
+    if (cached !== undefined) return cached;
+    const links = this.tables.get("generation_artifacts");
+    if (!links) {
+      throw new StorageError(
+        "mixed_generation",
+        "Generation artifact manifest is unavailable",
+        false,
+        { generationId: this.pin.generationId },
+      );
+    }
+    const linkedRows = await links
+      .query()
+      .select(["artifact_id"])
+      .where(
+        `generation_id = ${sqlString(this.pin.generationId)} AND table_name = ${sqlString(tableName)}`,
+      )
+      .toArray({ timeoutMs });
+    const ids = linkedRows.map((row) => sqlString(String(row.artifact_id)));
+    const membership = ids.length
+      ? `${TABLE_PRIMARY_KEYS[tableName]} IN (${ids.join(",")})`
+      : null;
+    if (!this.closed) this.membershipPredicates.set(tableName, membership);
+    return membership;
+  }
+
   async rows(
     tableName: (typeof COMPLETE_GENERATION_TABLES)[number],
     predicate?: string,
@@ -456,25 +469,10 @@ export class PinnedGenerationReader {
     const table = await this.checkedTable(tableName);
     let effectivePredicate = predicate;
     if (this.pin.publicationProtocol === "reservation-v2") {
-      const links = this.tables.get("generation_artifacts");
-      if (!links) {
-        throw new StorageError(
-          "mixed_generation",
-          "Generation artifact manifest is unavailable",
-          false,
-          { generationId: this.pin.generationId },
-        );
-      }
-      const linkedRows = await links
-        .query()
-        .where(
-          `generation_id = ${sqlString(this.pin.generationId)} AND table_name = ${sqlString(tableName)}`,
-        )
-        .toArray({ timeoutMs: options.timeoutMs });
-      const primaryKey = TABLE_PRIMARY_KEYS[tableName];
-      const membership = linkedRows
-        .map((row) => `${primaryKey} = ${sqlString(String(row.artifact_id))}`)
-        .join(" OR ");
+      const membership = await this.membershipPredicate(
+        tableName,
+        options.timeoutMs,
+      );
       if (!membership) return [];
       effectivePredicate = predicate
         ? `(${predicate}) AND (${membership})`
@@ -747,10 +745,10 @@ export class LanceIntelligenceStore {
       }
       return withStrongReadTable(this.connection, name, async (table) => {
         const schema = await table.schema();
-        if (allowInitialization && isLegacyPublicationTagSchema(name, schema))
-          return false;
-        assertCompatibleSchema(name, schema);
-        return true;
+        return (
+          assertCompatibleSchema(name, schema, allowInitialization) ===
+          "current"
+        );
       });
     };
     if (!allowInitialization) {
@@ -830,11 +828,8 @@ export class LanceIntelligenceStore {
           const table = await latestTable(this.connection, tableName);
           try {
             const actual = await table.schema();
-            if (isLegacyPublicationTagSchema(tableName, actual)) {
+            if (assertCompatibleSchema(tableName, actual, true) === "legacy")
               legacyTables.push(tableName as PublicationGenerationTable);
-            } else {
-              assertCompatibleSchema(tableName, actual);
-            }
           } finally {
             table.close();
           }

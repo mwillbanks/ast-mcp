@@ -50,8 +50,14 @@ export const GraphSnapshotSchema = z
     );
     const edges = new Set(snapshot.edges.map((edge) => edge.edgeId));
     const evidence = new Set(snapshot.evidence.map((item) => item.evidenceId));
-    const duplicate = <T>(values: readonly T[]) =>
-      values.find((value, index) => values.indexOf(value) !== index);
+    const duplicate = <T>(values: readonly T[]) => {
+      const seen = new Set<T>();
+      for (const value of values) {
+        if (seen.has(value)) return value;
+        seen.add(value);
+      }
+      return undefined;
+    };
     const duplicateIds = [
       duplicate(snapshot.nodes.map((item) => item.nodeId)),
       duplicate(snapshot.occurrences.map((item) => item.occurrenceId)),
