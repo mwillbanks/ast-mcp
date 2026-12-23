@@ -1,0 +1,31 @@
+tests/tooling/release-workflows.test.ts
+  s_023905bd97e354::t_57b6bda489cb9d 204-214,811
+docs/ci.md
+  s_023905bd97e354::t_57b6bda489cb9d 33
+scripts/release/npm-publication.ts
+  s_023905bd97e354::t_57b6bda489cb9d 224-241,243-245,248-249
+.github/workflows/standalone.yml
+  s_023905bd97e354::t_57b6bda489cb9d 196,200,209,225,235,238
+tests/tooling/npm-publication.test.ts
+  s_023905bd97e354::t_57b6bda489cb9d 178-200,453,455,465,471
+.changeset/yummy-keys-occur.md
+  s_023905bd97e354::t_d3e5dbcf7ed346 1-3
+.github/workflows/release.yml
+  s_023905bd97e354::t_d3e5dbcf7ed346 392
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "1881eeb205a184dfb6b85d2987768e4b500c6198",
+  "prompts": {},
+  "sessions": {
+    "s_023905bd97e354": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a29e5f-2d86-72c2-8389-3ac63a4347d0",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Mike Willbanks <me@mike.engineer>"
+    }
+  }
+}
