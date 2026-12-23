@@ -1,0 +1,58 @@
+tests/tooling/release-workflows.test.ts
+  s_023905bd97e354::t_f73221b6361353 77,702-704,1001-1002,1132-1139,1159,1263-1271,1311-1321,1336-1338
+  s_023905bd97e354::t_7b9375172f208d 76,109,122,650,656,1055-1057,1131,1165,1310,1339-1341
+.github/workflows/ci.yml
+  s_023905bd97e354::t_a27f2b6cd7d03f 67
+  s_023905bd97e354::t_7b9375172f208d 6-7,148,152-154,200-201,243-255,257,264,333,458-459,496,499,573,582,667,708
+tests/support/skills-protocol.ts
+  s_023905bd97e354::t_60cf8f6b5cd915 89-111,181-184,205-207
+tests/tooling/npm-archive.test.ts
+  s_023905bd97e354::t_6ecf086f6a3f3f 66-97
+  s_023905bd97e354::t_6270ee5cad6157 4,61-65,98
+.github/workflows/release.yml
+  s_023905bd97e354::t_7b9375172f208d 9-11,88,156,162-166,200,217,261-263,276
+scripts/testing/ci-selection.ts
+  s_023905bd97e354::t_7b9375172f208d 661-672
+  s_023905bd97e354::t_d9b43400bc54d8 673-676,681-685
+tests/integration/package-consumers.test.ts
+  s_023905bd97e354::t_60cf8f6b5cd915 34,107-109,343-346,349
+  s_023905bd97e354::t_460923b235e5f9 352-355
+scripts/release/candidate-policy.ts
+  s_023905bd97e354::t_6ecf086f6a3f3f 81-84,272,275,277,281-282,285-292,295-313,334,341-349,354-355,380-383,396-397,400,403-406,408,669
+  s_023905bd97e354::t_36cb7188c5cca2 327,331
+tests/tooling/ci-selection.test.ts
+  s_023905bd97e354::t_7b9375172f208d 808-812,842
+  s_023905bd97e354::t_3209935beb516a 813-841,843
+docs/ci.md
+  s_023905bd97e354::t_7b9375172f208d 4-8,10-13,28-30
+scripts/build/qualify-standalone.ts
+  s_023905bd97e354::t_6ecf086f6a3f3f 138-140,146-152,184-196
+  s_023905bd97e354::t_85184c1793b3e6 9,12,23-31,92-95,104,197-198
+tests/tooling/release-candidate.test.ts
+  s_023905bd97e354::t_6ecf086f6a3f3f 130-131,153-154,208-225,227-229,358-359,445,453,460,489,497,501-502,504-531,546-548,559-561,573,600,603,605,609-611,616,619,623-625,643-655,669
+  s_023905bd97e354::t_36cb7188c5cca2 599,626-642
+scripts/release/release-candidate.ts
+  s_023905bd97e354::t_6ecf086f6a3f3f 1-3,12-20
+.github/workflows/standalone.yml
+  s_023905bd97e354::t_dba7f68dcda0cc 103,139,197,200-201,209,211,213,216,221,234
+scripts/build/qualify-npm.ts
+  s_023905bd97e354::t_d3a2b017568cd1 354
+scripts/build/standalone-plan.ts
+  s_023905bd97e354::t_70c5699965531b 1-40
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "2fd18f481f24bf3b6b31ece9aaf5021f298e81e0",
+  "prompts": {},
+  "sessions": {
+    "s_023905bd97e354": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a29e5f-2d86-72c2-8389-3ac63a4347d0",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Mike Willbanks <me@mike.engineer>"
+    }
+  }
+}
