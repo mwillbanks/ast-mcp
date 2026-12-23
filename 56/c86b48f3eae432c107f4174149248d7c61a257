@@ -1,0 +1,74 @@
+tests/intelligence/storage/pinned-membership.test.ts
+  s_023905bd97e354::t_c1050c5f638acf 21-22,56
+  s_023905bd97e354::t_a935afb2747e3d 1-20,23-55,57-145
+scripts/benchmark/benchmark-lean-surface.ts
+  s_023905bd97e354::t_3cf07bf319680b 190-200,238-241,320-321,337,385-386,392
+  s_023905bd97e354::t_b1b5095da88739 418-420,423,429,443-447,457-466,472,479-480,486-487,489,511
+  s_023905bd97e354::t_f868a2a9069295 491-497
+  s_023905bd97e354::t_ee0ed21b212f45 201-203,209-213,218-222,227,236-237,242-244,248-260,270,295-296,301,304,313-314,323,338-339,364,368-372,387,400-401,403
+  s_023905bd97e354::t_964a5a302e983c 1-9,22,204-208,214-217,223-226,228-235,245-247,271-288,315-319,322,365-367,373-374,376,397-399,430-437,448-456,467-471,473-474,478,481-485,490,499,501,503-505,507
+  s_023905bd97e354::t_5263ce4b9e4159 23-28,441-442,475-477
+.changeset/young-lizards-unite.md
+  s_023905bd97e354::t_964a5a302e983c 1,3
+  s_023905bd97e354::t_56dd0b4cce2f99 2,4-5
+src/intelligence/graph/repository.ts
+  s_023905bd97e354::t_e773c198f8d9c0 107-108,118,127,139,149,159,169,181,195,239,249,259,269,281,295
+  s_023905bd97e354::t_c9caf592fc73d9 43,47
+src/intelligence/graph/types.ts
+  s_023905bd97e354::t_e773c198f8d9c0 53-60
+src/intelligence/contracts/graph.ts
+  s_023905bd97e354::t_c9caf592fc73d9 4,375-394
+docs/ci.md
+  s_023905bd97e354::t_964a5a302e983c 94-106
+scripts/benchmark/lean-gate.ts
+  s_023905bd97e354::t_9bebe830442122 50
+  s_023905bd97e354::t_e34d10af54f8bb 17-27,29,31,33-49,51-76
+  s_023905bd97e354::t_f868a2a9069295 32
+  s_023905bd97e354::t_3cf07bf319680b 28,30
+  s_023905bd97e354::t_e19db904ba0915 1-16
+tests/tooling/release-workflows.test.ts
+  s_023905bd97e354::t_964a5a302e983c 1316-1338
+src/intelligence/contracts/common.ts
+  s_023905bd97e354::t_c9caf592fc73d9 187-210
+  s_023905bd97e354::t_e773c198f8d9c0 127-128,130-131
+tests/intelligence/contracts/index.test.ts
+  s_023905bd97e354::t_c9caf592fc73d9 1312-1331,1439-1445,1491-1493
+  s_023905bd97e354::t_e773c198f8d9c0 815-835
+src/intelligence/storage/schemas.ts
+  s_023905bd97e354::t_0495e96dd9e8eb 336-355,359-360,362-364,373
+src/intelligence/storage/store.ts
+  s_023905bd97e354::t_0495e96dd9e8eb 5,31,748-751,831
+  s_023905bd97e354::t_e7a43cd6ce313a 393,434-448,451-456,460-463
+  s_023905bd97e354::t_a935afb2747e3d 358-361,449-450,457-459,472-475
+tests/integration/lean-surface.test.ts
+  s_023905bd97e354::t_361853c977c83c 12,25-26,30-31,34-46
+  s_023905bd97e354::t_6ac0132befb145 2,16,21,27,29,47-68,70-78,90-107
+  s_023905bd97e354::t_3cf07bf319680b 80-83,85-89
+  s_023905bd97e354::t_27dec40e3dbe76 6,11,13,32-33
+  s_023905bd97e354::t_7a95c0e14585de 10,14
+.github/workflows/release.yml
+  s_023905bd97e354::t_964a5a302e983c 158-172
+tsconfig.json
+  s_023905bd97e354::t_964a5a302e983c 30-31
+tests/intelligence/storage/arrow.test.ts
+  s_023905bd97e354::t_0495e96dd9e8eb 282-299
+tests/tooling/lean-gate.test.ts
+  s_023905bd97e354::t_3cf07bf319680b 61-62
+  s_023905bd97e354::t_e34d10af54f8bb 1-60,63-89
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "56c86b48f3eae432c107f4174149248d7c61a257",
+  "prompts": {},
+  "sessions": {
+    "s_023905bd97e354": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a29e5f-2d86-72c2-8389-3ac63a4347d0",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Mike Willbanks <me@mike.engineer>"
+    }
+  }
+}
