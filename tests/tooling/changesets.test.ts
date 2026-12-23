@@ -248,6 +248,8 @@ test("parse only a root Details marker and preserve code and tables", () => {
 });
 test("preview, stable page, attributed changelog and GitHub notes preserve distinct representations", async () => {
   const root = await fixture({
+    first: bump("patch").replace("Improve handling of #42.", "Zulu fix."),
+    last: bump("patch").replace("Improve handling of #42.", "Alpha fix."),
     small:
       bump("patch").replace(
         "Improve handling of #42.",
@@ -278,6 +280,10 @@ test("preview, stable page, attributed changelog and GitHub notes preserve disti
   const page = await readFile(join(releases, "1.2.4.mdx"), "utf8");
   const log = await readFile(join(root, "CHANGELOG.md"), "utf8");
   expect(log).toContain("## 1.2.4");
+  for (const output of [page, log])
+    expect(output).toMatch(
+      /Alpha fix\.[\s\S]*Improve handling[\s\S]*Zulu fix\./u,
+    );
   expect(log).not.toContain("flowchart");
   expect(log).toEndWith(history.slice(12));
   for (const output of [log, page, renderReleaseNotes(page, "1.2.4")])

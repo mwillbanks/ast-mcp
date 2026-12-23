@@ -121,7 +121,17 @@ export async function prepareVersion(
     throw new Error("Changesets version mismatch");
   const overview = generated
     .slice(start + heading.length, end === -1 ? undefined : end)
-    .trim();
+    .trim()
+    // Changesets preserves filesystem order. Sort complete entries only within
+    // each bump group so independent checkouts produce the same Git tree.
+    .split("\n### ")
+    .map((group) => {
+      const [title, ...entries] = group.split(/\n+- /u);
+      return [title, ...entries.map((entry) => entry.trimEnd()).sort()].join(
+        "\n\n- ",
+      );
+    })
+    .join("\n\n### ");
   const content = page(version, overview, notes);
   renderReleaseNotes(content, version);
   const entry = stampReleasePlaceholder(heading + "\n" + overview, version);

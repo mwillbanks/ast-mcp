@@ -435,6 +435,8 @@ test("resumes only missing immutable archives at every publication boundary", as
   for (const channel of [stable, canary]) {
     for (let boundary = 1; boundary <= 7; boundary++) {
       const fixture = await releaseFixture(channel.version);
+      const missing = fixture.archives[boundary - 1]!;
+      const root = fixture.archives.at(-1)!;
       let interrupted = true;
       const run = () =>
         publish(
@@ -450,11 +452,9 @@ test("resumes only missing immutable archives at every publication boundary", as
                   })
                 : fixture.io.fetch(url),
             publish: async (command) => {
-              const position = fixture.commands.length + 1;
-              const code = await fixture.io.publish(command);
-              if (interrupted && position === boundary)
+              if (interrupted && command[2] === missing.file)
                 throw new Error("interrupted");
-              return code;
+              return fixture.io.publish(command);
             },
           },
           channel,
@@ -462,11 +462,16 @@ test("resumes only missing immutable archives at every publication boundary", as
           interrupted ? "rolling" : "historical",
         );
       await expect(run()).rejects.toThrow("interrupted");
+      expect(fixture.visible.has(missing.name)).toBe(false);
+      expect(fixture.visible.has(root.name)).toBe(false);
       const submitted = fixture.commands.length;
       interrupted = false;
       await run();
-      expect(fixture.commands.map((command) => command[2])).toEqual(
-        fixture.archives.map((archive) => archive.file),
+      expect(
+        fixture.commands.slice(submitted).map((command) => command[2]),
+      ).toEqual([...new Set([missing.file, root.file])]);
+      expect(fixture.commands.map((command) => command[2]).sort()).toEqual(
+        fixture.archives.map((archive) => archive.file).sort(),
       );
       for (const command of fixture.commands.slice(submitted))
         expect(command).toContain(
