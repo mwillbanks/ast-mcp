@@ -4,7 +4,8 @@ const releaseTag = /^ast-mcp-v(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)$/;
 const clients = [1, 4, 16] as const;
 const layouts = ["same", "mixed"] as const;
 const workloads = ["read", "write", "indexed"] as const;
-const schema = "ast-mcp.release-benchmarks.v1";
+const legacySchema = "ast-mcp.release-benchmarks.v1";
+const schema = "ast-mcp.release-benchmarks.v2";
 const settings = { rounds: 5, samples: 2, clients, layouts, workloads };
 
 const metricDefinitions = {
@@ -47,9 +48,10 @@ type Comparison = {
   change: number | null;
   changePercent: number | null;
   regression: boolean;
+  regressedRounds?: number;
 };
 export type ReleaseBenchmarkReport = {
-  schema: typeof schema;
+  schema: typeof schema | typeof legacySchema;
   release: ReleaseIdentity;
   previousRelease: ReleaseIdentity | null;
   runner: Runner;
@@ -239,6 +241,7 @@ export function compareMetric(
 function comparisons(
   observations: Observation[],
   paired: boolean,
+  format: ReleaseBenchmarkReport["schema"],
 ): Comparison[] {
   const result: Comparison[] = [];
   for (const count of clients)
@@ -250,19 +253,34 @@ function comparisons(
             cell.layout === layout &&
             cell.workload === workload,
         );
+        // validateCells guarantees exactly one observation per variant and round.
+        const byRound = (variant: Observation["variant"]) =>
+          cells
+            .filter((cell) => cell.variant === variant)
+            .sort((a, b) => a.round - b.round);
+        const candidates = byRound("candidate");
+        const controls = byRound("baseline");
         for (const metric of Object.keys(metricDefinitions) as Metric[]) {
-          const current = median(
-            cells
-              .filter((cell) => cell.variant === "candidate")
-              .map((cell) => cell[metric]),
-          );
+          const current = median(candidates.map((cell) => cell[metric]));
           const previous = paired
-            ? median(
-                cells
-                  .filter((cell) => cell.variant === "baseline")
-                  .map((cell) => cell[metric]),
-              )
+            ? median(controls.map((cell) => cell[metric]))
             : null;
+          const summary =
+            previous === null
+              ? { change: null, changePercent: null, regression: false }
+              : compareMetric(metric, previous, current);
+          // Published v1 evidence used independent medians. Never reinterpret it.
+          const regressedRounds =
+            paired && format === schema
+              ? controls.filter(
+                  (control, index) =>
+                    compareMetric(
+                      metric,
+                      control[metric],
+                      candidates[index]![metric],
+                    ).regression,
+                ).length
+              : undefined;
           result.push({
             clients: count,
             layout,
@@ -270,9 +288,13 @@ function comparisons(
             metric,
             current,
             previous,
-            ...(previous === null
-              ? { change: null, changePercent: null, regression: false }
-              : compareMetric(metric, previous, current)),
+            ...summary,
+            ...(regressedRounds === undefined
+              ? {}
+              : {
+                  regressedRounds,
+                  regression: regressedRounds > settings.rounds / 2,
+                }),
           });
         }
       }
@@ -417,7 +439,7 @@ export function collectReleaseBenchmarks(
     });
   });
   validateCells(observations, previous !== null);
-  const values = comparisons(observations, previous !== null);
+  const values = comparisons(observations, previous !== null, schema);
   return {
     schema,
     release: current,
@@ -438,7 +460,7 @@ export function verifyReleaseBenchmarks(
   const release = identity(input.release, true);
   const target = identity(expected, true);
   if (
-    input.schema !== schema ||
+    (input.schema !== schema && input.schema !== legacySchema) ||
     release.tag !== target.tag ||
     release.sha !== target.sha
   )
@@ -460,7 +482,7 @@ export function verifyReleaseBenchmarks(
     throw new Error("Missing report observations");
   const observations = input.observations.map(observation);
   validateCells(observations, previous !== null);
-  const values = comparisons(observations, previous !== null);
+  const values = comparisons(observations, previous !== null, input.schema);
   if (
     !Array.isArray(input.comparisons) ||
     input.comparisons.length !== values.length ||
@@ -480,7 +502,7 @@ export function verifyReleaseBenchmarks(
   if (input.passed !== true || values.some((entry) => entry.regression))
     throw new Error("Release benchmark regression");
   return {
-    schema,
+    schema: input.schema,
     release,
     previousRelease: previous,
     runner: runner(input.runner),
@@ -597,7 +619,10 @@ export function renderBenchmarkSection(report: ReleaseBenchmarkReport): string {
     );
   }
   lines.push(
-    "The release gate rejects regressions above 15% and the absolute floor. Floors are 25 ms for connection and workflow p95, 16 MiB for RSS, and 1 workflow/s for throughput.",
+    (input.schema === schema
+      ? "The release gate compares matching rounds and rejects a metric when at least three of five pairs exceed both 15% and the absolute floor."
+      : "The release gate rejects regressions above 15% and the absolute floor.") +
+      " Floors are 25 ms for connection and workflow p95, 16 MiB for RSS, and 1 workflow/s for throughput.",
     "",
     "Candidate commit " +
       input.release.sha +
@@ -667,7 +692,10 @@ export async function releaseBenchmarksCommand(
                     metricDefinitions[entry.metric].label,
                   ].join(" ") +
                   " " +
-                  display(entry),
+                  display(entry) +
+                  " — " +
+                  entry.regressedRounds +
+                  " of 5 paired rounds regressed",
               )
               .join("\n") +
             "\n",

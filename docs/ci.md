@@ -20,7 +20,7 @@ Publication waits for all required checks. The trusted main harness verifies arc
 
 The first hosted run creates the baseline. Later jobs rerun the preceding stable release on the same runner. Five interleaved rounds measure two samples per client for read, guarded-write, and indexed workflows. Each round uses one, four, and sixteen clients across shared and mixed checkouts.
 
-A regression must exceed both 15% and the absolute floor for its metric. The floors are 25 ms for connection or workflow p95, 16 MiB for peak summed process-tree RSS, and one workflow per second for throughput. Invalid measurements or retained processes also block publication. The Actions summary records failed comparisons. Each published release stores its report in `release-benchmarks.json`, which supplies the tables and charts for both release pages.
+Tables show medians. The gate compares each candidate sample with its control from the same round. At least three of five paired rounds must exceed both 15% and the absolute floor for the same metric to fail. The floors are 25 ms for connection or workflow p95, 16 MiB for peak summed process-tree RSS, and one workflow per second for throughput. Invalid measurements or retained processes also block publication. The Actions summary records failed comparisons. Each published release stores its report in `release-benchmarks.json`, which supplies the tables and charts for both release pages.
 
 ## Release operations
 
