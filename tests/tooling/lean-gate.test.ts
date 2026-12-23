@@ -29,6 +29,26 @@ test("one spike passes at the exact same-runner median and payload limits", () =
   expect(() => qualifyLean(row(1), reference, candidate)).not.toThrow();
 });
 
+test("load drift does not compare unrelated patch samples", () => {
+  const reference = [523.445, 285.149, 155.09, 86.504, 88.164].map(row);
+  const candidate = [469.976, 445.481, 244.479, 332.861, 93.705].map(row);
+  expect(() => qualifyLean(row(1), reference, candidate)).not.toThrow();
+});
+
+test("matching rounds exposes regressions hidden by equal independent medians", () => {
+  const reference = [1, 2, 10, 20, 100].map(row);
+  const candidate = [10, 20, 100, 1, 2].map(row);
+  expect(() => qualifyLean(row(1), reference, candidate)).toThrow(
+    "paired 2x budget",
+  );
+});
+
+test("the exact paired limit passes with two outliers", () => {
+  const reference = [1, 2, 3, 4, 5].map(row);
+  const candidate = [2, 4, 6, 99, 99].map(row);
+  expect(() => qualifyLean(row(1), reference, candidate)).not.toThrow();
+});
+
 test("three slow samples fail without rounding or using static baseline timing", () => {
   const candidate = rounds();
   for (const index of [0, 1, 4]) candidate[index][task].wallMs = 20.001;
