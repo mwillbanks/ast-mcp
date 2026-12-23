@@ -184,6 +184,12 @@ export const IndexStatusInputSchema = IndexReadInputSchema.extend({
   timeoutMs: z.number().int().positive().max(120_000).optional(),
 }).strict();
 
+// Internal callers can request only the generation and freshness. Public
+// status schemas remain strict and always return counts and coverage.
+type IndexStatusRequest = z.infer<typeof IndexStatusInputSchema> & {
+  summaryOnly?: boolean;
+};
+
 export const RetrieveInputSchema = IndexReadInputSchema.extend({
   budget: RetrievalBudgetSchema.optional(),
   deniedPaths: z.array(z.string().min(1).max(4_096)).default([]),
@@ -266,7 +272,7 @@ export interface IntelligenceToolService {
   ): Promise<unknown>;
   indexStatus(
     workspace: WorkspaceHandle,
-    input?: z.infer<typeof IndexStatusInputSchema>,
+    input?: IndexStatusRequest,
     signal?: AbortSignal,
   ): Promise<unknown>;
   retrieve(
@@ -772,8 +778,8 @@ function scopedGraphLoad(
 async function readIndexStatus(
   workspace: WorkspaceHandle,
   input?: Pick<
-    z.infer<typeof IndexStatusInputSchema>,
-    "strictRead" | "timeoutMs" | "maxRowsPerTable"
+    IndexStatusRequest,
+    "strictRead" | "timeoutMs" | "maxRowsPerTable" | "summaryOnly"
   >,
   signal?: AbortSignal,
 ) {
@@ -800,6 +806,12 @@ async function readIndexStatus(
               : null;
           if (budget > 0)
             assertPublishedMutationGeneration(expected, latest?.generationId);
+          const summary = commonResult(
+            workspace,
+            latest?.generationId ?? null,
+            latest?.workspaceId,
+          );
+          if (input?.summaryOnly) return summary;
           const maxRowsPerTable = input?.maxRowsPerTable ?? 10_000;
           const bounded = await store.boundedTableCounts({
             maxRowsPerTable,
@@ -809,11 +821,7 @@ async function readIndexStatus(
             ),
           });
           return {
-            ...commonResult(
-              workspace,
-              latest?.generationId ?? null,
-              latest?.workspaceId,
-            ),
+            ...summary,
             action: "status",
             counts: bounded.counts,
             coverage: {

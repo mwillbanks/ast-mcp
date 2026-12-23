@@ -251,7 +251,7 @@ test("workspace_open reads index status under the opened workspace config", asyn
   expect(projectRoots).toEqual([root, root]);
 });
 
-test("workspace_open reads index status with light bounds and forwards the request signal", async () => {
+test("workspace_open requests only the index summary and forwards the request signal", async () => {
   const refreshes: Array<{ input: unknown; workspace: unknown }> = [];
   const statusCalls: Array<{
     input: unknown;
@@ -271,7 +271,7 @@ test("workspace_open reads index status with light bounds and forwards the reque
     {
       input: {
         workspaceId: selectionWorkspaceId,
-        maxRowsPerTable: 1,
+        summaryOnly: true,
         timeoutMs: 1000,
       },
       signal: controller.signal,
