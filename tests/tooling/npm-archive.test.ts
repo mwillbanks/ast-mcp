@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 
 import { assertArchiveVersion } from "../../scripts/build/pack-npm.ts";
+import { qualificationPlan } from "../../scripts/build/standalone-plan.ts";
 import {
   standaloneCompileOptions,
   standaloneLancePackage,
@@ -56,4 +57,42 @@ test("native npm dependencies preserve platform ABI selection", () => {
     "@lancedb/lancedb-win32-x64-msvc",
   );
   expect(() => standaloneLancePackage("unsupported")).toThrow();
+});
+
+test("release smoke runs only the extracted binary without pack downloads", () => {
+  const plan = qualificationPlan(["archive", "--smoke"]);
+  expect(plan).toMatchObject({ smoke: true, directStdio: true, withPm: false });
+  expect(plan.forms.map(({ name }) => name)).toEqual(["aot"]);
+  expect(plan.forms[0]?.argv[0]).toMatch(
+    /[/\\]archive[/\\]ast-mcp(?:\.exe)?$/u,
+  );
+  expect(() =>
+    qualificationPlan(["archive", "--smoke", "--with-pm"]),
+  ).toThrow();
+});
+
+test("local parity retains source and bundle checks and optional pack qualification", () => {
+  const plan = qualificationPlan(["build", "--with-pm"]);
+  expect(plan).toMatchObject({
+    smoke: false,
+    directStdio: false,
+    withPm: true,
+  });
+  expect(plan.forms.map(({ name }) => name)).toEqual([
+    "source",
+    "bundle",
+    "aot",
+  ]);
+  const compiled = qualificationPlan([
+    "build",
+    "--compiled-only",
+    "--with-pm",
+    "--direct-stdio",
+  ]);
+  expect(compiled.forms.map(({ name }) => name)).toEqual(["aot"]);
+  expect(compiled).toMatchObject({
+    smoke: false,
+    directStdio: true,
+    withPm: true,
+  });
 });

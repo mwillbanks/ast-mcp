@@ -78,6 +78,10 @@ export type CandidateIo = {
     text: () => Promise<string>;
     stream: () => ReadableStream<Uint8Array>;
   };
+  withTemporaryDirectory: (
+    run: (directory: string) => Promise<void>,
+  ) => Promise<void>;
+  writeFile: (filename: string, content: string) => Promise<unknown>;
   append: (filename: string, content: string) => Promise<unknown>;
   write: (content: string) => void;
   upload: (
@@ -265,26 +269,48 @@ export async function candidateCommand(
       throw new Error("Release asset digest mismatch");
   }
 
-  async function extract(
+  async function libraryCommand(
     archive: string,
     destination: string,
+    version: string,
   ): Promise<string> {
+    await verifyLocalArchive(archive, false);
     const entries = (await command(["tar", "-tzf", archive])).split("\n");
     if (
       entries.some(
-        (entry) => entry.startsWith("/") || entry.split("/").includes(".."),
+        (entry) =>
+          !entry.startsWith("package/") || entry.split("/").includes(".."),
       )
     )
-      throw new Error("Unsafe standalone archive paths");
-    // A verified previous release can use a different executable name.
-    const binaries = entries.filter((entry) =>
-      /^ast-mcp(?:-[a-z0-9-]+)?$/u.test(entry),
-    );
-    if (binaries.length !== 1 || !binaries[0])
-      throw new Error("Expected one standalone executable");
+      throw new Error("Unsafe package archive paths");
+    for (const required of [
+      "package/package.json",
+      "package/dist/ast-mcp.js",
+    ]) {
+      if (entries.filter((entry) => entry === required).length !== 1)
+        throw new Error("Expected one " + required);
+    }
     await command(["mkdir", "-p", destination]);
     await command(["tar", "-xzf", archive, "-C", destination]);
-    return path.join(destination, binaries[0]);
+    const root = path.join(destination, "package");
+    const filename = path.join(root, "package.json");
+    const manifest = JSON.parse(await io.file(filename).text());
+    if (manifest.name !== "@mwillbanks/ast-mcp" || manifest.version !== version)
+      throw new Error("Benchmark package identity mismatch");
+    // Keep optional native addons, but never resolve platform executables.
+    for (const target of targets)
+      delete manifest.optionalDependencies?.[manifest.name + "-" + target];
+    await io.writeFile(filename, JSON.stringify(manifest));
+    await command(
+      [io.executable, "install", "--production", "--ignore-scripts"],
+      root,
+    );
+    return JSON.stringify([
+      io.executable,
+      path.join(root, "dist/ast-mcp.js"),
+      "mcp",
+      "--shared-stdio",
+    ]);
   }
 
   async function verifyLocalArchive(
@@ -298,31 +324,35 @@ export async function candidateCommand(
       (named && match[2] !== path.basename(archive)) ||
       (match[2] && match[2] !== path.basename(archive))
     )
-      throw new Error("Invalid standalone checksum");
+      throw new Error("Invalid archive checksum");
     const hash = new Bun.CryptoHasher("sha256");
     for await (const chunk of io.file(archive).stream()) hash.update(chunk);
     if (hash.digest("hex") !== match[1])
-      throw new Error("Standalone checksum mismatch");
+      throw new Error("Archive checksum mismatch");
   }
 
-  async function benchmark(matrix: string, directory: string): Promise<void> {
+  async function benchmark(packages: string, directory: string): Promise<void> {
     const context = parseReleaseContext(io.env.RELEASE_CONTEXT ?? "");
     if (
       (await command(["git", "rev-parse", "HEAD"])).trim() !== context.sourceSha
     )
       throw new Error("Benchmark checkout mismatch");
     await command(["mkdir", "-p", directory]);
-    return measure(
-      matrix,
-      directory,
-      "ast-mcp-v" + context.version,
-      context.sourceSha,
-      context.channel === "canary",
+    return io.withTemporaryDirectory((temporary) =>
+      measure(
+        temporary,
+        packages,
+        directory,
+        "ast-mcp-v" + context.version,
+        context.sourceSha,
+        context.channel === "canary",
+      ),
     );
   }
 
   async function measure(
-    matrix: string,
+    temporary: string,
+    packages: string,
     directory: string,
     tag: string,
     sha: string,
@@ -347,20 +377,11 @@ export async function candidateCommand(
         previousSha,
       ]);
     }
-    const currentArchive = path.resolve(
-      matrix,
-      "standalone-bun-linux-x64/ast-mcp-linux-x64.tar.gz",
+    const candidateCommand = await libraryCommand(
+      path.resolve(packages, "ast-mcp.tgz"),
+      path.join(temporary, "candidate"),
+      tag.slice("ast-mcp-v".length),
     );
-    await verifyLocalArchive(currentArchive);
-    const candidateDirectory = path.resolve(directory, "candidate");
-    const candidate = await extract(currentArchive, candidateDirectory);
-    if (path.basename(candidate) !== "ast-mcp")
-      throw new Error("Expected trimmed AOT executable");
-    const candidateCommand = JSON.stringify([
-      candidate,
-      "mcp",
-      "--shared-stdio",
-    ]);
     const args = [
       io.executable,
       path.resolve(import.meta.dir, "../benchmark/shared-runtime-baseline.ts"),
@@ -372,22 +393,19 @@ export async function candidateCommand(
     ];
     if (bootstrap) args.push("--command=" + candidateCommand);
     else {
-      const previousArchive = path.resolve(
-        directory,
-        "ast-mcp-linux-x64.tar.gz",
-      );
-      await download(previous, "ast-mcp-linux-x64.tar.gz", previousArchive);
+      const previousArchive = path.join(temporary, "ast-mcp.tgz");
+      await download(previous, "ast-mcp.tgz", previousArchive);
       await download(
         previous,
-        "ast-mcp-linux-x64.tar.gz.sha256",
+        "ast-mcp.tgz.sha256",
         previousArchive + ".sha256",
       );
-      await verifyLocalArchive(previousArchive);
-      const previousDirectory = path.resolve(directory, "previous");
-      const baseline = await extract(previousArchive, previousDirectory);
-      args.push(
-        "--command=" + JSON.stringify([baseline, "mcp", "--shared-stdio"]),
+      const baseline = await libraryCommand(
+        previousArchive,
+        path.join(temporary, "previous"),
+        releaseVersion(previous.tag_name),
       );
+      args.push("--command=" + baseline);
       args.push("--compare-command=" + candidateCommand);
     }
     const raw = path.join(directory, "raw.json");
@@ -648,7 +666,7 @@ export async function candidateCommand(
       return stableDraft();
     case "benchmark":
       if (!first || !second)
-        throw new Error("benchmark requires matrix and report directory");
+        throw new Error("benchmark requires packages and report directory");
       return benchmark(first, second);
     case "attach":
       if (!first || !second || !third)

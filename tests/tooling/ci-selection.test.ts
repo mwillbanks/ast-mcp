@@ -805,6 +805,42 @@ describe("CI entrypoint output and read-only transport", () => {
   const noRequest = async () => {
     throw new Error("Unexpected API call");
   };
+  test.each(["pull_request", "push", "merge_group", "workflow_dispatch"])(
+    "library-only %s avoids platform work without skipping coverage",
+    async (event) => {
+      const selected = await runCiSelection(
+        {},
+        {
+          ...environment(event),
+          CI_LIBRARY_ONLY: "true",
+          CI_WINDOWS_CONSUMER: String(event === "pull_request"),
+        },
+        noRequest,
+        () => {},
+      );
+      expect(selected).toMatchObject({
+        full: false,
+        package: true,
+        coverage: true,
+        native: [],
+        platforms: [],
+      });
+      expect(selected.consumers).toEqual(
+        event === "pull_request"
+          ? [
+              {
+                platform: {
+                  os: "windows-2025",
+                  platform: "win32",
+                  arch: "x64",
+                },
+                installer: "npm",
+              },
+            ]
+          : [],
+      );
+    },
+  );
   test("dispatch always emits full exact-head matrices and an accurate acceptance summary", async () => {
     const output: Record<string, string> = {};
     const selected = await runCiSelection(

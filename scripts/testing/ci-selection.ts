@@ -658,13 +658,31 @@ export async function runCiSelection(
       // Missing before/head objects require full package qualification.
     }
   }
+  if (environment.CI_LIBRARY_ONLY === "true" && selection.package) {
+    selection = {
+      ...selection,
+      reason: "Library checks on Linux",
+      full: false,
+      platforms: [],
+      native: [],
+      consumers:
+        environment.CI_WINDOWS_CONSUMER === "true"
+          ? consumers.filter(
+              ({ platform, installer }) =>
+                platform.platform === "win32" && installer === "npm",
+            )
+          : [],
+    };
+  }
   for (const [key, value] of Object.entries(selectionOutputs(selection)))
     append(environment.GITHUB_OUTPUT!, `${key}=${value}\n`);
   const status = !selection.package
     ? "Package qualification is not required for this documentation/website-only change."
-    : selection.acceptancePending
-      ? "Full exact-head final acceptance remains required before merge/release."
-      : "This run schedules full exact-head qualification.";
+    : environment.CI_LIBRARY_ONLY === "true"
+      ? "Platform matrix not requested."
+      : selection.acceptancePending
+        ? "Full exact-head final acceptance remains required before merge/release."
+        : "This run schedules full exact-head qualification.";
   append(
     environment.GITHUB_STEP_SUMMARY!,
     `### CI scope\n\n${selection.reason}\n\nPackage: ${selection.package}. Full: ${selection.full}. Selected test files: ${selection.tests.length}. Platform test jobs: ${selection.platforms.length}. Consumer jobs: ${selection.consumers.length}. Native jobs: ${selection.native.length}.\n\n${status}\n`,

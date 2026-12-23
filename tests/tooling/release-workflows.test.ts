@@ -73,6 +73,8 @@ describe("standalone release contracts", () => {
       "linux-x64-musl",
       "windows-x64",
     ];
+    expect(Object.keys(standalone.on)).toEqual(["workflow_call"]);
+    expect(ci.on.merge_group).toEqual({ types: ["checks_requested"] });
     const build = job(standalone, "build");
     const native = job(standalone, "compile");
     expect(build.needs).toBe("compile");
@@ -104,7 +106,7 @@ describe("standalone release contracts", () => {
     expect(
       qualify.steps
         ?.filter((step) => step.run?.includes("qualify-standalone.ts"))
-        .map(({ run }) => run?.includes("--compiled-only --with-pm")),
+        .map(({ run }) => run?.includes("--smoke")),
     ).toEqual([true, true]);
 
     const upload = build.steps?.find((step) =>
@@ -117,7 +119,7 @@ describe("standalone release contracts", () => {
       "${{ inputs.artifact_prefix }}standalone-release-matrix",
     );
     expect(qualified?.with?.name).toBe(upload?.with?.name);
-    for (const name of ["benchmarks", "publish"]) {
+    for (const name of ["publish"]) {
       expect(
         job(release, name).steps?.some(
           (step) =>
@@ -645,12 +647,13 @@ appendFileSync(process.env.AST_MCP_FIXTURE_TEST_MARKER!, ${JSON.stringify(name)}
       consumers: "false",
       native: "false",
     });
+    selected["package-platform-tests"]!.result = "skipped";
     selected["package-consumers"]!.result = "skipped";
     selected["package-native"]!.result = "skipped";
     const partial = await execute(selected);
     expect(partial.failures).toEqual([]);
     expect(partial.summaries).toEqual([
-      "Affected scope completed. Full exact-head acceptance remains required before merge/release.",
+      "Library checks completed. Platform matrix not requested.",
     ]);
     selected.changes!.outputs!.package = "false";
     for (const name of [
@@ -696,7 +699,9 @@ describe("release workflow contracts", () => {
       );
     expect(
       changes.steps?.find((s) => s.uses?.startsWith("dorny/paths-filter@"))?.if,
-    ).toBe("github.event_name != 'workflow_dispatch'");
+    ).toBe(
+      "github.event_name == 'push' || github.event_name == 'pull_request'",
+    );
     const verification = changes.steps?.find((s) => s.env?.EXPECTED_SHA);
     expect(verification?.if).toBe("github.event_name == 'workflow_dispatch'");
     expect(verification?.env?.EXPECTED_SHA).toBe("${{ inputs.expected_sha }}");
@@ -993,6 +998,8 @@ describe("release workflow contracts", () => {
     expect(job(ci, "release").uses).toBe("./.github/workflows/release.yml");
     expect(job(ci, "release").with).toEqual({
       channel: "canary",
+      library_checked_sha:
+        "${{ needs.ci-acceptance.outputs.library_checked_sha }}",
       source_sha: "${{ inputs.canary_sha || github.sha }}",
     });
     expect(Object.keys(release.on)).toEqual(["workflow_call"]);
@@ -1045,12 +1052,9 @@ describe("release workflow contracts", () => {
         });
       }
       if (source === standalone) {
-        expect(steps[selection]?.if).toBe("inputs.ref != ''");
-        expect(steps[selection - 1]?.if).toBe("inputs.ref != ''");
-        expect(steps[selection - 2]).toMatchObject({
-          if: "inputs.ref == ''",
-          with: { ref: "${{ github.event.pull_request.head.sha }}" },
-        });
+        expect(steps[selection]?.if).toBeUndefined();
+        expect(steps[selection - 1]?.if).toBeUndefined();
+        expect(selection).toBe(1);
       }
     }
     for (const name of ["reserve", "publish"]) {
@@ -1124,13 +1128,15 @@ describe("release workflow contracts", () => {
   });
   test("benchmarks gate every publication and preserve failure evidence", () => {
     const benchmark = job(release, "benchmarks");
-    expect(benchmark.needs).toEqual([
-      "release",
-      "validate",
-      "build",
-      "consumers",
-      "standalone",
-    ]);
+    expect(benchmark.needs).toEqual(["release", "build"]);
+    expect(
+      benchmark.steps?.find((step) =>
+        step.uses?.startsWith("actions/download-artifact@"),
+      )?.with,
+    ).toMatchObject({
+      name: "${{ inputs.channel }}-release-candidate",
+      path: "package-artifact",
+    });
     expect(benchmark.permissions).toEqual({
       actions: "read",
       contents: "read",
@@ -1150,13 +1156,13 @@ describe("release workflow contracts", () => {
       "needs.benchmarks.outputs.evidence_url == ''",
     );
     const measure = benchmark.steps?.find(
-      (step) => step.name === "Measure and gate the qualified release binary",
+      (step) => step.name === "Measure and gate the packed release library",
     );
     expect(measure?.run).toContain(
       'git worktree add --detach "$controller" "$GITHUB_SHA"',
     );
     expect(measure?.run).toContain(
-      'bun "$controller/scripts/release/release-candidate.ts" benchmark standalone-matrix',
+      'bun "$controller/scripts/release/release-candidate.ts" benchmark package-artifact',
     );
     expect(measure?.if).toBe("steps.retry.outputs.mode != 'reuse'");
     expect(measure?.env?.RELEASE_CONTEXT).toBe(
@@ -1254,7 +1260,15 @@ describe("release workflow contracts", () => {
     expect(job(ci, "package-consumers").with?.matrix).toBe(
       "${{ needs.changes.outputs.consumer_matrix }}",
     );
-    expect(job(release, "consumers").with?.matrix).toBeUndefined();
+    expect(job(ci, "package-platform-tests").if).toBe(
+      "${{ needs.changes.outputs.full == 'true' }}",
+    );
+    const selection = job(ci, "changes").steps?.find(
+      (step) => step.id === "selection",
+    );
+    expect(selection?.env?.CI_LIBRARY_ONLY).toBe(
+      "${{ github.event_name != 'workflow_dispatch' || !inputs.expected_sha || github.ref == 'refs/heads/chore/changesets-release' }}",
+    );
     const architecture = steps.find((s) => s.env?.EXPECTED_ARCH);
     expect(architecture?.run).toContain(
       "process.arch !== process.env.EXPECTED_ARCH",
@@ -1293,18 +1307,18 @@ describe("release workflow contracts", () => {
     }
   });
   test("publishing uses the qualified archive without rebuilding", async () => {
-    const matrix = job(release, "validate").strategy?.matrix;
-    if (!matrix || typeof matrix === "string")
-      throw new Error(
-        "Release validation requires an explicit platform matrix",
-      );
-    expect(matrix.os).toEqual([
-      "ubuntu-24.04",
-      "ubuntu-24.04-arm",
-      "macos-15",
-      "windows-2025",
-    ]);
-
+    expect(job(release, "validate").strategy).toBeUndefined();
+    expect(job(release, "validate")).toMatchObject({
+      "runs-on": "ubuntu-24.04",
+    });
+    expect(JSON.parse(job(release, "consumers").with!.matrix!)).toEqual({
+      include: [
+        {
+          platform: { os: "ubuntu-24.04", platform: "linux", arch: "x64" },
+          installer: "npm",
+        },
+      ],
+    });
     const producer = job(release, "build").steps ?? [];
     expect(
       producer.filter((step) => step.run?.includes("pack-npm.ts root")),
@@ -1319,7 +1333,12 @@ describe("release workflow contracts", () => {
     );
     expect(gate).toContain("set -euo pipefail");
     expect(gate).toContain("hk run coverage --all --github-annotations\n");
-    const historical = gate.split("else")[1]!;
+    expect(producer[coverage]?.env?.CHECKED_SHA).toBe(
+      "${{ inputs.library_checked_sha }}",
+    );
+    expect(gate).toContain('if [[ "$CHECKED_SHA" == "$GITHUB_SHA" ]]; then');
+    expect(gate).toContain("bun run lean:measure");
+    const historical = gate.split("else").at(-1)!;
     let position = -1;
     for (const command of [
       "hk run coverage --all --github-annotations --skip-step coverage",

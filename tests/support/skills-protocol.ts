@@ -86,6 +86,29 @@ export function modernHttpRequest(url: URL) {
   };
 }
 
+// Each transport uses its own storage domain on the same checkout. Finish
+// the indexed write before closing the client or transferring the checkout.
+export async function verifyIndexedHandoff(
+  workspaceId: string,
+  call: (name: string, args: Record<string, unknown>) => Promise<unknown>,
+) {
+  const result = await call("index_status", {
+    workspaceId,
+    strictRead: true,
+    maxRowsPerTable: 1,
+    timeoutMs: 30_000,
+  });
+  expect(result, JSON.stringify(result)).toMatchObject({
+    structuredContent: {
+      ok: true,
+      data: {
+        generation: expect.stringMatching(/^generation:v1:[a-f0-9]{64}$/),
+        workspace: workspaceId,
+      },
+    },
+  });
+}
+
 export async function exerciseModernWorkspaceHttp(
   url: URL,
   fixture: string,
@@ -155,7 +178,10 @@ export async function exerciseModernWorkspaceHttp(
     files: file("0".repeat(64)),
   });
   expect(stale.isError).toBeTrue();
-  expect(JSON.stringify(stale)).toContain("hash");
+  expect(stale.structuredContent).toMatchObject({
+    ok: false,
+    error: { code: "stale_hash" },
+  });
   const recovered = await call(second, "file_hash", {
     workspaceId,
     filePaths: ["modern.txt"],
@@ -176,6 +202,9 @@ export async function exerciseModernWorkspaceHttp(
   const after = edited.structuredContent.data.workspaces[0];
   expect(after.workspaceId).toBe(before.workspaceId);
   expect(after.generationWorkspaceId).not.toBe(before.generationWorkspaceId);
+  await verifyIndexedHandoff(workspaceId, (name, args) =>
+    call(second, name, args),
+  );
   expect((await second("skills/list")).result.skills[0].uri).toBe(SKILL_URI);
 }
 

@@ -662,9 +662,22 @@ test("graph diff authorizes historical publications by checkout and configuratio
   }
 });
 
-test.each([false, true])(
-  "index status checks the publication epoch after reading with strictRead=%s",
-  async (strictRead) => {
+test("public status requests cannot suppress table coverage", () => {
+  const input = { workspaceId: workspace.workspaceId, summaryOnly: true };
+  expect(IndexStatusInputSchema.safeParse(input).success).toBe(false);
+  expect(
+    IndexInputSchema.safeParse({ ...input, action: "status" }).success,
+  ).toBe(false);
+});
+
+test.each([
+  [false, false],
+  [true, false],
+  [false, true],
+  [true, true],
+])(
+  "index status checks the publication epoch with strictRead=%s and summaryOnly=%s",
+  async (strictRead, summaryOnly) => {
     const root = await mkdtemp(path.join(os.tmpdir(), "ast-mcp-tool-epoch-"));
     const working = await new WorkspaceRegistry().open({
       configurationGeneration: 1,
@@ -674,13 +687,17 @@ test.each([false, true])(
     const observe = spyOn(mutation, "observeMutationIndex")
       .mockResolvedValueOnce({ epoch: "before", pending: false })
       .mockResolvedValueOnce({ epoch: "after", pending: true });
+    let countReads = 0;
     const open = spyOn(LanceIntelligenceStore, "open").mockResolvedValue({
-      boundedTableCounts: async () => ({
-        counts: {},
-        exhaustive: true,
-        returnedTables: [],
-        truncated: false,
-      }),
+      boundedTableCounts: async () => {
+        countReads++;
+        return {
+          counts: {},
+          exhaustive: true,
+          returnedTables: [],
+          truncated: false,
+        };
+      },
       latestGeneration: async () => ({
         generationId: generation,
         workspaceId: working.workspaceId,
@@ -689,13 +706,11 @@ test.each([false, true])(
     } as never);
     const service = createIntelligenceToolService();
     try {
-      const status = service.indexStatus(
-        working,
-        IndexStatusInputSchema.parse({
-          strictRead,
-          workspaceId: working.workspaceId,
-        }),
-      );
+      const status = service.indexStatus(working, {
+        summaryOnly,
+        strictRead,
+        workspaceId: working.workspaceId,
+      });
       if (strictRead) {
         await expect(status).rejects.toMatchObject({
           code: "intelligence_refresh_pending",
@@ -707,6 +722,7 @@ test.each([false, true])(
           generation,
         });
       }
+      expect(countReads).toBe(summaryOnly ? 0 : 1);
       expect(observe).toHaveBeenCalledTimes(2);
       expect(open).toHaveBeenCalledWith(working.storageDomain, {
         access: "read-only",

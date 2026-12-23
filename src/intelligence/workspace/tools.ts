@@ -58,7 +58,7 @@ async function surfaceIndex(
   try {
     const result = await service.indexStatus(
       workspace,
-      { workspaceId, maxRowsPerTable: 1, timeoutMs: 1000 },
+      { workspaceId, summaryOnly: true, timeoutMs: 1000 },
       signal,
     );
     if (!result || typeof result !== "object") return { available: false };

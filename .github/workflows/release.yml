@@ -6,6 +6,9 @@ on:
       channel:
         required: true
         type: string
+      library_checked_sha:
+        type: string
+        default: ""
       source_sha:
         required: true
         type: string
@@ -82,11 +85,7 @@ jobs:
       contents: read
     needs: [release, recovery]
     if: needs.recovery.outputs.mode == 'qualify'
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-24.04, ubuntu-24.04-arm, macos-15, windows-2025]
-    runs-on: ${{ matrix.os }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
@@ -154,12 +153,17 @@ jobs:
       - uses: jdx/mise-action@v3
       - name: Full hk checks including coverage and lean budgets
         env:
+          CHECKED_SHA: ${{ inputs.library_checked_sha }}
           AST_MCP_SKIP_PACKAGE_SMOKE: "1"
         shell: bash
         run: |
           set -euo pipefail
           if [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]; then
-            mise exec -- hk run coverage --all --github-annotations
+            if [[ "$CHECKED_SHA" == "$GITHUB_SHA" ]]; then
+              bun run lean:measure
+            else
+              mise exec -- hk run coverage --all --github-annotations
+            fi
           else
             # Historical coverage steps bundle the obsolete gate with the full suite.
             mise exec -- hk run coverage --all --github-annotations --skip-step coverage
@@ -193,6 +197,7 @@ jobs:
     needs: [release, build]
     uses: ./.github/workflows/package-consumers.yml
     with:
+      matrix: '{"include":[{"platform":{"os":"ubuntu-24.04","platform":"linux","arch":"x64"},"installer":"npm"}]}'
       artifact_name: ${{ inputs.channel }}-release-candidate
       release_context: ${{ needs.release.outputs.context }}
       release_sha: ${{ needs.release.outputs.candidate_sha }}
@@ -209,7 +214,7 @@ jobs:
       artifact_prefix: ${{ inputs.channel }}-
 
   benchmarks:
-    needs: [release, validate, build, consumers, standalone]
+    needs: [release, build]
     runs-on: ubuntu-24.04
     timeout-minutes: 55
     permissions:
@@ -253,9 +258,9 @@ jobs:
       - uses: actions/download-artifact@v8
         if: steps.retry.outputs.mode != 'reuse'
         with:
-          name: ${{ inputs.channel }}-standalone-release-matrix
-          path: standalone-matrix
-      - name: Measure and gate the qualified release binary
+          name: ${{ inputs.channel }}-release-candidate
+          path: package-artifact
+      - name: Measure and gate the packed release library
         if: steps.retry.outputs.mode != 'reuse'
         env:
           GH_TOKEN: ${{ github.token }}
@@ -268,7 +273,7 @@ jobs:
             controller=.benchmark-controller
             git worktree add --detach "$controller" "$GITHUB_SHA"
           fi
-          bun "$controller/scripts/release/release-candidate.ts" benchmark standalone-matrix "${RUNNER_TEMP}/release-benchmarks"
+          bun "$controller/scripts/release/release-candidate.ts" benchmark package-artifact "${RUNNER_TEMP}/release-benchmarks"
       - uses: actions/upload-artifact@v7
         if: always() && steps.retry.outputs.mode != 'reuse'
         with:

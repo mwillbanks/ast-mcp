@@ -1,4 +1,6 @@
-import { appendFile } from "node:fs/promises";
+import { appendFile, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
 
 import { candidateCommand, type CandidateIo } from "./candidate-policy.ts";
 
@@ -7,6 +9,15 @@ const io: CandidateIo = {
   env: process.env,
   file: Bun.file,
   append: appendFile,
+  writeFile,
+  withTemporaryDirectory: async (run) => {
+    const directory = await mkdtemp(path.join(tmpdir(), "ast-mcp-benchmark-"));
+    try {
+      await run(directory);
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
+  },
   upload: async (url, filename) => {
     const response = await fetch(url, {
       method: "POST",

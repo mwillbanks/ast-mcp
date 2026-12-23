@@ -31,6 +31,7 @@ import {
   exerciseSkillsHttp,
   exerciseSkillsRequests,
   exerciseModernWorkspaceHttp,
+  verifyIndexedHandoff,
 } from "../support/skills-protocol";
 import { removeTempDirectory } from "../support/temp-directory";
 import { spawnHttpMcpProcess, spawnLiveProcess } from "./support/live-process";
@@ -65,12 +66,6 @@ async function command(
     );
   }
   return stdout.trim();
-}
-
-function workspaceId(result: unknown): string {
-  const match = JSON.stringify(result).match(/workspace:v1:[a-f0-9]{64}/);
-  if (!match) throw new Error("workspace_open omitted workspaceId");
-  return match[0];
 }
 
 function toolData<T>(
@@ -109,7 +104,9 @@ async function exercisePackage(
     directory: fixture,
     storage: { kind: "explicit", path: storagePath },
   });
-  let id = workspaceId(opened.structuredContent);
+  const id = toolData<{ workspace: { workspaceId: string } }>(opened).workspace
+    .workspaceId;
+  expect(id).toMatch(/^workspace:v1:[a-f0-9]{64}$/);
   const mapped = toolData<{
     files: Array<{ symbols: Array<{ name: string }> }>;
     scan: { parsed: number; omitted: number };
@@ -224,14 +221,6 @@ async function exercisePackage(
   );
   expect(await readFile(path.join(fixture, sqlFile), "utf8")).toBe(
     "SELECT 2;\n",
-  );
-  id = workspaceId(
-    (
-      await callPackageTool(client, "workspace_open", {
-        directory: fixture,
-        storage: { kind: "explicit", path: storagePath },
-      })
-    ).structuredContent,
   );
   const changedSqlHashOutcome = toolData<{
     files: Array<{ status: string; value?: { sha256: string } }>;
@@ -351,17 +340,19 @@ async function exercisePackage(
   expect(await readFile(path.join(fixture, writable), "utf8")).toBe(
     "updated\n",
   );
-  // Refresh the workspace identity so this rejects the old hash, not overlay drift.
-  const reopened = await callPackageTool(client, "workspace_open", {
-    directory: fixture,
-    storage: { kind: "explicit", path: storagePath },
-  });
+  // Reuse the selection so opening the workspace cannot start a second refresh.
+  await verifyIndexedHandoff(id, (name, args) =>
+    callPackageTool(client, name, args),
+  );
   const stale = await callPackageTool(client, "file_patch", {
     files: patch,
-    workspaceId: workspaceId(reopened.structuredContent),
+    workspaceId: id,
   });
   expect(stale.isError).toBeTrue();
-  expect(JSON.stringify(stale)).toContain("hash");
+  expect(stale.structuredContent).toMatchObject({
+    ok: false,
+    error: { code: "stale_hash" },
+  });
   expect(await readFile(path.join(fixture, writable), "utf8")).toBe(
     "updated\n",
   );
