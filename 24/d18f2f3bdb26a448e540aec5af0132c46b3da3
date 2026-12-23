@@ -1,0 +1,28 @@
+.github/workflows/ci.yml
+  s_023905bd97e354::t_b6fee2a6bd7291 2,17,88-90,93,95-98,100,175,563
+docs/ci.md
+  s_023905bd97e354::t_b6fee2a6bd7291 88-89
+tests/tooling/release-workflows.test.ts
+  s_023905bd97e354::t_824671a6d572e6 670,685-686,704,706-708,719,729-737,747,752-753,876,882-890,894
+.changeset/cool-cycles-enter.md
+  s_023905bd97e354::t_9751fd132b80e2 1-3
+.github/workflows/canary-reconcile.yml
+  s_023905bd97e354::t_b6fee2a6bd7291 4-8,17,22-29,31-34
+  s_023905bd97e354::t_824671a6d572e6 21,30,35-43
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "24d18f2f3bdb26a448e540aec5af0132c46b3da3",
+  "prompts": {},
+  "sessions": {
+    "s_023905bd97e354": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a29e5f-2d86-72c2-8389-3ac63a4347d0",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Mike Willbanks <me@mike.engineer>"
+    }
+  }
+}
