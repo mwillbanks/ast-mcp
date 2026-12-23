@@ -15,6 +15,8 @@ PR validation tokens remain read-only.
 ## Release benchmark gate
 
 Both channels qualify the packed library on Ubuntu x64. Native release builds run in parallel with benchmarks.
+
+Before measuring, the workflow checks the nearest earlier canary with a verified receipt. It authenticates the report and archive, checks the baseline, Bun version, benchmark policy and build inputs, then compares the packed runtime and dependencies. The comparison ignores release identifiers and the generated source map. Matching builds retain the original measurements and runner. Missing artifacts or changed inputs require fresh measurements. Invalid evidence blocks publication.
 Each target gets an executable smoke test and installer checks, not another full qualification.
 Publication waits for all required checks. The trusted main harness verifies archive checksums and runs both libraries under the same Bun runtime, including historical recovery.
 
@@ -30,7 +32,7 @@ Enable **Allow GitHub Actions to create and approve pull requests** in repositor
 
 Every accepted main push runs canary qualification. The reconciler scans first-parent gaps on pushes and twice hourly, including skipped workflow events. It tracks accepted requests on `automation/canary-cursor`, not successful publication. Failed requests need operator recovery. The publisher reserves `automation/canary-watermark` before submission. Older builds use a SHA-specific tag rather than rolling back `canary`.
 
-Both channels submit missing platform packages in parallel. They verify all six before publishing the root. Installer smoke tests use the candidate archives before publication. Only a verified release PR merge can advance `latest`. The stable workflow rebuilds from the approved merge, verifies registry integrity and tags, and attaches archives, checksums and benchmark evidence to the GitHub release. Publication dispatches the documentation refresh.
+Both channels submit missing platform packages in parallel. They verify all six before publishing the root. Configure the GitHub environment `npm-registry-visibility` with an 18-minute wait timer. It delays the root job and final registry check without holding a runner. Missing versions, incorrect tags or digest mismatches block the receipt. Installer smoke tests use the candidate archives before publication. Only a verified release PR merge can advance `latest`. The stable workflow rebuilds from the approved merge, verifies registry integrity and tags, and attaches archives, checksums and benchmark evidence to the GitHub release. Publication dispatches the documentation refresh.
 
 ### Evidence and recovery
 

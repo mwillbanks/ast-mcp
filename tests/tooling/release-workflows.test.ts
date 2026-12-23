@@ -121,7 +121,7 @@ describe("standalone release contracts", () => {
       "${{ inputs.artifact_prefix }}standalone-release-matrix",
     );
     expect(qualified?.with?.name).toBe(upload?.with?.name);
-    for (const name of ["publish"]) {
+    for (const name of ["platforms"]) {
       expect(
         job(release, name).steps?.some(
           (step) =>
@@ -187,7 +187,7 @@ describe("standalone release contracts", () => {
   });
 
   test("qualifies the npm matrix before publication and verifies the registry", () => {
-    const publish = job(release, "publish");
+    const publish = job(release, "platforms");
     expect(publish.needs).toEqual([
       "release",
       "validate",
@@ -798,7 +798,25 @@ describe("release workflow contracts", () => {
     expect(failure?.run).toContain("$GITHUB_STEP_SUMMARY");
     expect(failure?.run).toContain("release-benchmark-evidence");
     expect(benchmark.steps?.at(-1)).toBe(failure);
-    expect(job(release, "publish").needs).toContain("benchmarks");
+    expect(job(release, "platforms").needs).toContain("benchmarks");
+    expect(job(release, "root")).toMatchObject({
+      needs: ["release", "reserve", "platforms"],
+      environment: "npm-registry-visibility",
+      env: {
+        PUBLISH_STAGE: "root",
+        PUBLISHED_PLATFORMS: "${{ needs.platforms.outputs.submitted }}",
+      },
+      permissions: { contents: "read", "id-token": "write" },
+    });
+    expect(job(release, "publish")).toMatchObject({
+      needs: ["release", "reserve", "platforms", "root"],
+      environment: "npm-registry-visibility",
+      env: {
+        PUBLISH_STAGE: "verify",
+        PUBLISHED_ROOT: "${{ needs.root.outputs.submitted }}",
+      },
+      permissions: { contents: "read" },
+    });
     expect(job(release, "pending")).toMatchObject({
       needs: ["release", "publish"],
       permissions: { actions: "read", contents: "write" },
@@ -819,7 +837,8 @@ describe("release workflow contracts", () => {
     for (const [name, gate] of Object.entries(release.jobs))
       if (
         ![
-          "publish",
+          "platforms",
+          "root",
           "reserve",
           "verified",
           "pending",
@@ -972,11 +991,11 @@ describe("release workflow contracts", () => {
       producer.find((s) => s.uses?.startsWith("actions/upload-artifact@"))?.with
         ?.name,
     ).toBe("${{ inputs.channel }}-release-candidate");
-    expect(job(release, "publish").permissions).toEqual({
+    expect(job(release, "platforms").permissions).toEqual({
       contents: "read",
       "id-token": "write",
     });
-    const steps = job(release, "publish").steps ?? [];
+    const steps = job(release, "platforms").steps ?? [];
     expect(
       steps.some((s) => s.run === "npm install --global 'npm@~12.2.3'"),
     ).toBe(true);
@@ -985,7 +1004,7 @@ describe("release workflow contracts", () => {
         ?.name,
     ).toBe("${{ inputs.channel }}-release-candidate");
     const publish = steps.find(
-      (s) => s.name === "Publish and verify the qualified npm archives",
+      (s) => s.name === "Process qualified npm archives",
     )?.run;
     expect(publish).toContain("scripts/release/publish-npm.ts");
     expect(publish).not.toContain("npm publish");

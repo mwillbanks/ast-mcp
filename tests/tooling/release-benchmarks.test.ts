@@ -3,6 +3,13 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import platforms from "../../bin/npm-platforms.json";
+import {
+  qualifiedReport,
+  equivalentLibraries,
+} from "../../scripts/release/benchmark-reuse.ts";
+import { releaseContext } from "../../scripts/release/context.ts";
+import { canaryVersion } from "../../scripts/release/identity.ts";
 import {
   benchmarkCommandIo,
   collectReleaseBenchmarks,
@@ -900,4 +907,107 @@ test("requires hosted runner metadata without placeholder fallbacks", () => {
   expect(() => verifyReleaseBenchmarks(persisted, release)).toThrow(
     "hosted image version and run metadata",
   );
+});
+
+test("reuse revalidates the original report, runtime and baseline without losing provenance", () => {
+  const original = report();
+  original.runner.bun = Bun.version;
+  const target = { tag: "ast-mcp-v0.9.3", sha: "c".repeat(40) };
+  function reuse(value: unknown, baseline = previous, digest?: string) {
+    const bytes = Buffer.from(JSON.stringify(value));
+    return qualifiedReport(
+      bytes,
+      digest ?? new Bun.CryptoHasher("sha256").update(bytes).digest("hex"),
+      release,
+      baseline,
+      target,
+    );
+  }
+  const result = reuse(original)!;
+  expect(result.measuredRelease).toEqual(release);
+  expect(verifyReleaseBenchmarks(result, target).observations).toEqual(
+    original.observations,
+  );
+  expect(reuse(original, { ...previous, sha: target.sha })).toBeUndefined();
+  expect(
+    reuse({ ...original, runner: { ...original.runner, bun: "0.0.0" } }),
+  ).toBeUndefined();
+  expect(() => reuse(original, previous, "bad")).toThrow("digest");
+  expect(() => reuse({ ...original, passed: false })).toThrow("regression");
+  expect(() => reuse({ ...original, release: target })).toThrow(
+    "does not match",
+  );
+});
+
+test("reuse requires identical packed workers, dependencies and library code except build identity", async () => {
+  const root = await mkdtemp(join(tmpdir(), "benchmark-archives-"));
+  try {
+    const source = releaseContext(
+      "canary",
+      release.sha,
+      release.sha,
+      canaryVersion(release.sha),
+    );
+    const target = releaseContext(
+      "stable",
+      previous.sha,
+      previous.sha,
+      "0.9.3",
+    );
+    async function pack(
+      context: typeof source,
+      worker = "original",
+      dependency = "1",
+      code = "same",
+    ) {
+      const file = join(root, context.sourceSha + ".tgz");
+      const archive = new Bun.Archive(
+        {
+          "package/package.json": JSON.stringify({
+            name: "@mwillbanks/ast-mcp",
+            version: context.version,
+            dependencies: { lib: dependency },
+            optionalDependencies: Object.fromEntries(
+              Object.keys(platforms).map((p) => [
+                "@mwillbanks/ast-mcp-" + p,
+                context.version,
+              ]),
+            ),
+          }),
+          "package/dist/ast-mcp.js":
+            JSON.stringify([context.version, context.sourceSha, code]) +
+            "\n//# debugId=" +
+            context.sourceSha.slice(0, 32).toUpperCase(),
+          "package/dist/workers/index.js": worker,
+        },
+        { compress: "gzip" },
+      );
+      await Bun.write(file, await archive.bytes());
+      return file;
+    }
+    const file = await pack(source);
+    const integrity =
+      "sha512-" +
+      new Bun.CryptoHasher("sha512")
+        .update(await Bun.file(file).bytes())
+        .digest("base64");
+    const compare = async (worker?: string, dep?: string, code?: string) =>
+      equivalentLibraries(
+        file,
+        integrity,
+        source,
+        await pack(target, worker, dep, code),
+        target,
+        await mkdtemp(join(root, "compare-")),
+      );
+    expect(await compare()).toBe(true);
+    expect(await compare("changed")).toBe(false);
+    expect(await compare(undefined, "2")).toBe(false);
+    expect(await compare(undefined, undefined, "changed")).toBe(false);
+    await expect(
+      equivalentLibraries(file, "bad", source, file, target, root),
+    ).rejects.toThrow("integrity");
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
 });
