@@ -1,0 +1,514 @@
+docs/ci.md
+  s_840bdcc35b2ac6::t_2d9351090f3539 15-25
+src/server/lifecycle.ts
+  s_840bdcc35b2ac6::t_2f2225eef7cbca 35-37
+  s_840bdcc35b2ac6::t_5f69478a86adbd 1,14-15,27,38
+templates/skills/ast-mcp/evals/semantic.test.ts
+  s_840bdcc35b2ac6::t_6222aed375aad8 31,86-136
+  s_39b0748257012e::t_09004f8b09e0e4 5,8-30,32-85,137-138
+docs/performance-benchmarks.md
+  s_840bdcc35b2ac6::t_2d9351090f3539 13-25,34-42
+  s_39b0748257012e::t_afea6266bdb774 26-33,43-97
+templates/skills/ast-mcp/references/tool-catalog.md
+  s_840bdcc35b2ac6::t_6222aed375aad8 76-82
+  s_840bdcc35b2ac6::t_b3eb9ec86f313a 83-85
+  s_de3683e098def5::t_fd8a99e6abd5a5 3-4,66,70,86,89-91,131-132,141,238,279
+tests/integration/package-consumers.test.ts
+  s_840bdcc35b2ac6::t_6222aed375aad8 335-337
+  s_39b0748257012e::t_31d8c5fd697fe5 315-316,319-334,339,343-345,348,352-353,369,547-549,976-1021
+tests/runtime/debug-log.test.ts
+  s_840bdcc35b2ac6::t_2f2225eef7cbca 51,53,71-72,124,126,135,150,154-155,160,162-338
+  s_39b0748257012e::t_591632844be43e 1-50,52,54-70,73-123,125,127-134,136-149,151-153,156-159,161
+website/content/docs/getting-started/first-workflow.mdx
+  s_840bdcc35b2ac6::t_6222aed375aad8 64
+  s_840bdcc35b2ac6::t_83b72d43c825f3 65-66
+src/runtime/debug-log.ts
+  s_840bdcc35b2ac6::t_2f2225eef7cbca 41,56-438,474-520
+  s_39b0748257012e::t_c29a174e80a00e 1-40,42-55,439-473,521-533
+templates/skills/ast-mcp/evals/semantic.ts
+  s_840bdcc35b2ac6::t_6222aed375aad8 142-168
+  s_840bdcc35b2ac6::t_2bfff793572c8b 139-141
+  s_840bdcc35b2ac6::t_b5ef30455d735d 169-171
+  s_595cc5f12af61f::t_9d31ba50fd7133 4,9,19-20,33,120,132-138,172-192,207,595-608,641-644,649-652,658-677,740-743,802-809,822-827
+tests/integration/cli-http-startup.test.ts
+  s_840bdcc35b2ac6::t_2f2225eef7cbca 2-11,13-15
+  s_39b0748257012e::t_70d715467b152b 16-99,113-256
+tests/cli/doctor.test.ts
+  s_840bdcc35b2ac6::t_2f2225eef7cbca 90-94,102
+  s_840bdcc35b2ac6::t_7839c2da0414ba 99-101,103
+src/patch/strategy/worker-client.ts
+  s_840bdcc35b2ac6::t_2f2225eef7cbca 263
+  s_39b0748257012e::t_1b3e007b8daedc 17-22,24-28,32,36-37,45-46,49-50,69-121,128-129,135-180,187-188,190-193,196-201,204,209,213-214,218-244,260,262,264-265,275,289,295,297-307,327-334,338-341,359,362-367,406,409-413,439-442,445-469,480,493,500,506
+tests/server/http-supervisor.test.ts
+  s_840bdcc35b2ac6::t_2f2225eef7cbca 49,52,62,66,71,74,81,83-208
+  s_840bdcc35b2ac6::t_1117d5b5e51514 46-48
+  s_840bdcc35b2ac6::t_ea144f3d0cbcc6 50-51
+  s_840bdcc35b2ac6::t_da14c185989750 53-55,59-61
+  s_840bdcc35b2ac6::t_c7f0b4f7f3929e 63-65
+  s_840bdcc35b2ac6::t_b6fb5c2797367b 67-70
+  s_840bdcc35b2ac6::t_1ba6fcd287904c 72-73
+  s_840bdcc35b2ac6::t_936c97f0bf1193 75-80
+  s_840bdcc35b2ac6::t_3624bdf69418a6 82
+  s_840bdcc35b2ac6::t_41c60dbad1f0eb 209-211
+  s_17a9c6d803ff78::t_c481a0eb2776ef 1-45,56-58,212-312
+templates/skills/ast-mcp/evals/batch.evals.json
+  s_840bdcc35b2ac6::t_6222aed375aad8 363,382,398,430,446-478
+  s_840bdcc35b2ac6::t_56fc07398d4e1a 360-362
+  s_840bdcc35b2ac6::t_08225bdb845ee2 364-366,379-381
+  s_840bdcc35b2ac6::t_7500552a4a6821 383-385,395-397
+  s_840bdcc35b2ac6::t_1f74098e0e398d 399-401,427-429
+  s_840bdcc35b2ac6::t_573aab2936c1ae 431-433,443-445
+  s_840bdcc35b2ac6::t_b336f9951554cb 479-481
+  s_5af80612660134::t_13a091e6ca6b88 321-359,367-378,386-394,402-426,434-442,482-485
+src/runtime/debug-path.ts
+  s_840bdcc35b2ac6::t_2f2225eef7cbca 1-31,40-41,43-46,48-52,54,56-59,61,67-68,70,72,93
+  s_03bdf7fc528f50::t_b7942974ae20d6 32-39,42,47,53,55,60,62-66,69,71,73-92,94-98
+tests/tooling/tool-reference.test.ts
+  s_840bdcc35b2ac6::t_6222aed375aad8 54,79,81,99-126
+  s_03bdf7fc528f50::t_932be6ba9afa5e 51-53,55-78,80,82-98
+website/content/docs/concepts/write-boundary.mdx
+  s_840bdcc35b2ac6::t_6222aed375aad8 11-20
+  s_840bdcc35b2ac6::t_33655e87de7e12 21-22
+  s_de3683e098def5::t_9a107ace51a9e4 36
+website/content/docs/reference/configuration.mdx
+  s_840bdcc35b2ac6::t_6222aed375aad8 102-115
+  s_840bdcc35b2ac6::t_52e61f6c424525 41,256,266-273
+.changeset/steady-patches-stream.md
+  s_03bdf7fc528f50::t_c1b2d17e29791b 1-5
+AGENTS.md
+  s_03bdf7fc528f50::t_1921ff712d523f 7,14-15,29,37-39,42-43,48,51,63
+bin/ast-mcp.ts
+  s_03bdf7fc528f50::t_1b7fddae906ac0 28-33,62-65
+bun.lock
+  s_840bdcc35b2ac6::t_01ba4dbfdc3681 50,58,296,298,300,702
+package.json
+  s_39b0748257012e::t_9f13eaef0d1b33 54,62
+scripts/benchmark/shared-runtime.ts
+  s_39b0748257012e::t_6f06f6cb00add8 1-834
+scripts/build/build.ts
+  s_39b0748257012e::t_2c66ba8e22f5b8 11,28
+scripts/validation/check-template-drift.ts
+  s_81b84a639c3dad::t_3a3577c94d81d9 38-41
+src/cli/doctor.ts
+  s_03bdf7fc528f50::t_0856f7f5af366e 5,7,99-104
+src/cli/index.ts
+  s_39b0748257012e::t_4438bc95e28f05 10,29,74-75
+src/cli/mcp.ts
+  s_39b0748257012e::t_df0fc3c9088b3f 6-7,9-13,15-19,39-40,64-66,90-92,94-96,102-169
+src/config/index.ts
+  s_39b0748257012e::t_324bf8f2d4b701 36-39,94,211,912
+src/config/patch-strategies.ts
+  s_03bdf7fc528f50::t_c0d0a50511fd14 1-15
+src/config/v2-schema.ts
+  s_39b0748257012e::t_03b18d42e22e22 5,13-16,138
+src/helpers/mcp-schema.ts
+  s_39b0748257012e::t_88877060ff05f1 1-4,10-22,189-195,197-205
+src/http/index.ts
+  s_03bdf7fc528f50::t_ff40bd4c86186c 1-2,5-7,9-10,16,18,20-25,32,35-76,79-266,270,287-288,331,337-343,347-349,361-364,368-369,391,393-395,414,422,429-430,440-441,446-457,466,489-510,540-542,548,551,569,576-577
+src/index.ts
+  s_03bdf7fc528f50::t_58269687bee537 3,7-37,40-41,43,46-56,59
+src/installer/index.ts
+  s_03bdf7fc528f50::t_cc8312379a8ec4 16,1419
+src/installer/service-state.ts
+  s_81b84a639c3dad::t_d89d99eca3f98e 2,4,33,36,43-44
+src/installer/service.ts
+  s_03bdf7fc528f50::t_f5555b326a9d7a 7,9,11,49,108,212,215-216,227-228,236
+src/intelligence/graph/repository.ts
+  s_03bdf7fc528f50::t_0c13a4773ae285 17,414,500-510
+src/intelligence/lifecycle/service.ts
+  s_03bdf7fc528f50::t_34c8663854f272 30,58,130
+src/intelligence/mutation/freshness.ts
+  s_03bdf7fc528f50::t_b52a00236a4386 49,56,247-286,288,295,306,309,313,320,322,325,331-348,366-367,376,380,383-384,387-388,392,396-397,400-401,404-405,407-408,412-413,415-421,455-469,496,505-513,583-588,590-595,622-625,628,631-632,638-639,642,646,650,652-653,660-661,704,708-709,712,760,764-765,768,771-772,795,857,861-862,865-895,923,935,966-967,975,977,983,985,990,997,1006,1012,1014,1016,1052,1060-1066,1086,1093-1116,1120-1123,1131,1137-1153,1179-1181
+src/intelligence/mutation/refresh-pages.ts
+  s_03bdf7fc528f50::t_b1594943b18954 1-102
+src/intelligence/mutation/service.ts
+  s_39b0748257012e::t_62270933eeaa42 136
+src/intelligence/parser/parser.ts
+  s_03bdf7fc528f50::t_081f5346ba5848 373-380,417-418,420-424,488,516-549,581
+src/intelligence/parser/pool.ts
+  s_03bdf7fc528f50::t_557620b244aa07 197-204,250,547,668,670-672,678,691-692
+src/intelligence/parser/structural.ts
+  s_39b0748257012e::t_d7a17587e6241e 3,27-33,41,43-48,54-57,59,63,74-77,80-127,130-144,149-162,164-175,179-183,188-191,193,198,203-205,207-209,213-218,220-222,224-230,232-296
+src/intelligence/storage/store.ts
+  s_03bdf7fc528f50::t_60dafd4f4ec0a1 123,128-134,1667-1701,1707-1721
+src/intelligence/workspace/git.ts
+  s_03bdf7fc528f50::t_a39649364e4d86 2-4,7,9,11-15,50-53,84-85,88-91,93-106,115,119-122,157-170,172,175-176,180,182,193,197,373-415,421,428-430,444-489,492,495-503,592,612,628-649,688-752,763,779-781,784-786,804-806,808-822,838-842,844-851
+src/intelligence/workspace/registry.ts
+  s_03bdf7fc528f50::t_e38be182512278 5,108-113
+src/intelligence/workspace/storage.ts
+  s_39b0748257012e::t_cdf7d9b262bd8e 6,192,194-197,221-224
+src/language-packs/archive.ts
+  s_03bdf7fc528f50::t_d55a3c25731f25 2,5,14-17,19-42,44-49,53,60-82,133
+src/patch/aider.ts
+  s_39b0748257012e::t_5f3eaa4f0eee13 3,7-8,32,34
+src/patch/engine.ts
+  s_39b0748257012e::t_b8f1d660400188 35-36,39-40,47,63-66,68,73-75,92,112-168,177-178,189-190,224,226,229-231,251-253,263-266,268-288,292-311,372-382,384-401,416-426,429,431-433,456-470,477,479-485,488-513,519,522-536,538-539,548-562,567,570,590,602-607,647-650,654-657,708,715,770-774,838-840,920,924,927-928,932,939-947,951,971,981-1001,1003,1026-1032,1053,1061-1068,1072-1073,1076,1085-1126,1130-1131,1133-1155,1160,1167,1169-1170,1177-1182,1196,1198-1217,1219-1221,1224,1229,1242,1255-1258,1277-1279,1283,1291,1295,1302,1310-1319,1329,1334,1336-1339,1341-1357,1359,1371-1372,1408-1415,1417-1418,1448,1454,1460,1462-1469,1476,1514,1523-1532,1537-1540,1542-1553,1555,1557-1558,1561-1562,1564-1565,1571,1577-1578,1634,1655-1666,1683,1761-1765,1805,1808-1814,1816-1834,1836-1838,1900-1902
+src/patch/strategy.ts
+  s_39b0748257012e::t_4a4cf4c1042a24 7,25-26,33-48,70-73,84-88
+src/patch/strategy/inline.ts
+  s_39b0748257012e::t_87c2d39fc39b89 5-11,14-15,17-51,54-55,70-74,112,117-119,133-134,137,154,166-170,180,202,204,206,208-212,215-216,225,233
+src/patch/strategy/unifiedDiff.ts
+  s_39b0748257012e::t_7c6d6199da5542 1-155
+src/patch/strategy/worker.ts
+  s_39b0748257012e::t_f5257e34f5d52f 3,10-40,43,46,61-66,70,83-84
+src/runtime/bounded-bytes.ts
+  s_81b84a639c3dad::t_24ecb88120caa3 1-89
+src/runtime/config-write.ts
+  s_03bdf7fc528f50::t_2e059e214e5df3 15,39
+src/runtime/failure-origin.ts
+  s_03bdf7fc528f50::t_96b499aa0be219 1-260
+src/runtime/file-capabilities.ts
+  s_39b0748257012e::t_a3dde3aef92d88 2,7-11,20,24,86-88,90,92-93,95-119,121-151,157,160,166,178,180-187,196,247,269,271-304,308-354,367,384,386,420,423
+src/runtime/file-read.ts
+  s_39b0748257012e::t_c2e6394007e4ef 2,6,17,19,22,24,26-27,144-149,156,167-168,219-239,242-245,247-250,252,254,264,266,281-282,293-294,300-301,304,308-309,314,316-326,328-329,347-349,356,363,366,368,370-371,375-376,378-380,383-408,410,412-423,429-430,442,444,459-460,469-470,472,478-480,489,495-510,515-522,526,528,536-544,548-584,586,588-589,592,594-599,601-606,608,610-621,626-627,633,638-643,645-646,648-653,655-657,663,674,682-689,692-693,695,716-725,727-732,810,814-815,817-831,833,835,846,849-856,890,900,936,962-991,993,995-1005,1007-1008,1010,1014,1017-1033,1035-1039,1041,1049
+src/runtime/file-rename.ts
+  s_39b0748257012e::t_5e416aa7b5551b 17,57,59-63,71,74-91,140,294-299
+src/runtime/file-snapshot.ts
+  s_39b0748257012e::t_e77d6c19c81758 1,9-10,20,34-50,56,67-68,77-83,86-90,93-94,97
+src/runtime/match-pattern.ts
+  s_39b0748257012e::t_e6a0383e997f77 1-2,12,119-129,161,163-173
+src/runtime/package-manifest.ts
+  s_39b0748257012e::t_0da46a4e9b0756 1-25
+src/runtime/path-policy.ts
+  s_03bdf7fc528f50::t_41b38cf18da3da 14,287-296
+src/runtime/paths.ts
+  s_03bdf7fc528f50::t_d699485f0cbccf 11,28-32
+src/runtime/pressure.ts
+  s_03bdf7fc528f50::t_aa80f60702f1d4 1-399
+src/runtime/private-lock-directory.ts
+  s_81b84a639c3dad::t_69d398d6a32a27 13,16,78-85,95-98,101-113,115-118
+src/runtime/process-input.ts
+  s_81b84a639c3dad::t_89c974a8e70ea1 4,29,71-72
+src/runtime/reference-inventory.ts
+  s_03bdf7fc528f50::t_c85ea989c54bd4 1-136
+src/runtime/release.ts
+  s_81b84a639c3dad::t_a735426d1dcb3c 1-2,113-121,123-127
+src/runtime/snapshot-blob.ts
+  s_39b0748257012e::t_725f8ad59195b7 20,33,36-39,76-78,218-219,221-241,259,261-271,273-304,316,319,322-326,467-490,617-619,749
+src/runtime/subprocess.ts
+  s_03bdf7fc528f50::t_80ac7a3a20b2d9 1-2,16-39,43,46-54,61-66
+src/runtime/telemetry.ts
+  s_39b0748257012e::t_b59e260852dee4 3,14,16-33,36-37,40-43,56-60,63,65-70,84-85,104-107,110-190,192-213,217-289,291-303,347,353-373,386-392,394,405-476,486,489,513-518,521-533,573,577-582,591-601,604,608,617,619-628,633,636-637,645,649,660-663,665-668,679,684,689,701,744-770,774-775,784-795,802,812,818,833,848,851-904,906,923,929-931
+src/server/http-readiness.ts
+  s_03bdf7fc528f50::t_b8c46ff7711c4a 1-145
+src/server/http-supervisor.ts
+  s_03bdf7fc528f50::t_4407cefa6a8c69 1-327
+src/server/index.ts
+  s_39b0748257012e::t_6e5651ee74884a 119-124
+src/server/shared-cli.ts
+  s_39b0748257012e::t_e91d2afa3d366e 75
+src/tools/code-intelligence-cache.ts
+  s_39b0748257012e::t_40d87740a7aa2a 82-98,100,104-105,108-112,117
+src/tools/code-intelligence-compute.ts
+  s_39b0748257012e::t_4d6cd2810b0230 168,174-185,189-197,597-598,601-612,615-626,629
+src/tools/code-intelligence.ts
+  s_39b0748257012e::t_91875e5c9b6321 1,38,41,51,700-721,723-753,755-762,765,768-775,777-778,909-910,919,1429,1432-1452,1459-1461,1466-1471,1578,1584,1586-1594,1691-1696,1800-1802
+src/tools/configured.ts
+  s_03bdf7fc528f50::t_6704fb2f4f9d62 8,27-28,31,156-190,199-203,208-211,215-226,251-254,256,258-262,493-498,500-501,503,630-647,708-710,773-779
+src/tools/files.ts
+  s_39b0748257012e::t_2d219ecee75745 4,19,295,307-308,315-317
+src/tools/intelligence.ts
+  s_03bdf7fc528f50::t_d1604c540322c5 1288
+src/tools/text-search.ts
+  s_03bdf7fc528f50::t_394c5101fb8994 18,162-207,268,270-279,281-283,285-301,303-309,312-317,319-322
+templates/AGENTS.md
+  s_03bdf7fc528f50::t_6c22506f8bb4c0 5,12-13,27,35-37,40-41,46,49,61
+templates/skills/ast-mcp/SKILL.md
+  s_03bdf7fc528f50::t_e6280459822757 51,56-59,62-63,82,88-89,98-100,103,106-109,121-193
+templates/skills/ast-mcp/evals/score.ts
+  s_39b0748257012e::t_9af19a36f1d02c 14,16,97,100-102,104-107,130,133,162-171,174,176-183,189-190,196-204,210,212-250,257-259,285-286,319-324,333,369,376,379-381,394,397,400,411-424,435,454,460-462,486,573,591
+templates/skills/ast-mcp/references/agents-guidance.md
+  s_03bdf7fc528f50::t_369125d04d1450 5,12-13,27,35-37,40-41,46,49,61
+templates/skills/ast-mcp/references/cli.md
+  s_03bdf7fc528f50::t_cb1b19ac989ff0 70-71
+templates/skills/ast-mcp/references/patch-state-machine.md
+  s_03bdf7fc528f50::t_0e790a6869d3db 9,15,26,47,63,69-90,93-94,112-125
+templates/skills/ast-mcp/scripts/bounded-bytes.ts
+  s_81b84a639c3dad::t_60dfd04dcdcbf4 1-89
+templates/skills/ast-mcp/scripts/release.ts
+  s_81b84a639c3dad::t_54b0d73ae16d2d 1-2,113-121,123-127
+tests/cli/mcp.test.ts
+  s_39b0748257012e::t_11f92af9b3e781 3,5-49,64-89
+tests/config/index.test.ts
+  s_39b0748257012e::t_8e3a833dfdf765 55-80
+tests/http/session-isolation.test.ts
+  s_39b0748257012e::t_38baaa7bdb7bf9 3-8,11-12,14-20,61-158,357-390,392,395,400-401,403-435,440,442-443,445,447,449-452,493-806,898-940
+tests/installer/config.test.ts
+  s_39b0748257012e::t_f2bd6ecd061e02 8-35
+tests/installer/service-deadlines.test.ts
+  s_03bdf7fc528f50::t_8473f6cce5f0c8 29-156,165,169-174,176-177
+tests/installer/service-preflight.test.ts
+  s_03bdf7fc528f50::t_b5bb55bddfc415 8,58-81
+tests/integration/batch-schema.test.ts
+  s_39b0748257012e::t_d69eb50c574c6c 52-58
+tests/integration/code-intelligence-budget.test.ts
+  s_39b0748257012e::t_e1e2fb1b973190 317-374
+tests/integration/config-write.test.ts
+  s_39b0748257012e::t_3d111dc4503fb6 448,458-460
+tests/integration/http-batch-tools.test.ts
+  s_39b0748257012e::t_e48e6b1031ff06 1,3,6-11,145-486
+tests/integration/http-signals.test.ts
+  s_39b0748257012e::t_0d4790ce90f5dd 45-88
+tests/integration/live-process.test.ts
+  s_39b0748257012e::t_3182c6eb3a0c76 5-23,26-41,80-110,157,217-218,220-221,233,236-237,264,290-293,295,301-302,311-314,316,323-329
+tests/integration/native-language-pack-staging.test.ts
+  s_03bdf7fc528f50::t_51f6b21ce5bf79 16-64,78-122,124-125,129-130,145-150,153-161,164,171,201-204
+tests/integration/native-language-packs.test.ts
+  s_03bdf7fc528f50::t_d8b12b363b22a7 308
+tests/integration/patch-native-workers.test.ts
+  s_39b0748257012e::t_e85c79568ecf67 29-65
+tests/integration/revision-read-budget.test.ts
+  s_03bdf7fc528f50::t_519e2e7c3591ca 18,33-36,271-304
+tests/integration/skills.test.ts
+  s_840bdcc35b2ac6::t_3572d7a1bc4ca4 71-75
+tests/integration/support/live-process.ts
+  s_39b0748257012e::t_204be21c1654c4 12,15-47,49-50,64,71,74,105,121-122,125-143,226-233,278-292,297-477
+tests/integration/telemetry.test.ts
+  s_39b0748257012e::t_1d2165b01759a1 2-10,18,29,31,37-39,41-44,51-52,110-550,669-716,851-1021,1026,1073-1076,1111,1124-1132,1221-1222,1236-1239,1265,1298-1304
+tests/integration/transport-branches.test.ts
+  s_03bdf7fc528f50::t_f9eaa8ca5c0da1 17-28,81
+tests/integration/unindexed-patch-admission.test.ts
+  s_39b0748257012e::t_97ac1fda310e1a 19,161-209
+tests/intelligence/mutation/index.test.ts
+  s_03bdf7fc528f50::t_563d941824dfee 27,48,57,864-1158
+tests/intelligence/parser/index.test.ts
+  s_03bdf7fc528f50::t_7ad90f9822dca9 13,30-43
+tests/intelligence/parser/structural.test.ts
+  s_39b0748257012e::t_c489d2110f26db 23-68
+tests/intelligence/parser/workers.test.ts
+  s_03bdf7fc528f50::t_9bc737688ca072 46,76-77,101
+tests/intelligence/workspace/git-deadlines.test.ts
+  s_03bdf7fc528f50::t_022e9bfd861149 8,10,19-20,22,28-69,84,140-141,147-149,157-376
+tests/patch/aider-cascade.test.ts
+  s_39b0748257012e::t_233f3b4dcf0fd3 3-9,67-209
+tests/patch/batch-rollback.test.ts
+  s_39b0748257012e::t_8c5d517af5e3c4 1-2,18,20,76-86,357-546
+tests/patch/isolated-preparation.test.ts
+  s_39b0748257012e::t_848fa4f2d74503 16-19,30-67,104-157,316-323
+tests/patch/preview.test.ts
+  s_39b0748257012e::t_80c0b9f23d7e22 1,15-16,19-20,136-145,410-471
+tests/patch/receipt-retry.test.ts
+  s_39b0748257012e::t_5363132df53376 16-20,178-198
+tests/patch/receipt-validation.test.ts
+  s_39b0748257012e::t_d1506c9cae15de 8,12-71
+tests/patch/sql-assistance.test.ts
+  s_39b0748257012e::t_8ccd4ffcf40a43 98-113
+tests/patch/strategy-contract.test.ts
+  s_39b0748257012e::t_aafe557f0afe44 34-93,106,145-152
+tests/patch/strategy-errors.test.ts
+  s_03bdf7fc528f50::t_a8f36799893d94 2-3,6-9,11-13,106-278
+tests/patch/unified-diff.test.ts
+  s_39b0748257012e::t_849af80a8f1b31 1-138
+tests/runtime/bounded-bytes.test.ts
+  s_81b84a639c3dad::t_e5d3ba0f6e9301 1-121
+tests/runtime/file-capabilities-v2.test.ts
+  s_39b0748257012e::t_be0a67d202a10a 1-3,8,10,16-19,42-73,98-101,112-115,120-123,128,158,271-341
+tests/runtime/file-delete-mixed-formats.test.ts
+  s_39b0748257012e::t_c3c38ce415c941 31-44
+tests/runtime/file-delete.test.ts
+  s_03bdf7fc528f50::t_7df91c4e217c07 540-567,569-589,592,594-607,610,613-615,617,619-620,804,806-814,817,821-822,824
+tests/runtime/file-read-streaming.test.ts
+  s_39b0748257012e::t_96c3c8d5698f80 38,41-44,62,103-141
+tests/runtime/file-read.test.ts
+  s_39b0748257012e::t_eac33cd4a8cdc5 1,6,197-223,310-452
+tests/runtime/match-pattern.test.ts
+  s_39b0748257012e::t_559e5939907553 271-290
+tests/runtime/pressure.test.ts
+  s_81b84a639c3dad::t_f0fa3fa8c6a07e 1-307
+tests/runtime/private-lock-directory.test.ts
+  s_81b84a639c3dad::t_58baedfc57f372 117-175
+tests/runtime/reference-inventory.test.ts
+  s_03bdf7fc528f50::t_8fad3944bd7332 1-301
+tests/runtime/release.test.ts
+  s_81b84a639c3dad::t_83529f71910a96 28-59
+tests/runtime/snapshot-blob.test.ts
+  s_39b0748257012e::t_65e0afaf399c21 74-88
+tests/runtime/subprocess.test.ts
+  s_03bdf7fc528f50::t_a4e02f08cfb047 5,10-31
+tests/runtime/telemetry.test.ts
+  s_39b0748257012e::t_d0e614653ccebf 19,22,25,28-32,78-121,261-499,765,772-776,778,790,809-811,814-828,830,832-834,836-840,849,904-911,945-951,1092,1117-1118,1120-1121,1123-1126,1147-1161,1169-1175,1186-1191,1193-1199,1262,1268-1271,1349-1437
+tests/server/lifecycle.test.ts
+  s_39b0748257012e::t_2f70a207c47b4d 60-62
+tests/server/modern-http-preview.test.ts
+  s_39b0748257012e::t_5598e4a767e814 11,22-100
+tests/server/tool-result-protocol.test.ts
+  s_39b0748257012e::t_506f150dc39924 10-13,21-25,86-91,96-127,157-187
+tests/support/skills-protocol.ts
+  s_39b0748257012e::t_99e7da136a3d30 50-54,177-178,201-202
+tests/tooling/check-install-diagnostics.test.ts
+  s_39b0748257012e::t_515946f2f33b4f 2
+tests/tooling/guidance-routing.test.ts
+  s_03bdf7fc528f50::t_58b114c12e532f 37-39
+tests/tooling/skill-evals.test.ts
+  s_39b0748257012e::t_40068b52b9f6bd 17-120,209
+tests/tools/code-intelligence-compute.test.ts
+  s_39b0748257012e::t_092f554adc2834 1,3-5,73-136
+tests/tools/code-intelligence.test.ts
+  s_39b0748257012e::t_b00d7812f6d02c 220-264
+tests/tools/configured-roots.test.ts
+  s_03bdf7fc528f50::t_ae389a4738a9b6 2,149-171
+tests/tools/files.test.ts
+  s_39b0748257012e::t_c90cba5fbcc911 185-205,419-439
+tests/tools/text-search.test.ts
+  s_03bdf7fc528f50::t_ed7f0c749006a6 628-689
+tsconfig.json
+  s_840bdcc35b2ac6::t_2e1d72cac12217 32-33
+website/content/docs/concepts/architecture.mdx
+  s_840bdcc35b2ac6::t_90b3f10ef45bcc 34
+website/content/docs/guides/connection-diagnosis.mdx
+  s_03bdf7fc528f50::t_0f88d38e066a6f 23-42,51,72-79,94
+website/content/docs/guides/filesystem-access.mdx
+  s_03bdf7fc528f50::t_530170cefdc40c 54-56
+website/content/docs/guides/http-transport.mdx
+  s_39b0748257012e::t_333e796d79abc3 22-35,46,49-56
+website/content/docs/guides/skills.mdx
+  s_03bdf7fc528f50::t_5f8c1eed715700 17-27
+website/content/docs/guides/telemetry.mdx
+  s_39b0748257012e::t_5e22597656be70 9-30,70-75,84
+website/content/docs/index.mdx
+  s_840bdcc35b2ac6::t_8bf954cb1d8e8e 32,39-40
+website/content/docs/reference/tools/workspaces.mdx
+  s_03bdf7fc528f50::t_14975bac383fef 20,24-27,30-42
+website/src/data/tool-reference.json
+  s_39b0748257012e::t_1defe189ffea18 300,303,1801,1883,1921-1924
+README.md
+  s_de3683e098def5::t_44272fecba601b 32,46,49-51
+scripts/benchmark/shared-runtime-baseline.ts
+  s_ce1cd75044e0af::t_3001abda7fa330 20-33,226,232,262,265-269,563,593,612,614,621,625-628,636-644,786-802,804-814
+src/helpers/aider.ts
+  s_a2ed76c6438676::t_d5e1fb978f82ff 57-82,84,86-90,93-122,124-138,145,147-167,171,174-194,197-236,241,244-253,255-284,289,293-301,307-308,316-317,319,323-329,331,333-341,343-344,353,359-380,382,384-385,387,397-408,413,415,425,427-428,430-437,439-441
+src/runtime/document-inspection.ts
+  s_de3683e098def5::t_f23cc35c21ed43 39,49-51,63-101
+src/runtime/file-delete.ts
+  s_de3683e098def5::t_8ed52c0a17c3e9 1-3,31-37,76-77,105-127,133,135-146,150,152,155-159,161,164-180,188-196,199-200,206-221,224-225,227-251,253-275,277,279-299,301,303,306-311,313-357,360,364,372-394,399,401-402,464,466-467,469-484,494-502,518-523,535,541,579,595,602-604,658,679-680
+src/server/stdio.ts
+  s_06bf1ed3ca7a09::t_14654421287f6f 7,9-10,15-17,19-27,35-48,103,105-106,111-112,115-125,127,156,158-160,163-200,205,215,235,240-318,320-337,346,355-359,363-370,372-400,402-411,414,416-417,423-434
+src/tools/configuration.ts
+  s_de3683e098def5::t_c6b42966c7852e 11,27,29,54-56,97,111,138,163,168,176-179,184-194,196-203,448,450-458,464-481,547
+templates/skills/ast-mcp/evals/batch-contract.test.ts
+  s_595cc5f12af61f::t_aa6f16a62b4c71 1-838
+templates/skills/ast-mcp/evals/batch-contract.ts
+  s_595cc5f12af61f::t_b60d6266dfaf9a 1-950
+tests/fixtures/runtime/array-probe.ts
+  s_ce1cd75044e0af::t_4c8176fb417d65 1-277
+tests/integration/check-install-processes.test.ts
+  s_17a9c6d803ff78::t_1524bee549bae8 15,73,560-567,856-858,997-1002
+tests/integration/http-reliability.test.ts
+  s_17a9c6d803ff78::t_9785548c6fe0d2 1-345
+tests/integration/review-remediation.test.ts
+  s_595cc5f12af61f::t_cf26d06df05dcd 358-365,376,383,395,405,410,414,437-440,455,462-473,477,479-490
+tests/patch/engine.test.ts
+  s_a2ed76c6438676::t_0010b8843cd293 57-84
+tests/runtime/delete-reference-batch.test.ts
+  s_de3683e098def5::t_ac35fdaef40eac 35-61
+tests/runtime/document-inspection.test.ts
+  s_de3683e098def5::t_216064088c388a 7,43-55,72-90
+tests/runtime/file-rename.test.ts
+  s_a2ed76c6438676::t_498673d9746bfd 118-123,356-361
+tests/server/stdio-unit.test.ts
+  s_06bf1ed3ca7a09::t_a7609037f26793 1,4-7,27-40,55-97,104-110,121,141-143,163-586,639-643
+tests/tools/configuration-v2.test.ts
+  s_de3683e098def5::t_99cb5fa1a0d5c7 15,34-49,230-278,292-359
+website/content/docs/reference/limitations.mdx
+  s_de3683e098def5::t_ec7ee08e674c1b 13-15,21,23
+website/content/docs/reference/tools/files.mdx
+  s_de3683e098def5::t_2e825e46144c9f 10-19,32-34,50,107,161,163,196-232
+website/content/docs/tools/file-system.mdx
+  s_de3683e098def5::t_b23a1361356d08 17,23-24,35,37,39,57,59
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "0f30393f9d5283561a08d5a889ff731418a8627d",
+  "prompts": {},
+  "sessions": {
+    "s_03bdf7fc528f50": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2c7dc-daaa-7d60-a21e-297c76b4500a",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Mike Willbanks <me@mike.engineer>"
+    },
+    "s_06bf1ed3ca7a09": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2c927-b32f-7ff2-b296-45896ae0b7b3",
+        "model": "unknown"
+      },
+      "human_author": "Mike Willbanks <me@mike.engineer>"
+    },
+    "s_17a9c6d803ff78": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2c93b-19fe-7c11-a151-3c7cfb970566",
+        "model": "unknown"
+      },
+      "human_author": "Mike Willbanks <me@mike.engineer>"
+    },
+    "s_39b0748257012e": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "368af99f-9a49-4459-9a23-bc819531c2a8",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Mike Willbanks <me@mike.engineer>"
+    },
+    "s_595cc5f12af61f": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2c931-21a6-7030-872b-85c6c7006a0e",
+        "model": "unknown"
+      },
+      "human_author": "Mike Willbanks <me@mike.engineer>"
+    },
+    "s_5af80612660134": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2c8d4-5b9e-7c40-be22-b566bcce13dd",
+        "model": "unknown"
+      },
+      "human_author": "Mike Willbanks <me@mike.engineer>"
+    },
+    "s_81b84a639c3dad": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2c3cd-0121-74f2-afd0-025da4e74792",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Mike Willbanks <me@mike.engineer>"
+    },
+    "s_840bdcc35b2ac6": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2c7e1-9b10-75b2-8467-b0b7f898a60f",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Mike Willbanks <me@mike.engineer>"
+    },
+    "s_a2ed76c6438676": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2c84c-e26d-7771-ad9b-255eb0737a6a",
+        "model": "unknown"
+      },
+      "human_author": "Mike Willbanks <me@mike.engineer>"
+    },
+    "s_ce1cd75044e0af": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2c928-6b2a-7382-879f-aca8ac5888a0",
+        "model": "unknown"
+      },
+      "human_author": "Mike Willbanks <me@mike.engineer>"
+    },
+    "s_de3683e098def5": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2c92d-0cf7-7bf3-a670-498466a4b409",
+        "model": "unknown"
+      },
+      "human_author": "Mike Willbanks <me@mike.engineer>"
+    }
+  }
+}
