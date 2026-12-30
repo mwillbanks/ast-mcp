@@ -20,6 +20,52 @@ test("uses empty variadic captures and preserves unresolved replacement placehol
   ).toBe("wrap($UNKNOWN);");
 });
 
+test("matches-only rewrites preserve ranges and variadic spans without a candidate", () => {
+  const source = "fn('🍋',   b); fn(2);";
+  const full = rewriteStructuralMatches(source, "typescript", [
+    { ...operation, expectedMatches: 2 },
+  ]);
+  const preview = rewriteStructuralMatches(
+    source,
+    "typescript",
+    [{ ...operation, expectedMatches: 2 }],
+    undefined,
+    { output: "matches" },
+  );
+  expect(preview).not.toHaveProperty("source");
+  expect(preview.edits).toEqual(full.edits);
+  expect(preview.edits[0]!.replacement).toBe("wrap('🍋',   b)");
+});
+
+test("checks overlap before expanding and charges UTF-8 capture growth across rules", () => {
+  const budget = { remaining: 4 };
+  const expand = { ...operation, replacement: "fn($$$ARGS$$$ARGS)" };
+  expect(() =>
+    rewriteStructuralMatches(
+      "fn(fn(0))",
+      "typescript",
+      [{ ...expand, expectedMatches: 2 }],
+      undefined,
+      { output: "candidate", budget },
+    ),
+  ).toThrow("overlap");
+  const first = rewriteStructuralMatches(
+    "fn('é')",
+    "typescript",
+    [expand],
+    undefined,
+    { output: "candidate", budget },
+  );
+  expect(first.source).toBe("fn('é''é')");
+  expect(budget.remaining).toBe(0);
+  expect(() =>
+    rewriteStructuralMatches("fn('é')", "typescript", [expand], undefined, {
+      output: "candidate",
+      budget,
+    }),
+  ).toThrow("limit");
+});
+
 test("refuses writes with an omitted grammar, invalid count or incomplete per-match replacements", () => {
   expect(() =>
     rewriteStructuralMatches(

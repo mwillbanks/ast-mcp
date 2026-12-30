@@ -314,6 +314,64 @@ for (const transportKind of ["stdio", "http"] as const) {
   }, 35_000);
 }
 
+for (const outcome of ["abort", "error", "success"] as const) {
+  test(`native ${outcome} retains admission until the worker exits`, async () => {
+    const posted = Promise.withResolvers<EventTarget>();
+    const exited = Promise.withResolvers<number>();
+    const released = Promise.withResolvers<void>();
+    const controller = new AbortController();
+    let releases = 0;
+    let stops = 0;
+    let squeeze!: (input: object, context: object) => Promise<unknown>;
+    registerCodeIntelligence(
+      {
+        registerTool(name: string, _: unknown, handler: typeof squeeze) {
+          if (name === "squeeze") squeeze = handler;
+        },
+      } as never,
+      undefined,
+      async () => () => {
+        releases++;
+        released.resolve();
+      },
+    );
+    const original = globalThis.Worker;
+    try {
+      globalThis.Worker = class extends EventTarget {
+        postMessage() {
+          posted.resolve(this);
+        }
+        terminate() {
+          stops++;
+          return exited.promise;
+        }
+      } as unknown as typeof Worker;
+      const pending = squeeze({ text: "hello" }, { signal: controller.signal });
+      const worker = await deadline(posted.promise);
+      if (outcome === "abort") controller.abort();
+      else if (outcome === "error")
+        worker.dispatchEvent(new ErrorEvent("error", { message: "failed" }));
+      else
+        worker.dispatchEvent(
+          new MessageEvent("message", { data: { ok: true, value: {} } }),
+        );
+      const reply = await deadline(pending);
+      if (outcome === "success")
+        expect((reply as { isError?: boolean }).isError).not.toBeTrue();
+      else expect(reply).toMatchObject({ isError: true });
+      expect(stops).toBe(1);
+      expect(releases).toBe(0);
+      exited.resolve(0);
+      await deadline(released.promise);
+      expect(releases).toBe(1);
+    } finally {
+      globalThis.Worker = original;
+      controller.abort();
+      exited.resolve(0);
+    }
+  });
+}
+
 test("inventory overflow fails explicitly before parsing and releases server resources", async () => {
   const handlers = new Map<
     string,

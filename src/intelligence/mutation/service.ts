@@ -133,6 +133,7 @@ export function mutationOperationId(input: {
     sourceSha256: string | null;
   }[];
   nonce: string;
+  operationDigests?: readonly { filePath: string; sha256: string }[];
   storageDomainId: string;
   workspaceId: string;
 }): string {

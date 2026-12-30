@@ -11,6 +11,7 @@ import {
   authorizeRequestedDecision,
   unrestrictedFilesystemAuthorized,
 } from "./approval";
+import { privateDebugPath } from "./debug-path";
 import {
   canonicalizePath,
   canonicalizePathSync,
@@ -283,6 +284,16 @@ export function evaluatePolicy(
   operation: PathOperation,
   platform: NodeJS.Platform = process.platform,
 ): PolicyDecision {
+  if (privateDebugPath(targetPath))
+    return {
+      canonicalPath: path.resolve(targetPath),
+      operation,
+      policy: "deny",
+      reason: "Private operator storage",
+      source: "baseline",
+      specificity: Number.MAX_SAFE_INTEGER,
+      symlinks: false,
+    };
   if (unrestrictedFilesystemAuthorized(config))
     return {
       canonicalPath: path.resolve(targetPath),

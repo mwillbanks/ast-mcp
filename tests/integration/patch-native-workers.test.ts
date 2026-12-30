@@ -26,6 +26,43 @@ const fixture = (body: string) =>
   );
 
 describe("native patch worker integration", () => {
+  test("native worker applies only the requested unified diff and sanitizes failures", async () => {
+    const pool = new PatchPreparationPool({ maxWorkers: 1 });
+    const input = {
+      ...patchContext(),
+      aiderBlocks: [],
+      original: "X\na\nb\n",
+      unifiedDiff: "@@ -1,2 +1,2 @@\n a\n-b\n+B\n",
+    };
+    input.capabilities.effective.patch.push("unified_diff");
+    expect(await pool.prepare("unified_diff", input)).toMatchObject({
+      candidate: "X\na\nB\n",
+      metadata: { strategy: "unified_diff", operations: 1 },
+    });
+    const failure = await pool
+      .prepare("unified_diff", { ...input, original: "sensitive\n" })
+      .catch((error) => error);
+    expect(failure).toMatchObject({ code: "unified_diff_no_match" });
+    expect(failure.stack).not.toContain("sensitive");
+    expect(failure.message).not.toContain("sensitive");
+  });
+
+  test("rejects amplified Aider misses and releases the worker slot", async () => {
+    const pool = new PatchPreparationPool({ maxWorkers: 1 });
+    const miss = pool.prepare("aider_block", {
+      ...patchContext(),
+      original: "  }\n".repeat(24_000),
+      aiderBlocks: [
+        {
+          search: "}\n" + " const value = option;\n".repeat(1_000),
+          replace: "done",
+        },
+      ],
+    });
+    const next = pool.prepare("aider_block", patchContext());
+    await expect(miss).rejects.toMatchObject({ code: "aider_no_match" });
+    expect((await next).candidate).toBe("const value = 2;");
+  });
   test("preserves native and textual preparation results across the worker boundary", async () => {
     expect(await aiderBlockStrategy.prepare(patchContext())).toEqual(
       await inlineAiderBlockStrategy.prepare(patchContext()),

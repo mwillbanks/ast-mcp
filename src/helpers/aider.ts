@@ -54,186 +54,294 @@ function replaceLines(
   );
 }
 
-function matchOffsets(content: string, search: string): number[] {
-  const matches: number[] = [];
-  for (
-    let index = content.indexOf(search);
-    index >= 0;
-    index = content.indexOf(search, index + 1)
-  )
-    matches.push(index);
-  return matches;
+export interface MatcherContext {
+  signal?: AbortSignal;
+  operation?: number;
+  checkpoint(): void;
+  counters: { shifts: number; locations: number; windows: number };
 }
 
-function ambiguousMatch(
-  content: string,
-  offsets: number[],
-  method: string,
-): Error {
-  return Object.assign(
-    new Error(
-      `Aider ${method} match is ambiguous (${offsets.length} candidates)`,
-    ),
-    {
-      code: "aider_ambiguous",
-      retryable: true,
-      suggestedNextCall:
-        "file_read with a narrower SEARCH block, then file_patch with preview=true",
-      details: {
-        matches: offsets.length,
-        locations: offsets.slice(0, 20).map((offset) => ({
-          line: content.slice(0, offset).split("\n").length,
-        })),
-      },
+export function createMatcherContext(signal?: AbortSignal): MatcherContext {
+  return {
+    signal,
+    counters: { shifts: 0, locations: 0, windows: 0 },
+    checkpoint() {
+      if (signal?.aborted)
+        throw Object.assign(new Error("Patch preparation aborted"), {
+          code: "aborted",
+          retryable: true,
+        });
     },
-  );
+  };
+}
+
+function* occurrences(
+  content: string,
+  needle: string,
+  context: MatcherContext,
+) {
+  for (
+    let index = content.indexOf(needle);
+    index >= 0;
+    index = content.indexOf(needle, index + 1)
+  ) {
+    context.checkpoint();
+    yield index;
+  }
+}
+
+class Matches {
+  count = 0;
+  readonly offsets: number[] = [];
+  add(index: number) {
+    this.count++;
+    if (this.offsets.length < 20) this.offsets.push(index);
+  }
+
+  assertUnique(method: string, starts: number[]) {
+    if (this.count < 2) return;
+    const locations = this.offsets.map((offset) => {
+      let low = 0;
+      let high = starts.length;
+      while (low < high) {
+        const mid = Math.floor((low + high) / 2);
+        if (starts[mid] <= offset) low = mid + 1;
+        else high = mid;
+      }
+      return { line: low };
+    });
+    throw Object.assign(
+      new Error(
+        `Aider ${method} match is ambiguous (${this.count} candidates)`,
+      ),
+      {
+        code: "aider_ambiguous",
+        retryable: true,
+        suggestedNextCall:
+          "file_read with a narrower SEARCH block, then file_patch with preview=true",
+        details: { matches: this.count, locations },
+      },
+    );
+  }
+}
+
+function lineStarts(
+  content: string,
+  context: MatcherContext,
+  through = content.length,
+) {
+  const starts = [0];
+  for (const index of occurrences(content, "\n", context)) {
+    if (index >= through) break;
+    starts.push(index + 1);
+  }
+  return starts;
 }
 
 function exactReplacement(
   content: string,
   search: string,
   replace: string,
+  context: MatcherContext,
 ): AiderReplacement | undefined {
-  const offsets = matchOffsets(content, search);
-  if (offsets.length > 1) throw ambiguousMatch(content, offsets, "exact");
-  return offsets.length === 1
-    ? { content: content.replace(search, () => replace), method: "exact" }
-    : undefined;
+  const matches = new Matches();
+  for (const index of occurrences(content, search, context)) matches.add(index);
+  if (!matches.count) return;
+  if (matches.count > 1)
+    matches.assertUnique(
+      "exact",
+      lineStarts(content, context, matches.offsets.at(-1)),
+    );
+  const index = matches.offsets[0];
+  return {
+    content:
+      content.slice(0, index) + replace + content.slice(index + search.length),
+    method: "exact",
+  };
+}
+
+interface LineIndex {
+  starts: number[];
+  lines: string[];
+  searchLines: string[];
+  context: MatcherContext;
 }
 
 function whitespaceReplacement(
-  content: string,
-  search: string,
+  { starts, lines, searchLines, context }: LineIndex,
   replace: string,
 ): AiderReplacement | undefined {
-  const contentLines = content.split("\n");
-  const searchLines = search.split("\n");
-  const starts = contentLines
-    .map((_, start) => start)
-    .filter((start) =>
-      searchLines.every(
-        (line, offset) =>
-          normalizeWhitespaceLine(contentLines[start + offset] ?? "") ===
-          normalizeWhitespaceLine(line),
-      ),
-    );
-  if (starts.length > 1)
-    throw ambiguousMatch(
-      content,
-      starts.map(
-        (start) =>
-          contentLines.slice(0, start).join("\n").length + (start ? 1 : 0),
-      ),
-      "whitespace",
-    );
-  return starts.length === 1
-    ? {
-        content: replaceLines(
-          contentLines,
-          starts[0],
-          searchLines.length,
-          replace,
-        ),
-        method: "whitespace",
-      }
-    : undefined;
+  const normalize = (line: string) => {
+    context.checkpoint();
+    return normalizeWhitespaceLine(line);
+  };
+  const target = searchLines.map(normalize);
+  const normalized = lines.map(normalize);
+  const matches = new Matches();
+  let first = 0;
+  for (let start = 0; start < lines.length; start++) {
+    context.checkpoint();
+    if (target.every((line, i) => line === (normalized[start + i] ?? ""))) {
+      if (!matches.count) first = start;
+      matches.add(starts[start]);
+    }
+  }
+  matches.assertUnique("whitespace", starts);
+  if (matches.count)
+    return {
+      content: replaceLines(lines, first, target.length, replace),
+      method: "whitespace",
+    };
 }
 
-function shiftedSearches(
-  contentLines: string[],
-  searchLines: string[],
-): string[] {
-  const sample = searchLines.find((line) => line.trim());
-  if (!sample) return [];
-  const searchIndent = sample.match(/^[ \t]*/)?.[0] ?? "";
-  return contentLines
-    .filter((line) => line.trim() === sample.trim())
-    .map((line) => line.match(/^[ \t]*/)?.[0] ?? "")
-    .filter((indent) => indent !== searchIndent)
-    .map((indent) =>
-      searchLines
-        .map((line) =>
-          line.startsWith(searchIndent)
-            ? indent + line.slice(searchIndent.length)
-            : line,
-        )
-        .join("\n"),
-    );
+function indentation(line: string) {
+  return line.match(/^[ \t]*/)?.[0] ?? "";
+}
+
+function distinctIndents({ lines, context }: LineIndex, sample: string) {
+  const indents = new Set<string>();
+  const body = sample.trim();
+  for (const line of lines) {
+    context.checkpoint();
+    if (line.trim() === body) indents.add(indentation(line));
+  }
+  indents.delete(indentation(sample));
+  return indents;
+}
+
+interface ShiftedLine {
+  shift: boolean;
+  body: string;
+}
+
+// Only the first line can start mid-line. Later lines must follow a newline.
+function shiftedEnd(
+  content: string,
+  position: number,
+  view: ShiftedLine[],
+  indent: string,
+  context: MatcherContext,
+) {
+  for (let i = 1; i < view.length; i++) {
+    context.checkpoint();
+    if (content[position++] !== "\n") return;
+    const { shift, body } = view[i];
+    if (shift) {
+      if (!content.startsWith(indent, position)) return;
+      position += indent.length;
+    }
+    if (!content.startsWith(body, position)) return;
+    position += body.length;
+  }
+  return position;
 }
 
 function relativeIndentationReplacement(
   content: string,
-  search: string,
+  index: LineIndex,
   replace: string,
 ): AiderReplacement | undefined {
-  const matches = [
-    ...new Set(shiftedSearches(content.split("\n"), search.split("\n"))),
-  ].flatMap((shifted) =>
-    matchOffsets(content, shifted).map((index) => ({ index, shifted })),
+  const { starts, searchLines, context } = index;
+  const sample = searchLines.find((line) => line.trim());
+  if (!sample) return;
+  const indents = distinctIndents(index, sample);
+  if (!indents.size) return;
+  const original = indentation(sample);
+  const view = searchLines.map((line) =>
+    line.startsWith(original)
+      ? { shift: true, body: line.slice(original.length) }
+      : { shift: false, body: line },
   );
-  if (matches.length > 1)
-    throw ambiguousMatch(
-      content,
-      matches.map((match) => match.index),
-      "indentation",
-    );
-  const match = matches[0];
-  return match
-    ? {
-        content:
-          content.slice(0, match.index) +
-          replace +
-          content.slice(match.index + match.shifted.length),
-        method: "relative-indentation",
-      }
-    : undefined;
+  const first = view[0];
+  const matches = new Matches();
+  let end = 0;
+  for (const indent of indents) {
+    context.counters.shifts++;
+    context.checkpoint();
+    const prefix = first.shift ? indent : "";
+    // An empty first body always precedes a newline since sample is nonblank.
+    for (const position of occurrences(content, first.body || "\n", context)) {
+      const start = position - prefix.length;
+      if (start < 0 || !content.startsWith(prefix, start)) continue;
+      const next = shiftedEnd(
+        content,
+        position + first.body.length,
+        view,
+        indent,
+        context,
+      );
+      if (next === undefined) continue;
+      matches.add(start);
+      end = next;
+    }
+  }
+  matches.assertUnique("indentation", starts);
+  if (matches.count)
+    return {
+      content:
+        content.slice(0, matches.offsets[0]) + replace + content.slice(end),
+      method: "relative-indentation",
+    };
 }
 
 type FuzzyCandidate = { index: number; length: number; ratio: number };
 
-function fuzzyLocations(
+function* fuzzyLocations(
   content: string,
   anchor: string,
   matcher: DiffMatchPatch,
-): number[] {
-  const locations: number[] = [];
-  for (
-    let location = content.indexOf(anchor);
-    location >= 0;
-    location = content.indexOf(anchor, location + 1)
-  )
-    locations.push(location);
-  if (locations.length > 0) return locations;
+  context: MatcherContext,
+) {
+  let found = false;
+  for (const index of occurrences(content, anchor, context)) {
+    found = true;
+    yield index;
+  }
+  if (found) return;
+  context.checkpoint();
   const fallback = (
     matcher as unknown as {
       match_main(text: string, pattern: string, location: number): number;
     }
   ).match_main(content, anchor, 0);
-  return fallback >= 0 ? [fallback] : [];
+  context.checkpoint();
+  if (fallback >= 0) yield fallback;
 }
 
 function bestFuzzyCandidate(
   content: string,
   search: string,
   index: number,
-  adjustment: number,
   matcher: DiffMatchPatch,
+  context: MatcherContext,
+  limit: number,
 ): FuzzyCandidate | undefined {
+  const adjustment = Math.min(64, Math.max(4, Math.ceil(search.length * 0.2)));
   const minimum = Math.max(1, search.length - adjustment);
   const maximum = Math.min(content.length - index, search.length + adjustment);
   let best: FuzzyCandidate | undefined;
-  for (let length = minimum; length <= maximum; length += 1) {
-    const candidate = content.slice(index, index + length);
+  for (let length = minimum; length <= maximum; length++) {
+    context.checkpoint();
+    const denominator = Math.max(search.length, length);
+    // Every insertion or deletion changes length by at most one.
+    if (Math.abs(length - search.length) / denominator > limit + Number.EPSILON)
+      continue;
+    context.counters.windows++;
     const edits = matcher.diff_levenshtein(
-      matcher.diff_main(search, candidate),
+      matcher.diff_main(search, content.slice(index, index + length)),
     );
-    const ratio = edits / Math.max(search.length, length);
-    if (!best || ratio < best.ratio) best = { index, length, ratio };
-    else if (
-      ratio === best.ratio &&
-      Math.abs(length - search.length) < Math.abs(best.length - search.length)
-    )
+    context.checkpoint();
+    const ratio = edits / denominator;
+    if (
+      !best ||
+      ratio < best.ratio ||
+      (ratio === best.ratio &&
+        Math.abs(length - search.length) <
+          Math.abs(best.length - search.length))
+    ) {
       best = { index, length, ratio };
+      limit = Math.min(limit, ratio);
+    }
   }
   return best;
 }
@@ -242,37 +350,41 @@ function fuzzyReplacement(
   content: string,
   search: string,
   replace: string,
+  { starts, context }: LineIndex,
 ): AiderReplacement {
   const matcher = new DiffMatchPatch();
   matcher.Match_Distance = Math.max(1000, content.length);
   matcher.Match_Threshold = 0.5;
   const anchor = search.slice(0, matcher.Match_MaxBits);
-  const adjustment = Math.min(64, Math.max(4, Math.ceil(search.length * 0.2)));
-  const candidates = fuzzyLocations(content, anchor, matcher)
-    .map((index) =>
-      bestFuzzyCandidate(content, search, index, adjustment, matcher),
-    )
-    .filter((candidate): candidate is FuzzyCandidate => Boolean(candidate))
-    .sort((left, right) => left.ratio - right.ratio);
-  const best = candidates[0];
-  if (!best || best.ratio > 0.5)
-    throw new Error(
-      "Aider cascade match failed: SEARCH block was not found with sufficient confidence",
-    );
-  if (
-    candidates[1] &&
-    Math.abs(candidates[1].ratio - best.ratio) < Number.EPSILON
-  )
-    throw ambiguousMatch(
+  let best: FuzzyCandidate | undefined;
+  let matches = new Matches();
+  for (const index of fuzzyLocations(content, anchor, matcher, context)) {
+    context.counters.locations++;
+    const candidate = bestFuzzyCandidate(
       content,
-      candidates
-        .filter(
-          (candidate) =>
-            Math.abs(candidate.ratio - best.ratio) < Number.EPSILON,
-        )
-        .map((candidate) => candidate.index),
-      "diff-match-patch",
+      search,
+      index,
+      matcher,
+      context,
+      best?.ratio ?? 0.5,
     );
+    if (!candidate) continue;
+    if (!best || candidate.ratio < best.ratio) {
+      if (!best || best.ratio - candidate.ratio >= Number.EPSILON)
+        matches = new Matches();
+      best = candidate;
+    }
+    if (Math.abs(candidate.ratio - best.ratio) < Number.EPSILON)
+      matches.add(index);
+  }
+  context.checkpoint();
+  if (!best || best.ratio > 0.5)
+    throw noMatch(
+      "Aider cascade match failed: SEARCH block was not found with sufficient confidence",
+      context,
+      search,
+    );
+  matches.assertUnique("diff-match-patch", starts);
   return {
     content:
       content.slice(0, best.index) +
@@ -282,11 +394,25 @@ function fuzzyReplacement(
   };
 }
 
+function noMatch(message: string, context: MatcherContext, search: string) {
+  return Object.assign(new Error(message), {
+    code: "aider_no_match",
+    details: {
+      operation: context.operation ?? 1,
+      searchPreview: search.slice(0, 200),
+    },
+    retryable: true,
+    suggestedNextCall: "file_read",
+  });
+}
+
 export function applyAiderBlockCascade(
   fileContent: string,
   searchInput: string,
   replaceInput: string,
+  context: MatcherContext = createMatcherContext(),
 ): AiderReplacement {
+  context.checkpoint();
   const content = normalizeNewlines(fileContent);
   const search = normalizeNewlines(searchInput);
   const replace = normalizeNewlines(replaceInput);
@@ -296,13 +422,22 @@ export function applyAiderBlockCascade(
       method: "append",
     };
   if (!search)
-    throw new Error(
+    throw noMatch(
       "Aider SEARCH block must not be empty when replacement is empty",
+      context,
+      search,
     );
+  const exact = exactReplacement(content, search, replace, context);
+  if (exact) return exact;
+  const index = {
+    lines: content.split("\n"),
+    searchLines: search.split("\n"),
+    starts: lineStarts(content, context),
+    context,
+  };
   return (
-    exactReplacement(content, search, replace) ??
-    whitespaceReplacement(content, search, replace) ??
-    relativeIndentationReplacement(content, search, replace) ??
-    fuzzyReplacement(content, search, replace)
+    whitespaceReplacement(index, replace) ??
+    relativeIndentationReplacement(content, index, replace) ??
+    fuzzyReplacement(content, search, replace, index)
   );
 }

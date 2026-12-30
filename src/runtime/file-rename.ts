@@ -14,6 +14,7 @@ import {
 } from "../intelligence/mutation/index.ts";
 import { currentWorkspace } from "../intelligence/workspace/context.ts";
 import { resultPathFor } from "./display-path";
+import { markFailure } from "./failure-origin";
 import { sha256File } from "./hash";
 import { withFileLocks } from "./locks";
 import {
@@ -53,8 +54,13 @@ function sourceHashFor(hashes: ReadonlyMap<string, string>, filePath: string) {
   return value;
 }
 
-function renameFailure(error: unknown): Error {
+function renameFailure(error: unknown, probe = false): Error {
   const code = (error as NodeJS.ErrnoException)?.code;
+  const unsupported =
+    code === "EXDEV" ||
+    code === "ENOTSUP" ||
+    code === "EOPNOTSUPP" ||
+    code === "ENOSYS";
   const message =
     code === "ENOENT"
       ? "file_rename source or destination parent is missing"
@@ -62,16 +68,27 @@ function renameFailure(error: unknown): Error {
         ? "file_rename filesystem permission denied"
         : code === "EEXIST"
           ? "file_rename destination already exists"
-          : code === "EXDEV" ||
-              code === "ENOTSUP" ||
-              code === "EOPNOTSUPP" ||
-              code === "ENOSYS"
+          : unsupported
             ? "file_rename requires hard-link support between source and destination filesystems"
             : "file_rename filesystem link operation failed";
-  return Object.assign(new Error(message, { cause: error }), {
-    code: typeof code === "string" ? code : "file_rename_link_failed",
-    retryable: code === "ENOENT",
-  });
+  return markFailure(
+    Object.assign(new Error(message, { cause: error }), {
+      code: typeof code === "string" ? code : "file_rename_link_failed",
+      details: {
+        stage: "rename",
+        osCode: code,
+        ...(probe ? { reason: "link_probe" } : {}),
+      },
+      suggestedNextCall:
+        code === "EEXIST"
+          ? "file_rename with an absent destination"
+          : unsupported
+            ? "file_rename with a hard-link capable destination on the same filesystem"
+            : "file_hash to verify the source before retrying file_rename",
+      retryable: code === "ENOENT",
+    }),
+    probe ? "rename.link_probe" : "rename.link",
+  );
 }
 
 async function revalidateEntry(entry: RenameEntry): Promise<void> {
@@ -120,7 +137,7 @@ async function verifyLinkCapability(
         );
       }
     }
-    if (linkError) throw renameFailure(linkError);
+    if (linkError) throw renameFailure(linkError, true);
   }
 }
 
@@ -274,7 +291,12 @@ export async function renameFilesSafely(
           new Error(
             `file_rename destination already exists: ${request.destination}`,
           ),
-          { code: "EEXIST" },
+          {
+            code: "EEXIST",
+            details: { stage: "rename", osCode: "EEXIST" },
+            retryable: false,
+            suggestedNextCall: "file_rename with an absent destination",
+          },
         );
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;

@@ -1,3 +1,4 @@
+import { isUtf8 } from "node:buffer";
 import { createHash } from "node:crypto";
 import path from "node:path";
 
@@ -34,8 +35,10 @@ import {
   type WorkspaceHandle,
 } from "../intelligence/workspace/index.ts";
 import { detectAstLanguage } from "../patch/languages";
+import { pumpBytes } from "../runtime/bounded-bytes.ts";
 import { displayPath } from "../runtime/display-path.ts";
 import { nestedWorktreeFilter } from "../runtime/git-worktrees.ts";
+import { MAX_SOURCE_BYTES } from "../runtime/match-pattern.ts";
 import { assertReadableTree } from "../runtime/path-policy";
 import { resolveIntelligencePath } from "../runtime/paths";
 import { terminateProcessTree } from "../runtime/subprocess";
@@ -45,6 +48,7 @@ import {
   parseCacheKey,
   parsedFacts,
   releaseWorker,
+  retireWorker,
 } from "./code-intelligence-cache.ts";
 import type { CompilerAlias, NativeFile } from "./code-intelligence-compute.ts";
 import type { CpuJob, CpuReply } from "./code-intelligence-worker.ts";
@@ -693,32 +697,85 @@ export async function sourceFor(
   signal?: AbortSignal,
   maxBytes = MAX_SOURCE_BYTES,
 ): Promise<string> {
+  let source = "";
+  await streamSource(
+    filePath,
+    workspace,
+    signal,
+    async (part) => {
+      source += part;
+      return true;
+    },
+    maxBytes,
+  );
+  return source;
+}
+
+/** Results remain provisional until the complete source passes its byte cap and Git exits. */
+export async function streamSource(
+  filePath: string,
+  workspace: WorkspaceHandle | undefined,
+  signal: AbortSignal | undefined,
+  consume: (part: string, signal?: AbortSignal) => Promise<boolean>,
+  maxBytes = MAX_SOURCE_BYTES,
+) {
   throwIfAborted(signal);
-  if (workspace && workspace.selectedRevision.selector.kind !== "working") {
+  const overflow = () => capacityError("Source exceeds the parser byte limit");
+  const historical =
+    workspace && workspace.selectedRevision.selector.kind !== "working";
+  const decoder = new TextDecoder("utf-8", { ignoreBOM: true });
+  let active = true;
+  let decodedBytes = 0;
+  let first = true;
+  const feed = async (
+    bytes: Uint8Array | undefined,
+    sinkSignal?: AbortSignal,
+  ) => {
+    // A complete valid tail needs no decoding. Flush any incomplete prefix;
+    // the next valid chunk cannot begin with its continuation bytes.
+    if (!active && historical) return;
+    if (!active && bytes && isUtf8(bytes)) {
+      decodedBytes += Buffer.byteLength(decoder.decode()) + bytes.length;
+    } else {
+      let part = bytes
+        ? decoder.decode(bytes, { stream: true })
+        : decoder.decode();
+      if (!part) return;
+      if (first && !historical && part.startsWith("\uFEFF"))
+        part = part.slice(1);
+      first = false;
+      decodedBytes += Buffer.byteLength(part);
+      if (active && part) active = await consume(part, sinkSignal);
+    }
+    // Preserve the working source cap after replacement of invalid UTF-8.
+    if (!historical && decodedBytes > maxBytes) throw overflow();
+  };
+  if (historical) {
     try {
-      return Buffer.from(
-        await readGitRevisionFile(
-          workspace.git,
-          workspace.selectedRevision,
-          filePath,
-          signal,
-          maxBytes,
-        ),
-      ).toString("utf8");
+      await readGitRevisionFile(
+        workspace.git,
+        workspace.selectedRevision,
+        filePath,
+        signal,
+        maxBytes,
+        feed,
+      );
     } catch (error) {
       if ((error as { code?: string })?.code === "git_output_limit_exceeded")
-        throw capacityError("Source exceeds the parser byte limit");
+        throw overflow();
       throw error;
     }
+  } else {
+    const file = Bun.file(filePath);
+    if ((await file.stat()).size > maxBytes) throw overflow();
+    await pumpBytes(
+      file.stream(),
+      { signal, limit: maxBytes, overflow },
+      (bytes) => feed(bytes, signal),
+    );
   }
-  const file = Bun.file(filePath);
-  if ((await file.stat()).size > maxBytes)
-    throw capacityError("Source exceeds the parser byte limit");
-  // Bound the read even when the file grows after stat.
-  const source = await file.slice(0, maxBytes + 1).text();
-  if (Buffer.byteLength(source) > maxBytes)
-    throw capacityError("Source exceeds the parser byte limit");
-  return source;
+  throwIfAborted(signal);
+  await feed(undefined, signal);
 }
 
 function abortError(signal: AbortSignal): Error {
@@ -849,7 +906,8 @@ async function loadFiles(
     workspace?.checkoutRoot ?? config.projectRoot,
     { allowDownload: true, signal },
   );
-  if (packs) cpu.useNativePacks(packs);
+  if (packs) await cpu.useNativePacks(packs);
+  throwIfAborted(signal);
   if (exactFile) cpu.enableReuse();
   let sourceBytes = 0;
   let transferredBytes = 0;
@@ -858,8 +916,7 @@ async function loadFiles(
   const extraCpus: RequestCpu[] = [];
   if (!exactFile) {
     for (let slot = 1; slot < concurrency; slot++) {
-      const extra = new RequestCpu(signal);
-      if (packs) extra.useNativePacks(packs);
+      const extra = cpu.fork();
       extraCpus.push(extra);
     }
   }
@@ -1291,7 +1348,6 @@ async function compilerAliases(
   return [];
 }
 
-const MAX_SOURCE_BYTES = 2 * 1024 * 1024;
 const MAX_REQUEST_BYTES = 16 * 1024 * 1024;
 const MAX_ACTIVE_REQUESTS = 4;
 const MAX_CANDIDATE_PATHS = 100_000;
@@ -1368,30 +1424,51 @@ class RequestCpu {
   #healthy = true;
   transferredBytes = 0;
 
-  readonly abort = () => {
-    this.#healthy = false;
-    this.#worker?.terminate();
-  };
-
   readonly fail = () => {
     this.#healthy = false;
+    this.#retire();
   };
 
-  constructor(readonly signal: AbortSignal) {
-    signal.addEventListener("abort", this.abort, { once: true });
+  constructor(
+    readonly signal: AbortSignal,
+    readonly retirements: Promise<void>[] = [],
+  ) {
+    signal.addEventListener("abort", this.fail, { once: true });
+  }
+
+  fork() {
+    const extra = new RequestCpu(this.signal, this.retirements);
+    extra.#packs = this.#packs;
+    return extra;
+  }
+
+  #retire() {
+    const worker = this.#worker;
+    if (!worker) return;
+    this.#worker = undefined;
+    worker.removeEventListener("error", this.fail);
+    const pending = retireWorker(worker);
+    this.retirements.push(pending);
+    return pending;
   }
 
   enableReuse() {
     this.#reuse = true;
   }
 
-  useNativePacks(packs: NativeGrammarSet) {
-    this.#worker?.terminate();
-    this.#worker = undefined;
+  async useNativePacks(packs: NativeGrammarSet) {
+    await this.#retire();
+    throwIfAborted(this.signal);
     this.#packs = packs;
   }
 
   start(): Worker {
+    throwIfAborted(this.signal);
+    if (!this.#healthy)
+      throw Object.assign(new Error("Code intelligence worker failed"), {
+        code: "worker_error",
+        retryable: true,
+      });
     if (!this.#worker) {
       const workerUrl = new URL(
         "./code-intelligence-worker.ts",
@@ -1498,17 +1575,23 @@ class RequestCpu {
         );
       } catch (error) {
         cleanup();
+        this.fail();
         reject(error);
       }
     });
   }
   close() {
-    this.signal.removeEventListener("abort", this.abort);
+    this.signal.removeEventListener("abort", this.fail);
     if (!this.#worker) return;
-    this.#worker.removeEventListener("error", this.fail);
-    if (this.#reuse && this.#healthy && !this.signal.aborted)
-      releaseWorker(this.#worker, this.#packs?.identity);
-    else this.#worker.terminate();
+    if (!this.#reuse || !this.#healthy || this.signal.aborted) {
+      this.#retire();
+      return;
+    }
+    const worker = this.#worker;
+    this.#worker = undefined;
+    worker.removeEventListener("error", this.fail);
+    const pending = releaseWorker(worker, this.#packs?.identity);
+    if (pending) this.retirements.push(pending);
   }
 }
 
@@ -1605,8 +1688,12 @@ async function executeNative(
     );
   } finally {
     cpu?.close();
-    if (release) release();
-    else activeRequests -= 1;
+    const finish = () => {
+      if (release) release();
+      else activeRequests -= 1;
+    };
+    if (cpu?.retirements.length) void Promise.all(cpu.retirements).then(finish);
+    else finish();
   }
 }
 
@@ -1710,16 +1797,9 @@ export default function registerNativeCodeIntelligenceTools(
               upstream?.removeEventListener("abort", abortFromUpstream);
             }
           })();
-          const result = toolSuccess(data);
-          return {
-            ...result,
-            content: [
-              {
-                text: JSON.stringify(compactVisiblePayload(data)),
-                type: "text" as const,
-              },
-            ],
-          };
+          return toolSuccess(data, () =>
+            JSON.stringify(compactVisiblePayload(data)),
+          );
         } catch (error) {
           return toolFailure(error);
         }

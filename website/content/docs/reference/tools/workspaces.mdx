@@ -17,11 +17,28 @@ Opens an absolute checkout or repository directory for this server session and r
 
 **Approval:** The checkout must satisfy trusted roots and path policy. Requested access requires host approval.
 
-**Output:** Returns a session-local `workspaceId` for the selected checkout. The selection remains usable as files, commits, or branches change in that checkout. `generationWorkspaceId` identifies the content snapshot used by index and evidence tools. Separate worktrees have independent content identities, even when they share a repository or index storage. The returned workspace also carries a best-effort `index` summary (`{available:true, generationId, status, stale}` or `{available:false}`) read without blocking the open; a stale or pending summary kicks a background refresh. Available since NEXT_RELEASE.
+**Output:** Read `structuredContent.data.workspace.workspaceId` from the successful result. Use this session-local handle for the selected checkout. The selection remains usable as files, commits, or branches change in that checkout. `generationWorkspaceId` identifies the content snapshot used by index and evidence tools. Separate worktrees have independent content identities, even when they share a repository or index storage. The returned workspace also carries a best-effort `index` summary (`{available:true, generationId, status, stale}` or `{available:false}`) read without blocking the open; a stale or pending summary kicks a background refresh. Available since NEXT_RELEASE.
 
 **Important failures:** Invalid directories, inaccessible roots, and changing configuration reject the open. Reopen after configuration or storage changes. A normal edit or HEAD change within the selected working checkout does not require reopening. Explicit historical revisions remain read-only and tied to their selected revision.
 
+Group file calls by innermost advertised root. Select each linked checkout separately.
+A workspace handle does not grant file access. File access does not extend the project root for code intelligence.
+For a historical read, supply a full lowercase commit OID from the selected repository, not an abbreviated hash.
+
 <ToolParameters name="workspace_open" />
+
+```json
+{
+  "name": "workspace_open",
+  "arguments": {
+    "directory": "/absolute/path/to/repository",
+    "revision": {
+      "kind": "commit",
+      "oid": "0123456789abcdef0123456789abcdef01234567"
+    }
+  }
+}
+```
 
 ```json
 {

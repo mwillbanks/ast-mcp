@@ -217,6 +217,51 @@ describe("native parse worker retention", () => {
     }
   });
 
+  test("a failed idle worker occupies its slot until termination settles", async () => {
+    const exited = Promise.withResolvers<void>();
+    const failed = new TestWorker();
+    failed.terminate = () => exited.promise;
+    const overflow = new TestWorker();
+    releaseWorker(failed.worker(), "idle");
+    for (let i = 0; i < 3; i++)
+      releaseWorker(new TestWorker().worker(), "idle");
+    try {
+      failed.dispatchEvent(new Event("error"));
+      const retiring = releaseWorker(overflow.worker(), "idle");
+      expect(overflow.stops).toBe(1);
+      exited.resolve();
+      await exited.promise;
+      await retiring;
+      const replacement = new TestWorker();
+      releaseWorker(replacement.worker(), "idle");
+      expect(replacement.stops).toBe(0);
+    } finally {
+      exited.resolve();
+      for (let i = 0; i < 4; i++)
+        acquireWorker(() => new TestWorker().worker(), "idle").terminate();
+    }
+  });
+
+  test("grammar eviction keeps the returning request charged until exit", async () => {
+    const exited = Promise.withResolvers<void>();
+    const stale = new TestWorker();
+    stale.terminate = () => exited.promise;
+    releaseWorker(stale.worker(), "stale");
+    for (let i = 0; i < 3; i++)
+      releaseWorker(new TestWorker().worker(), "current");
+    try {
+      const pending = releaseWorker(new TestWorker().worker(), "current");
+      expect(pending).toBeInstanceOf(Promise);
+      expect(await Promise.race([pending, "retiring"])).toBe("retiring");
+      exited.reject(new Error("exit failed"));
+      await pending;
+    } finally {
+      exited.resolve();
+      for (let i = 0; i < 4; i++)
+        acquireWorker(() => new TestWorker().worker(), "current").terminate();
+    }
+  });
+
   test("bounds idle workers and evicts incompatible grammars first", () => {
     const reusable = Array.from({ length: 4 }, () => new TestWorker());
     const overflow = new TestWorker();

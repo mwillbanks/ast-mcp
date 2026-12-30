@@ -57,6 +57,9 @@ for (const analyticsFails of [false, true]) {
       expect(report).toHaveBeenCalledTimes(1);
       expect(report).toHaveBeenCalledWith(error, true);
       expect(events).toEqual(["report", "flush"]);
+      expect(server.telemetry.delivery.processFailures).toBe(
+        analyticsFails ? 0 : 1,
+      );
       expect(network).not.toHaveBeenCalled();
       expect(process.listeners("uncaughtException")).not.toContain(fatal);
       expect(process.listenerCount("uncaughtException")).toBe(

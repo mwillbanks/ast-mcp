@@ -8,17 +8,18 @@ A requested edit is not enough to authorize a write. ast-mcp requires a route th
 
 ## Route selection
 
-| Target or intent             | Required route                                                  |
-| ---------------------------- | --------------------------------------------------------------- |
-| Inspect supported methods    | `file_capabilities`                                             |
-| Structural or semantic patch | `file_patch` with `patchStrategy: "ast"` when effective         |
-| Small exact text patch       | `file_patch` with `patchStrategy: "aider_block"` when effective |
-| New file                     | `file_write`                                                    |
-| Rename                       | `file_rename`                                                   |
-| Metadata-only change         | `file_chattr`                                                   |
-| Deletion                     | `file_delete`                                                   |
+| Target or intent             | Required route                                                   |
+| ---------------------------- | ---------------------------------------------------------------- |
+| Inspect supported methods    | `file_capabilities`                                              |
+| Structural or semantic patch | `file_patch` with `patchStrategy: "ast"` when effective          |
+| Small exact text patch       | `file_patch` with `patchStrategy: "aider_block"` when effective  |
+| Existing unified patch       | `file_patch` with `patchStrategy: "unified_diff"` when effective |
+| New file                     | `file_write`                                                     |
+| Rename                       | `file_rename`                                                    |
+| Metadata-only change         | `file_chattr`                                                    |
+| Deletion                     | `file_delete`                                                    |
 
-Parseable source commonly supports both patch strategies. The agent selects one explicitly; configuration can narrow the effective methods but never silently changes the selection.
+Available since `NEXT_RELEASE`: check `tools/list` for `unifiedDiff` on older hosts and `file_capabilities` for effective strategies. Never assume support from a cached catalog. The agent selects one explicitly; configuration can narrow the effective methods but never silently changes the selection.
 
 ## Commit sequence
 
@@ -32,7 +33,7 @@ Parseable source commonly supports both patch strategies. The agent selects one 
 8. Format the candidate according to the resident configuration snapshot without touching live targets.
 9. Atomically replace files and release locks on success or failure.
 
-A preview may return a short-lived, one-use receipt bound to the session, source hash, configuration generation, normalized operations, and unformatted strategy candidate. Receipt commit writes that candidate after authorization and freshness checks. A stale hash or receipt, ambiguous Aider block, unexpected AST match count, capped preview, or lost MCP connection is a safe stop.
+A preview may return a short-lived, one-use receipt bound to the session, source hash, configuration generation, normalized operations, and unformatted strategy candidate. Receipt commit writes that candidate after authorization and freshness checks. A stale hash or receipt, ambiguous Aider block, unexpected AST match count, or capped preview is a safe stop. A lost MCP connection leaves the write outcome unknown. Reconnect, inspect the affected files, and obtain fresh hashes before retrying.
 
 ## Concurrency
 

@@ -2,12 +2,17 @@ import { z } from "zod";
 
 import { sqlAssistanceOptionsSchema } from "../runtime/sql-options-schema";
 import { languagePacksSchema } from "./language-packs";
+import { PATCH_STRATEGIES } from "./patch-strategies";
 import {
   cliSchema,
   createHookSchema,
   httpSchema,
   workspaceSchema,
 } from "./schema-common";
+
+export const patchStrategiesSchema = z
+  .array(z.enum(PATCH_STRATEGIES))
+  .max(PATCH_STRATEGIES.length);
 
 const schemaVersion = 2 as const;
 const pathPolicy = z.enum(["allow", "request", "deny"]);
@@ -130,10 +135,7 @@ export const fileV2Schema = z
               )
               .max(4)
               .optional(),
-            strategies: z
-              .array(z.enum(["ast", "aider_block"]))
-              .max(2)
-              .optional(),
+            strategies: patchStrategiesSchema.optional(),
             sql: sqlAssistanceOptionsSchema.optional(),
           })
           .strict()

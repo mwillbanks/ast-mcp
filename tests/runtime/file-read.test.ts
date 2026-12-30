@@ -1,8 +1,9 @@
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, spyOn, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 
+import { ParserWorkerPool } from "../../src/intelligence/parser";
 import {
   hashFilesSafely,
   readFileSafely,
@@ -193,6 +194,33 @@ test("file_read rejects unbounded requests before opening content", async () => 
   const filePath = path.join(folder, "value.xml");
   await writeFile(filePath, "value\n");
 
+  await expect(
+    readFileSafely({ filePath, lines: [0, 1000] }),
+  ).resolves.toMatchObject({ resolvedMode: "text" });
+  const results = await readFilesSafely([
+    { filePath, lines: [0, 1001] },
+    { filePath, lines: [4, 2] },
+    { filePath, maxBytes: 1024 * 1024 + 1 },
+  ]);
+  expect(results).toMatchObject([
+    {
+      status: "rejected",
+      error: {
+        details: { stage: "read", reason: "line_limit", maxLines: 1000 },
+        suggestedNextCall: "file_read",
+      },
+    },
+    {
+      status: "rejected",
+      error: { details: { stage: "read", reason: "line_range_invalid" } },
+    },
+    {
+      status: "rejected",
+      error: {
+        details: { stage: "read", reason: "byte_limit", maxBytes: 1024 * 1024 },
+      },
+    },
+  ]);
   await expect(readFileSafely({ filePath, lines: [0, 1001] })).rejects.toThrow(
     "capped at 1000 lines",
   );
@@ -277,5 +305,148 @@ test("file_hash batch returns per-item outcomes when one path is missing", async
   expect(results[2]).toMatchObject({
     status: "fulfilled",
     value: { sha256: sha256("three\n") },
+  });
+});
+
+test("AST, capabilities, size and digest share the bytes supplied to the parser", async () => {
+  const filePath = path.join(await temporaryFolder(), "snapshot.ts");
+  const source = "export const before = 1;";
+  await writeFile(filePath, source);
+  const original = ParserWorkerPool.prototype.parse;
+  const parse = spyOn(ParserWorkerPool.prototype, "parse").mockImplementation(
+    async function (this: ParserWorkerPool, request, options) {
+      await writeFile(filePath, "export const after = 100;");
+      return original.call(this, request, options);
+    },
+  );
+  try {
+    const result = await readFileSafely({
+      filePath,
+      mode: "ast",
+      includeCapabilities: true,
+    });
+    expect(result.sha256).toBe(sha256(source));
+    expect(result.content).toContain("before");
+    expect(result.capabilities?.size).toBe(Buffer.byteLength(source));
+    expect(parse).toHaveBeenCalledTimes(1);
+  } finally {
+    parse.mockRestore();
+  }
+});
+
+test("match windows skip giant lines, count the tail and hash every byte", async () => {
+  const filePath = path.join(await temporaryFolder(), "window.txt");
+  const giant = "x".repeat(4 * 1024 * 1024);
+  const source = giant + "\nα\r\nhit😀hit\r\n" + giant + "\nlast";
+  await writeFile(filePath, source);
+  const result = await readFileSafely({
+    filePath,
+    mode: "text",
+    lines: [1, 3],
+    match: { pattern: "hit", contextLines: 1, maxMatches: 1 },
+  });
+  expect(result).toMatchObject({
+    content: "α\r\nhit😀hit\r\n",
+    lines: { requested: [1, 3], returned: [1, 2] },
+    matches: [{ column: 1, line: 3, text: "hit😀hit" }],
+    truncated: true,
+    sha256: sha256(source),
+  });
+  const all = await readFileSafely({
+    filePath,
+    mode: "text",
+    maxBytes: 128,
+    match: { pattern: "hit", maxMatches: 1 },
+  });
+  expect(all.lines.requested).toEqual([0, 5]);
+  expect(all.sha256).toBe(sha256(source));
+});
+
+test("literal spill spans split UTF-8 and regex anchors apply only to the whole line", async () => {
+  const filePath = path.join(await temporaryFolder(), "split.txt");
+  const source = "x".repeat(1024 * 1024 - 3) + "a😀b\r\nlast";
+  await writeFile(filePath, source);
+  const read = (pattern: string, regex = false) =>
+    readFileSafely({
+      filePath,
+      mode: "text",
+      maxBytes: 96,
+      match: { pattern, regex },
+    });
+  expect(await read("a😀b")).toMatchObject({ truncated: true, matches: [] });
+  expect(await read("^b|^last$", true)).toMatchObject({
+    truncated: false,
+    content: "last",
+    matches: [{ line: 2, column: 1, text: "last" }],
+  });
+});
+
+test("capped match reads count but never decode skipped or post-demand tail bytes", async () => {
+  const filePath = path.join(await temporaryFolder(), "tail.txt");
+  const source = "hit hit\r\n" + "x".repeat(4 * 1024 * 1024) + "\nlast";
+  await writeFile(filePath, source);
+  const decode = spyOn(TextDecoder.prototype, "decode");
+  try {
+    const result = await readFileSafely({
+      filePath,
+      mode: "text",
+      match: { pattern: "hit", maxMatches: 1 },
+    });
+    const tail = decode.mock.calls.filter(
+      ([view]) => view && view.byteLength > 1024,
+    );
+    expect(tail).toHaveLength(0);
+    expect(result.lines.requested).toEqual([0, 3]);
+    expect(result.sha256).toBe(sha256(source));
+  } finally {
+    decode.mockRestore();
+  }
+});
+
+test("range byte limits do not split UTF-8 or expand malformed input past the cap", async () => {
+  const filePath = path.join(await temporaryFolder(), "utf8.txt");
+  for (const input of [Buffer.from("a😀b"), Buffer.from([97, 255, 98])]) {
+    await writeFile(filePath, input);
+    const result = await readFileSafely({
+      filePath,
+      mode: "text",
+      maxBytes: 2,
+    });
+    expect(result).toMatchObject({
+      content: "a",
+      truncated: true,
+      sha256: sha256(input),
+    });
+  }
+});
+
+test("oversized literal nonmatches invalidate older context until the gap leaves the window", async () => {
+  const filePath = path.join(await temporaryFolder(), "spill.txt");
+  const prefix = "a\nb\n" + "x".repeat(129) + "\nz\n";
+  const read = async (suffix: string) => {
+    const source = prefix + suffix;
+    await writeFile(filePath, source);
+    const result = await readFileSafely({
+      filePath,
+      mode: "text",
+      maxBytes: 128,
+      match: { pattern: "hit", contextLines: 2 },
+    });
+    expect(result.sha256).toBe(sha256(source));
+    return result;
+  };
+  expect(await read("hit\n")).toMatchObject({
+    content: "",
+    lines: { returned: [] },
+    matches: [],
+    truncated: true,
+    hasMore: true,
+  });
+  expect(await read("w\nhit\n")).toMatchObject({
+    content: "z\nw\nhit\n",
+    lines: { returned: [3, 4, 5] },
+    matches: [{ line: 6, column: 1, text: "hit" }],
+    truncated: false,
+    hasMore: false,
   });
 });

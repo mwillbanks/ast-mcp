@@ -25,6 +25,38 @@ for (const [name, implementation] of [
   describe(name, () => {
     const { checkLatestVersion, compareVersions } = implementation;
 
+    test("rejecting response headers cancels the body without waiting", async () => {
+      createMockTime();
+      let cancels = 0;
+      const body = new ReadableStream({
+        cancel() {
+          cancels++;
+          return new Promise<void>(() => {});
+        },
+      });
+      const result = await checkLatestVersion("1.0.0", {
+        fetch: (async () =>
+          new Response(body, {
+            headers: { "content-length": "16385" },
+          })) as unknown as typeof fetch,
+      });
+      expect(result.reason).toBe("invalid_registry_response");
+      expect(cancels).toBe(1);
+    });
+
+    test("registry response accepts exactly 16 KiB without a length header", async () => {
+      createMockTime();
+      const check = (size: number) =>
+        checkLatestVersion("1.0.0", {
+          fetch: (async () =>
+            new Response(
+              '{"version":"1.0.0"}'.padEnd(size),
+            )) as unknown as typeof fetch,
+        });
+      expect((await check(16_384)).status).toBe("current");
+      expect((await check(16_385)).reason).toBe("invalid_registry_response");
+    });
+
     test("report validation enforces complete discriminated release outcomes", async () => {
       const base = {
         checkedAt: "2026-01-01T00:00:00.000Z",

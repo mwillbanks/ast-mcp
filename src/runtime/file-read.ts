@@ -1,13 +1,9 @@
 import { createHash } from "node:crypto";
-import { createReadStream } from "node:fs";
-import { readFile, stat } from "node:fs/promises";
+import { stat } from "node:fs/promises";
 import path from "node:path";
 
 import { currentConfig } from "../config";
-import {
-  type ParserLanguageId,
-  ParserWorkerPool,
-} from "../intelligence/parser/index.ts";
+import { ParserWorkerPool } from "../intelligence/parser/index.ts";
 import {
   currentWorkspace,
   readGitRevisionFile,
@@ -18,13 +14,17 @@ import {
   parseStructuredDocument,
   selectDocumentValues,
 } from "./document-inspection";
+import { markFailure } from "./failure-origin";
 import {
+  capabilitySourceLimit,
   type FileCapabilities,
   type FileReadMode,
+  inspectCapabilitySnapshot,
   inspectFileCapabilities,
+  readWorkingSnapshot,
 } from "./file-capabilities";
-import { FILE_HASH_CHUNK_BYTES, sha256, sha256File } from "./hash";
-import { compileLineMatcher } from "./match-pattern";
+import { sha256File } from "./hash";
+import { compileLineMatcher, MAX_SOURCE_BYTES } from "./match-pattern";
 import { PathPolicyError } from "./path-policy";
 import { resolveWritablePath } from "./paths";
 
@@ -141,13 +141,19 @@ export type BatchOutcome<T> =
   | { status: "fulfilled"; value: T }
   | { status: "rejected"; error: BatchItemError };
 
+// Keep the throwable out of public results, including their own properties.
+const batchOrigins = new WeakMap<BatchItemError, unknown>();
+export function batchErrorOrigin(item: BatchItemError) {
+  return batchOrigins.has(item) ? batchOrigins.get(item) : item;
+}
+
 function batchItemError(error: unknown): BatchItemError {
   const record =
     typeof error === "object" && error !== null
       ? (error as Record<string, unknown>)
       : {};
   const details = record.details ?? record.decision;
-  return {
+  const item = {
     message: error instanceof Error ? error.message : String(error),
     ...(typeof record.code === "string" ? { code: record.code } : {}),
     ...(details !== undefined ? { details } : {}),
@@ -158,6 +164,8 @@ function batchItemError(error: unknown): BatchItemError {
       ? { suggestedNextCall: record.suggestedNextCall }
       : {}),
   };
+  batchOrigins.set(item, error);
+  return item;
 }
 
 // Approval outcomes carry the elicitation round-trip (InputRequiredSignal)
@@ -208,14 +216,42 @@ async function mapConcurrently<Input, Output>(
   return output;
 }
 
+function readGuard(
+  message: string,
+  reason: "line_range_invalid" | "line_limit" | "byte_limit",
+) {
+  return markFailure(
+    Object.assign(new Error(message), {
+      code: "execution_failed",
+      details: {
+        stage: "read",
+        reason,
+        ...(reason === "byte_limit"
+          ? { maxBytes: FILE_READ_MAX_BYTES }
+          : { maxLines: FILE_READ_MAX_LINES }),
+      },
+      retryable: true,
+      suggestedNextCall: "file_read",
+    }),
+    "read.range",
+  );
+}
+
 function validateLineRange(start: number, end: number) {
   if (!Number.isInteger(start) || start < 0)
-    throw new Error("file_read line start must be a non-negative integer");
+    throw readGuard(
+      "file_read line start must be a non-negative integer",
+      "line_range_invalid",
+    );
   if (!Number.isInteger(end) || end <= start)
-    throw new Error("file_read line end must be greater than line start");
+    throw readGuard(
+      "file_read line end must be greater than line start",
+      "line_range_invalid",
+    );
   if (end - start > FILE_READ_MAX_LINES)
-    throw new Error(
+    throw readGuard(
       `file_read line ranges are capped at ${FILE_READ_MAX_LINES} lines`,
+      "line_limit",
     );
 }
 
@@ -225,8 +261,9 @@ function validateMaxBytes(maxBytes: number) {
     maxBytes < 1 ||
     maxBytes > FILE_READ_MAX_BYTES
   )
-    throw new Error(
+    throw readGuard(
       `file_read maxBytes must be between 1 and ${FILE_READ_MAX_BYTES}`,
+      "byte_limit",
     );
 }
 
@@ -241,6 +278,8 @@ function validateRequest(request: FileReadRequest) {
 class LineRangeCollector {
   private line = 0;
   private moreInChunk = false;
+  private done = false;
+  private bytesRead = 0;
   private readonly selected: Buffer[] = [];
   private selectedBytes = 0;
   private truncated = false;
@@ -251,31 +290,43 @@ class LineRangeCollector {
   ) {}
 
   consume(chunk: Buffer) {
+    if (this.done) return;
+    this.bytesRead += chunk.length;
     let offset = 0;
     while (offset < chunk.length) {
       const newline = chunk.indexOf(10, offset);
       const segmentEnd = newline < 0 ? chunk.length : newline + 1;
       if (this.lineSelected() && this.append(chunk, offset, segmentEnd)) {
-        this.moreInChunk = true;
-        return true;
+        this.done = true;
+        return;
       }
       offset = segmentEnd;
-      if (newline < 0) return false;
+      if (newline < 0) return;
       this.line += 1;
       if (this.line >= this.lines[1]) {
         this.moreInChunk = offset < chunk.length;
-        return true;
+        this.done = true;
+        return;
       }
     }
-    return false;
   }
 
-  result(fileSize: number, bytesRead: number) {
+  result(fileSize: number) {
     const contentBuffer = Buffer.concat(this.selected, this.selectedBytes);
-    const returnedLineCount = bufferLineCount(contentBuffer);
+    // Do not turn a partial final code point into a replacement character.
+    const decode = (bytes: Buffer) =>
+      new TextDecoder("utf-8", { ignoreBOM: true }).decode(bytes, {
+        stream: this.truncated,
+      });
+    let content = decode(contentBuffer);
+    if (Buffer.byteLength(content) > this.maxBytes) {
+      this.truncated = true;
+      content = decode(Buffer.from(content).subarray(0, this.maxBytes));
+    }
+    const returnedLineCount = lineCount(content);
     return {
-      content: contentBuffer.toString("utf8"),
-      hasMore: this.truncated || this.moreInChunk || bytesRead < fileSize,
+      content,
+      hasMore: this.truncated || this.moreInChunk || this.bytesRead < fileSize,
       lines: {
         requested: this.lines,
         returned: [this.lines[0], this.lines[0] + returnedLineCount],
@@ -293,72 +344,90 @@ class LineRangeCollector {
     const length = segmentEnd - offset;
     if (length > remaining) {
       if (remaining > 0) {
-        this.selected.push(chunk.subarray(offset, offset + remaining));
+        this.selected.push(
+          Buffer.from(chunk.subarray(offset, offset + remaining)),
+        );
         this.selectedBytes += remaining;
       }
       this.truncated = true;
       return true;
     }
     if (length > 0) {
-      this.selected.push(chunk.subarray(offset, segmentEnd));
+      this.selected.push(Buffer.from(chunk.subarray(offset, segmentEnd)));
       this.selectedBytes += length;
     }
     return false;
   }
 }
 
-function bufferLineCount(content: Buffer) {
+function lineCount(content: string) {
   let count = 0;
   for (
-    let newline = content.indexOf(10);
+    let newline = content.indexOf("\n");
     newline >= 0;
-    newline = content.indexOf(10, newline + 1)
+    newline = content.indexOf("\n", newline + 1)
   )
-    count += 1;
-  if (content.length > 0 && content.at(-1) !== 10) count += 1;
+    count++;
+  if (content && !content.endsWith("\n")) count++;
   return count;
 }
 
-async function readLineRange(
-  filePath: string,
-  fileSize: number,
-  lines: [number, number],
-  maxBytes: number,
+async function readSnapshot(
+  resolved: string,
   signal: AbortSignal,
+  historical: boolean,
+  retain: number,
+  collector?: LineRangeCollector | MatchLineCollector,
 ) {
-  signal.throwIfAborted();
-  const collector = new LineRangeCollector(lines, maxBytes);
   const hash = createHash("sha256");
-  const stream = createReadStream(filePath, {
-    highWaterMark: FILE_HASH_CHUNK_BYTES,
-    signal,
-  });
-  let collecting = true;
-  let rangeBytesRead = 0;
-  try {
-    for await (const raw of stream) {
-      signal.throwIfAborted();
-      const chunk = Buffer.isBuffer(raw) ? raw : Buffer.from(raw);
-      hash.update(chunk);
-      if (collecting) {
-        rangeBytesRead += chunk.length;
-        if (collector.consume(chunk)) collecting = false;
-      }
-    }
-    signal.throwIfAborted();
-    return {
-      ...collector.result(fileSize, rangeBytesRead),
-      sha256: hash.digest("hex"),
-    };
-  } finally {
-    stream.destroy();
+  if (!historical) {
+    const snapshot = await readWorkingSnapshot(
+      resolved,
+      retain,
+      signal,
+      (chunk) => {
+        hash.update(chunk);
+        collector?.consume(chunk);
+      },
+    );
+    return { ...snapshot, sha256: hash.digest("hex") };
   }
+  let size = 0;
+  let retained = Buffer.alloc(0);
+  const consume = async (view: Uint8Array, sinkSignal: AbortSignal) => {
+    sinkSignal.throwIfAborted();
+    const chunk = Buffer.from(view.buffer, view.byteOffset, view.byteLength);
+    hash.update(chunk);
+    if (size < retain) {
+      const end = Math.min(size + chunk.length, retain);
+      if (end > retained.length) {
+        const grown = Buffer.allocUnsafe(
+          Math.min(retain, Math.max(end, retained.length * 2)),
+        );
+        retained.copy(grown);
+        retained = grown;
+      }
+      chunk.copy(retained, size, 0, end - size);
+    }
+    collector?.consume(chunk);
+    size += chunk.length;
+  };
+  await streamRevisionBytes(resolved, signal, consume);
+  signal.throwIfAborted();
+  const bytes = retained.subarray(0, Math.min(size, retain));
+  return {
+    bytes,
+    size,
+    binary: bytes.subarray(0, 8192).includes(0),
+    sha256: hash.digest("hex"),
+  };
 }
 
 interface CompiledMatch {
   contextLines: number;
   maxMatches?: number;
-  find(text: string): number[];
+  literalWidth?: number;
+  iterateMatches(line: string): Iterable<number>;
 }
 
 function compileMatch(match: FileMatchRequest): CompiledMatch {
@@ -370,8 +439,9 @@ function compileMatch(match: FileMatchRequest): CompiledMatch {
     contextLines < 0 ||
     contextLines > FILE_READ_MAX_LINES
   )
-    throw new Error(
+    throw readGuard(
       `file_read match contextLines must be between 0 and ${FILE_READ_MAX_LINES}`,
+      "line_limit",
     );
   if (
     match.maxMatches !== undefined &&
@@ -386,9 +456,8 @@ function compileMatch(match: FileMatchRequest): CompiledMatch {
   return {
     contextLines,
     maxMatches: match.maxMatches,
-    find(text) {
-      return matcher.find(text);
-    },
+    literalWidth: match.regex ? undefined : match.pattern.length,
+    iterateMatches: matcher.iterateMatches,
   };
 }
 
@@ -397,24 +466,19 @@ function compileMatch(match: FileMatchRequest): CompiledMatch {
 const MATCH_RESULT_OVERHEAD_BYTES = 64;
 
 class MatchLineCollector {
-  private pending: Buffer[] = [];
+  private readonly decoder = new TextDecoder("utf-8", { ignoreBOM: true });
+  private pending = "";
   private pendingBytes = 0;
+  private openLine = false;
   private line0 = 0;
   private readonly emittedLines: string[] = [];
   private readonly emittedLineNumbers: number[] = [];
-  // Charged for emitted content lines and for each recorded match's text
-  // plus fixed per-match overhead, so serialized matches cannot expand
-  // output beyond maxBytes.
   private outputBytes = 0;
   private readonly matches: FileMatchResult[] = [];
-  private readonly ringBuffer: Array<
-    { line0: number; raw: string } | undefined
-  >;
-  private ringStart = 0;
-  private ringCount = 0;
-  private lastEmittedLine0 = -1;
+  private readonly ring: { line0: number; raw: string; bytes: number }[] = [];
+  private ringBytes = 0;
+  private droppedThrough = -1;
   private postContextRemaining = 0;
-  private stopped = false;
   private truncated = false;
 
   constructor(
@@ -422,45 +486,46 @@ class MatchLineCollector {
     private readonly bounds: [number, number],
     private readonly requestedLines: [number, number] | undefined,
     private readonly maxBytes: number,
-  ) {
-    this.ringBuffer = plan.contextLines > 0 ? new Array(plan.contextLines) : [];
-  }
+  ) {}
 
   consume(chunk: Buffer) {
     let offset = 0;
     while (offset < chunk.length) {
       const newline = chunk.indexOf(10, offset);
-      const segmentEnd = newline < 0 ? chunk.length : newline + 1;
-      this.pending.push(chunk.subarray(offset, segmentEnd));
-      this.pendingBytes += segmentEnd - offset;
-      offset = segmentEnd;
-      if (newline < 0) return;
-      const raw = Buffer.concat(this.pending, this.pendingBytes).toString(
-        "utf8",
-      );
-      this.pending.length = 0;
-      this.pendingBytes = 0;
-      this.processLine(raw);
+      const end = newline < 0 ? chunk.length : newline + 1;
+      this.openLine = newline < 0;
+      if (
+        !this.truncated &&
+        this.line0 >= this.bounds[0] &&
+        this.line0 < this.bounds[1]
+      ) {
+        this.append(
+          this.decoder.decode(chunk.subarray(offset, end), {
+            stream: this.openLine,
+          }),
+          !this.openLine,
+        );
+      }
+      if (!this.openLine) this.line0++;
+      offset = end;
     }
   }
 
   result() {
-    if (this.pendingBytes > 0) {
-      const raw = Buffer.concat(this.pending, this.pendingBytes).toString(
-        "utf8",
-      );
-      this.pending.length = 0;
-      this.pendingBytes = 0;
-      this.processLine(raw);
+    if (this.openLine) {
+      if (
+        !this.truncated &&
+        this.line0 >= this.bounds[0] &&
+        this.line0 < this.bounds[1]
+      )
+        this.append(this.decoder.decode(), true);
+      this.line0++;
     }
-    const totalLines = this.line0;
     return {
       content: this.emittedLines.join(""),
-      hasMore:
-        this.truncated ||
-        (Number.isFinite(this.bounds[1]) && totalLines > this.bounds[1]),
+      hasMore: this.truncated || this.line0 > this.bounds[1],
       lines: {
-        requested: this.requestedLines ?? ([0, totalLines] as [number, number]),
+        requested: this.requestedLines ?? ([0, this.line0] as [number, number]),
         returned: this.emittedLineNumbers,
       },
       matches: this.matches,
@@ -468,126 +533,134 @@ class MatchLineCollector {
     };
   }
 
-  private processLine(raw: string) {
-    const current = this.line0;
-    this.line0 += 1;
-    if (this.stopped || current < this.bounds[0] || current >= this.bounds[1])
-      return;
-    const text = raw.replace(/\r?\n$/, "");
-    const hits = this.plan.find(text);
-    if (hits.length) {
-      if (
-        this.plan.maxMatches !== undefined &&
-        this.matches.length >= this.plan.maxMatches
-      ) {
+  private append(part: string, complete: boolean) {
+    this.pendingBytes += Buffer.byteLength(part);
+    if (!this.plan.literalWidth && this.pendingBytes > MAX_SOURCE_BYTES) {
+      // Reserve a possible split CRLF, but count a lone CR at EOF.
+      const lf = part.endsWith("\n") ? 1 : 0;
+      const last = part.length > lf ? part.at(-1 - lf) : this.pending.at(-1);
+      const cr = (lf || !complete) && last === "\r" ? 1 : 0;
+      if (this.pendingBytes - lf - cr > MAX_SOURCE_BYTES) {
+        this.pending = "";
         this.truncated = true;
-        this.stopped = true;
         return;
       }
-      for (let ringIndex = 0; ringIndex < this.ringCount; ringIndex += 1) {
-        const entry = this.ringBuffer[
-          (this.ringStart + ringIndex) % this.plan.contextLines
-        ] as { line0: number; raw: string };
-        if (entry.line0 > this.lastEmittedLine0 && !this.emit(entry)) return;
+    }
+    this.pending += part;
+    // A regex needs a whole logical line. An oversized literal line cannot
+    // be emitted, so only its hit status and a boundary overlap matter.
+    const width = this.plan.literalWidth;
+    if (width && this.pendingBytes > this.maxBytes - this.outputBytes) {
+      const probe = complete
+        ? this.pending.replace(/\r?\n$/, "")
+        : this.pending.endsWith("\r")
+          ? this.pending.slice(0, -1)
+          : this.pending;
+      if (
+        this.postContextRemaining ||
+        !this.plan.iterateMatches(probe)[Symbol.iterator]().next().done
+      )
+        this.truncated = true;
+      // No older context can bridge a missing line.
+      this.ring.length = 0;
+      this.ringBytes = 0;
+      this.droppedThrough = this.line0;
+      this.pending = complete ? "" : this.pending.slice(-width);
+    } else if (complete) {
+      this.processLine(this.pending, this.pendingBytes);
+      this.pending = "";
+    }
+    if (complete) this.pendingBytes = 0;
+  }
+
+  private processLine(raw: string, bytes: number) {
+    const text = raw.replace(/\r?\n$/, "");
+    const entry = { line0: this.line0, raw, bytes };
+    let matched = false;
+    const charge = Buffer.byteLength(text) + MATCH_RESULT_OVERHEAD_BYTES;
+    for (const index of this.plan.iterateMatches(text)) {
+      if (this.matches.length >= (this.plan.maxMatches ?? Infinity)) {
+        this.truncated = true;
+        return;
       }
-      this.ringCount = 0;
-      this.ringStart = 0;
-      if (!this.emit({ line0: current, raw })) return;
-      const charge =
-        Buffer.byteLength(text, "utf8") + MATCH_RESULT_OVERHEAD_BYTES;
-      for (const index of hits) {
+      if (!matched) {
         if (
-          this.plan.maxMatches !== undefined &&
-          this.matches.length >= this.plan.maxMatches
+          this.droppedThrough >= 0 &&
+          this.line0 - this.droppedThrough <= this.plan.contextLines
         ) {
           this.truncated = true;
-          this.stopped = true;
-          break;
+          return;
         }
-        if (charge > this.maxBytes - this.outputBytes) {
-          this.truncated = true;
-          this.stopped = true;
-          break;
-        }
-        this.outputBytes += charge;
-        this.matches.push({ line: current + 1, column: index + 1, text });
+        for (const before of this.ring) if (!this.emit(before)) return;
+        this.ring.length = 0;
+        this.ringBytes = 0;
+        if (!this.emit(entry)) return;
+        matched = true;
+        this.postContextRemaining = this.plan.contextLines;
       }
-      if (this.stopped) return;
-      this.postContextRemaining = this.plan.contextLines;
-      return;
+      if (charge > this.maxBytes - this.outputBytes) {
+        this.truncated = true;
+        return;
+      }
+      this.outputBytes += charge;
+      this.matches.push({ line: this.line0 + 1, column: index + 1, text });
     }
+    if (matched) return;
     if (this.postContextRemaining > 0) {
-      if (!this.emit({ line0: current, raw })) return;
-      this.postContextRemaining -= 1;
-      return;
-    }
-    if (this.plan.contextLines > 0) {
-      const capacity = this.plan.contextLines;
-      if (this.ringCount < capacity) {
-        this.ringBuffer[(this.ringStart + this.ringCount) % capacity] = {
-          line0: current,
-          raw,
-        };
-        this.ringCount += 1;
-      } else {
-        this.ringBuffer[this.ringStart] = { line0: current, raw };
-        this.ringStart = (this.ringStart + 1) % capacity;
+      this.emit(entry);
+      this.postContextRemaining--;
+    } else if (this.plan.contextLines) {
+      this.ring.push(entry);
+      this.ringBytes += bytes;
+      while (
+        this.ring.length > this.plan.contextLines ||
+        this.ringBytes > this.maxBytes - this.outputBytes
+      ) {
+        const dropped = this.ring.shift()!;
+        this.ringBytes -= dropped.bytes;
+        this.droppedThrough = Math.max(this.droppedThrough, dropped.line0);
       }
     }
   }
 
-  private emit(entry: { line0: number; raw: string }) {
-    const bytes = Buffer.byteLength(entry.raw, "utf8");
-    if (bytes > this.maxBytes - this.outputBytes) {
+  private emit(entry: { line0: number; raw: string; bytes: number }) {
+    if (entry.bytes > this.maxBytes - this.outputBytes) {
       this.truncated = true;
-      this.stopped = true;
       return false;
     }
     this.emittedLines.push(entry.raw);
     this.emittedLineNumbers.push(entry.line0);
-    this.outputBytes += bytes;
-    this.lastEmittedLine0 = entry.line0;
+    this.outputBytes += entry.bytes;
     return true;
   }
 }
 
-async function readMatchRange(
-  filePath: string,
-  plan: CompiledMatch,
-  bounds: [number, number],
-  requestedLines: [number, number] | undefined,
-  maxBytes: number,
+/**
+ * Commit only after Git succeeds. Do not retain borrowed views; after async
+ * work check the sink signal, which also includes Git's own deadline.
+ */
+export async function streamRevisionBytes(
+  resolved: string,
   signal: AbortSignal,
-) {
+  consume: (bytes: Uint8Array, sinkSignal: AbortSignal) => Promise<void>,
+): Promise<void> {
   signal.throwIfAborted();
-  const collector = new MatchLineCollector(
-    plan,
-    bounds,
-    requestedLines,
-    maxBytes,
-  );
-  const hash = createHash("sha256");
-  const stream = createReadStream(filePath, {
-    highWaterMark: FILE_HASH_CHUNK_BYTES,
+  const workspace = currentWorkspace();
+  if (!workspace) throw new Error("workspace_context_required");
+  await readGitRevisionFile(
+    workspace.git,
+    workspace.selectedRevision,
+    resolved,
     signal,
-  });
-  try {
-    for await (const raw of stream) {
-      signal.throwIfAborted();
-      const chunk = Buffer.isBuffer(raw) ? raw : Buffer.from(raw);
-      hash.update(chunk);
-      collector.consume(chunk);
-    }
-    signal.throwIfAborted();
-    return { ...collector.result(), sha256: hash.digest("hex") };
-  } finally {
-    stream.destroy();
-  }
+    undefined,
+    consume,
+  );
 }
 
 export async function readWorkspaceRevisionBytes(
   resolved: string,
   signal?: AbortSignal,
+  maxBytes?: number,
 ): Promise<Uint8Array | undefined> {
   signal?.throwIfAborted();
   const workspace = currentWorkspace();
@@ -598,6 +671,7 @@ export async function readWorkspaceRevisionBytes(
     workspace.selectedRevision,
     resolved,
     signal,
+    maxBytes,
   );
 }
 
@@ -605,13 +679,20 @@ async function hashFileSafely(filePath: string, signal: AbortSignal) {
   signal.throwIfAborted();
   const resolved = await resolveWritablePath(filePath, "read");
   signal.throwIfAborted();
-  const bytes = await readWorkspaceRevisionBytes(resolved, signal);
-  if (bytes)
+  const workspace = currentWorkspace();
+  if (workspace && workspace.selectedRevision.selector.kind !== "working") {
+    const hash = createHash("sha256");
+    let size = 0;
+    await streamRevisionBytes(resolved, signal, async (bytes) => {
+      hash.update(bytes);
+      size += bytes.length;
+    });
     return {
       filePath: resultPathFor(resolved),
-      sha256: sha256(bytes),
-      size: bytes.byteLength,
+      sha256: hash.digest("hex"),
+      size,
     };
+  }
   const metadata = await stat(resolved);
   if (!metadata.isFile()) throw new Error(`Not a regular file: ${filePath}`);
   return {
@@ -632,10 +713,23 @@ export async function inspectWorkspaceFileCapabilitiesSafely(
         signal.throwIfAborted();
         const resolved = await resolveWritablePath(filePath, "read");
         signal.throwIfAborted();
-        const historical = await readWorkspaceRevisionBytes(resolved, signal);
-        signal.throwIfAborted();
+        const workspace = currentWorkspace();
+        const historical =
+          workspace && workspace.selectedRevision.selector.kind !== "working"
+            ? await readSnapshot(
+                resolved,
+                signal,
+                true,
+                capabilitySourceLimit(resolved, undefined, true),
+              )
+            : undefined;
         const capabilities = historical
-          ? await historicalCapabilities(resolved, historical)
+          ? await historicalCapabilities(
+              resolved,
+              historical.bytes,
+              undefined,
+              historical.size,
+            )
           : await inspectFileCapabilities(resolved, undefined, signal, parse);
         return { ...capabilities, filePath: resultPathFor(resolved) };
       },
@@ -713,24 +807,32 @@ function assertTextModeEnabled(
   );
 }
 
-async function readDocumentAst(
+function readDocumentAst(
   resolved: string,
   size: number,
   selectors: string[] | undefined,
-  historicalSource?: string,
-): Promise<unknown> {
+  source: string,
+): unknown {
   if (size > FILE_READ_MAX_BYTES)
-    throw Object.assign(
-      new Error(
-        `Structured document exceeds the ${FILE_READ_MAX_BYTES}-byte inspection limit; use bounded text mode`,
+    throw markFailure(
+      Object.assign(
+        new Error(
+          `Structured document exceeds the ${FILE_READ_MAX_BYTES}-byte inspection limit; use bounded text mode`,
+        ),
+        {
+          code: "document_source_too_large",
+          details: {
+            stage: "read",
+            reason: "byte_limit",
+            maxBytes: FILE_READ_MAX_BYTES,
+          },
+          retryable: true,
+          suggestedNextCall: "file_read",
+        },
       ),
-      {
-        code: "document_source_too_large",
-        retryable: true,
-        suggestedNextCall: "file_read",
-      },
+      "read.range",
     );
-  const source = historicalSource ?? (await Bun.file(resolved).text());
+
   return {
     schema: "ast-mcp.document-read.v1",
     values: selectDocumentValues(
@@ -741,21 +843,17 @@ async function readDocumentAst(
   };
 }
 
-async function readSourceAst(
-  resolved: string,
+function readSourceAst(
   symbols: string[] | undefined,
-  language: string,
   source: string,
-  signal: AbortSignal,
-  parse: ParserWorkerPool["parse"],
-): Promise<unknown> {
-  const facts = await parse(
-    {
-      languageId: language as ParserLanguageId,
-      source,
-    },
-    { signal },
-  );
+  facts: Awaited<ReturnType<typeof inspectCapabilitySnapshot>>["facts"],
+): unknown {
+  if (!facts)
+    throw Object.assign(new Error("Source AST language is unavailable"), {
+      code: "ast_capability_unavailable",
+      retryable: true,
+      suggestedNextCall: "file_capabilities",
+    });
   const requested = new Set(symbols ?? []);
   const selected = symbols?.length
     ? facts.symbols.filter(
@@ -785,37 +883,11 @@ async function readSourceAst(
   };
 }
 
-async function readAst(
-  request: FileReadRequest,
-  resolved: string,
-  size: number,
-  capabilities: FileCapabilities,
-  historicalSource: string,
-  signal: AbortSignal,
-  parse: ParserWorkerPool["parse"],
-): Promise<unknown> {
-  if (capabilities.kind === "document")
-    return readDocumentAst(resolved, size, request.selectors, historicalSource);
-  if (!capabilities.language)
-    throw Object.assign(new Error("Source AST language is unavailable"), {
-      code: "ast_capability_unavailable",
-      retryable: true,
-      suggestedNextCall: "file_capabilities",
-    });
-  return readSourceAst(
-    resolved,
-    request.symbols,
-    capabilities.language,
-    historicalSource,
-    signal,
-    parse,
-  );
-}
-
 export async function historicalCapabilities(
   resolved: string,
   bytes: Uint8Array,
   languageOverride?: string,
+  size = bytes.byteLength,
 ): Promise<FileCapabilities> {
   const config = await currentConfig();
   const source = Buffer.from(bytes);
@@ -825,7 +897,7 @@ export async function historicalCapabilities(
     extension,
   );
   let parseStatus: FileCapabilities["parseStatus"] = "unsupported";
-  if (document && !binary && bytes.byteLength <= FILE_READ_MAX_BYTES) {
+  if (document && !binary && size <= FILE_READ_MAX_BYTES) {
     try {
       parseStructuredDocument(resolved, source.toString("utf8"));
       parseStatus = "parseable";
@@ -861,7 +933,7 @@ export async function historicalCapabilities(
         : 1
       : undefined,
     parseStatus,
-    size: bytes.byteLength,
+    size,
   };
 }
 
@@ -885,150 +957,96 @@ async function readFileWithSignal(
   const matchPlan = request.match ? compileMatch(request.match) : undefined;
   const resolved = await resolveWritablePath(request.filePath, "read");
   signal.throwIfAborted();
-  const historical = await readWorkspaceRevisionBytes(resolved, signal);
-  const historicalBytes = historical ? Buffer.from(historical) : undefined;
-  const metadata = historicalBytes ? undefined : await stat(resolved);
-  if (metadata && !metadata.isFile())
-    throw new Error(`Not a regular file: ${request.filePath}`);
-  const size = historicalBytes?.byteLength ?? Number(metadata?.size ?? 0);
   const requestedMode = request.mode ?? "auto";
   const includeCapabilities = request.includeCapabilities ?? false;
-  const capabilities =
-    (requestedMode === "text" || matchPlan) && !includeCapabilities
-      ? undefined
-      : historicalBytes
-        ? await historicalCapabilities(
+  const inspect =
+    includeCapabilities || (requestedMode !== "text" && !matchPlan);
+  if (!inspect)
+    assertTextModeEnabled(resolved, (await currentConfig()).files.read.modes);
+  const { lines, maxBytes } = validateRequest(request);
+  const collector = matchPlan
+    ? new MatchLineCollector(
+        matchPlan,
+        request.lines ?? [0, Infinity],
+        request.lines,
+        maxBytes,
+      )
+    : new LineRangeCollector(lines, maxBytes);
+  const workspace = currentWorkspace();
+  const historical = Boolean(
+    workspace && workspace.selectedRevision.selector.kind !== "working",
+  );
+  const snapshot = await readSnapshot(
+    resolved,
+    signal,
+    historical,
+    inspect ? capabilitySourceLimit(resolved, request.language, historical) : 0,
+    collector,
+  );
+  const { size, bytes, sha256 } = snapshot;
+  const inspection = !inspect
+    ? undefined
+    : historical
+      ? {
+          capabilities: await historicalCapabilities(
             resolved,
-            historicalBytes,
+            bytes,
             request.language,
-          )
-        : await inspectFileCapabilities(
-            resolved,
-            request.language,
-            signal,
-            parse,
-          );
+            size,
+          ),
+          facts: undefined,
+        }
+      : await inspectCapabilitySnapshot(
+          resolved,
+          request.language,
+          snapshot,
+          signal,
+          parse,
+        );
   signal.throwIfAborted();
-  const displayFilePath = resultPathFor(resolved);
+  const capabilities = inspection?.capabilities;
+  const filePath = resultPathFor(resolved);
   const emitCapabilities = capabilities
-    ? { ...capabilities, filePath: displayFilePath }
+    ? { ...capabilities, filePath }
     : undefined;
   if (
-    capabilities &&
-    !matchPlan &&
     requestedMode === "ast" &&
-    capabilities.kind === "document" &&
+    capabilities?.kind === "document" &&
     size > FILE_READ_MAX_BYTES
   )
-    await readDocumentAst(resolved, size, request.selectors, "");
-  const resolvedMode = matchPlan
-    ? "text"
-    : capabilities
-      ? resolveReadMode(requestedMode, capabilities)
-      : "text";
-  if (capabilities)
-    assertReadMode(
-      resolved,
-      requestedMode,
-      resolvedMode,
-      emitCapabilities ?? capabilities,
-    );
-  else
-    assertTextModeEnabled(resolved, (await currentConfig()).files.read.modes);
+    readDocumentAst(resolved, size, request.selectors, "");
+  const resolvedMode =
+    matchPlan || !capabilities
+      ? "text"
+      : resolveReadMode(requestedMode, capabilities);
+  if (emitCapabilities)
+    assertReadMode(resolved, requestedMode, resolvedMode, emitCapabilities);
+  const common = {
+    ...(includeCapabilities && emitCapabilities
+      ? { capabilities: emitCapabilities }
+      : {}),
+    filePath,
+    requestedMode,
+    resolvedMode,
+    sha256,
+    size,
+  };
   if (resolvedMode === "ast" && capabilities) {
-    const digest = historicalBytes
-      ? sha256(historicalBytes)
-      : await sha256File(resolved, signal);
-    signal.throwIfAborted();
-    const ast = await readAst(
-      request,
-      resolved,
-      size,
-      capabilities,
-      historicalBytes?.toString("utf8") ??
-        (await readFile(resolved, { encoding: "utf8", signal })),
-      signal,
-      parse,
-    );
+    const source = bytes.toString("utf8");
+    const ast =
+      capabilities.kind === "document"
+        ? readDocumentAst(resolved, size, request.selectors, source)
+        : readSourceAst(request.symbols, source, inspection?.facts);
     return {
+      ...common,
       ast,
-      ...(includeCapabilities
-        ? { capabilities: emitCapabilities ?? capabilities }
-        : {}),
       content: JSON.stringify(ast),
-      filePath: displayFilePath,
       hasMore: false,
       lines: { requested: [0, 0], returned: [0, 0] },
-      requestedMode,
-      resolvedMode,
-      sha256: digest,
-      size,
       truncated: false,
     };
   }
-  if (matchPlan) {
-    const matchMaxBytes = request.maxBytes ?? FILE_READ_MAX_BYTES;
-    validateMaxBytes(matchMaxBytes);
-    if (request.lines) validateLineRange(request.lines[0], request.lines[1]);
-    const bounds: [number, number] = request.lines ?? [
-      0,
-      Number.POSITIVE_INFINITY,
-    ];
-    const matchSlice = historicalBytes
-      ? (() => {
-          signal.throwIfAborted();
-          const collector = new MatchLineCollector(
-            matchPlan,
-            bounds,
-            request.lines,
-            matchMaxBytes,
-          );
-          collector.consume(historicalBytes);
-          return {
-            ...collector.result(),
-            sha256: sha256(historicalBytes),
-          };
-        })()
-      : await readMatchRange(
-          resolved,
-          matchPlan,
-          bounds,
-          request.lines,
-          matchMaxBytes,
-          signal,
-        );
-    return {
-      ...matchSlice,
-      ...(includeCapabilities && capabilities
-        ? { capabilities: emitCapabilities }
-        : {}),
-      filePath: displayFilePath,
-      requestedMode,
-      resolvedMode,
-      size,
-    };
-  }
-  const { lines, maxBytes } = validateRequest(request);
-  const slice = historicalBytes
-    ? (() => {
-        const collector = new LineRangeCollector(lines, maxBytes);
-        collector.consume(historicalBytes);
-        return {
-          ...collector.result(size, size),
-          sha256: sha256(historicalBytes),
-        };
-      })()
-    : await readLineRange(resolved, size, lines, maxBytes, signal);
-  return {
-    ...slice,
-    ...(includeCapabilities && capabilities
-      ? { capabilities: emitCapabilities }
-      : {}),
-    filePath: displayFilePath,
-    requestedMode,
-    resolvedMode,
-    size,
-  };
+  return { ...common, ...collector.result(size) };
 }
 
 export async function readFileSafely(

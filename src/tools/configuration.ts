@@ -8,7 +8,7 @@ import { z } from "zod";
 import { currentConfig } from "../config";
 import { configRegistry } from "../config/registry";
 import { cliSchema } from "../config/schema-common";
-import { safetyCoreFields } from "../config/v2-schema";
+import { patchStrategiesSchema, safetyCoreFields } from "../config/v2-schema";
 import {
   toolFailure,
   toolOutputSchema,
@@ -24,7 +24,9 @@ import {
 } from "../intelligence/workspace/context.ts";
 import { applyConfigCore, applyConfigPaths } from "../runtime/config-write";
 import {
+  DOCUMENT_RESULT_MAX_BYTES,
   parseStructuredDocument,
+  projectSelections,
   selectDocumentValue,
 } from "../runtime/document-inspection";
 import { readWorkspaceRevisionBytes } from "../runtime/file-read.ts";
@@ -49,8 +51,9 @@ function skipJsonTrivia(source: string, start: number): number {
       continue;
     }
     if (source.startsWith("//", cursor)) {
-      const newline = source.indexOf("\n", cursor + 2);
-      cursor = newline < 0 ? source.length : newline + 1;
+      cursor += 2;
+      while (cursor < source.length && !/[\r\n]/.test(source[cursor] ?? ""))
+        cursor++;
       continue;
     }
     if (source.startsWith("/*", cursor)) {
@@ -91,7 +94,7 @@ function nextJsonLocationToken(
   if ("{}[],:".includes(punctuation))
     return { end: start + 1, start, text: punctuation };
   let end = start + 1;
-  while (end < source.length && !/[\s{}[\],:]/.test(source[end] ?? ""))
+  while (end < source.length && !/[\s{}[\],:/]/.test(source[end] ?? ""))
     end += 1;
   return { end, start, text: source.slice(start, end) };
 }
@@ -105,7 +108,7 @@ function walkJsonObject(
   source: string,
   cursor: number,
   pointer: string,
-  locations: Map<string, number>,
+  locations: Map<string, number | undefined>,
 ): number {
   while (true) {
     const key = nextJsonLocationToken(source, cursor);
@@ -132,7 +135,7 @@ function walkJsonArray(
   source: string,
   cursor: number,
   pointer: string,
-  locations: Map<string, number>,
+  locations: Map<string, number | undefined>,
 ): number {
   let index = 0;
   while (true) {
@@ -157,12 +160,12 @@ function walkJsonValue(
   source: string,
   cursor: number,
   pointer: string,
-  locations: Map<string, number>,
+  locations: Map<string, number | undefined>,
   location?: number,
 ): number {
   const token = nextJsonLocationToken(source, cursor);
   if (!token) return cursor;
-  locations.set(pointer, location ?? token.start);
+  if (locations.has(pointer)) locations.set(pointer, location ?? token.start);
   if (token.text === "{")
     return walkJsonObject(source, token.end, pointer, locations);
   if (token.text === "[")
@@ -170,55 +173,34 @@ function walkJsonValue(
   return token.end;
 }
 
-function jsonPointerLocations(source: string): Map<string, number> {
-  const locations = new Map<string, number>();
+function jsonPointerLocations(source: string, selectors: readonly string[]) {
+  const locations = new Map<string, number | undefined>(
+    selectors.map((pointer) => [pointer, undefined]),
+  );
   walkJsonValue(source, 0, "", locations);
   return locations;
 }
 
-function allOccurrences(source: string, candidate: string): number[] {
-  const positions: number[] = [];
-  let cursor = 0;
-  while (cursor < source.length) {
-    const position = source.indexOf(candidate, cursor);
-    if (position < 0) break;
-    positions.push(position);
-    cursor = position + Math.max(candidate.length, 1);
-  }
-  return positions;
-}
-
-function fallbackLocationPosition(source: string, selector: string) {
-  const token = selector
-    .split("/")
-    .at(-1)
-    ?.replaceAll("~1", "/")
-    .replaceAll("~0", "~");
-  if (!token) return undefined;
-  const candidates = [`"${token}"`, `'${token}'`, `${token}:`, `${token} =`];
-  const positions = [
-    ...new Set(
-      candidates.flatMap((candidate) => allOccurrences(source, candidate)),
-    ),
-  ];
-  return positions.length === 1 ? positions[0] : undefined;
-}
-
-function sourceLocation(source: string, selector: string, extension: string) {
-  const position =
-    extension === ".json" || extension === ".jsonc"
-      ? jsonPointerLocations(source).get(selector)
-      : selector === ""
-        ? 0
-        : fallbackLocationPosition(source, selector);
+function sourceLocation(
+  source: string,
+  selector: string,
+  locations?: Map<string, number | undefined>,
+) {
+  // Without a path-aware source map, a matching leaf can belong to another key.
+  const position = locations
+    ? locations.get(selector)
+    : selector === ""
+      ? 0
+      : undefined;
   if (position === undefined) return { selector };
-  const preceding = source.slice(0, position);
-  const lines = preceding.split("\n");
-  return {
-    column: (lines.at(-1)?.length ?? 0) + 1,
-    line: lines.length,
-    selector,
-  };
+  let line = 1;
+  let start = 0;
+  for (const match of source.matchAll(/\r\n?|\n/g)) {
+    if (match.index >= position) break;
+    line++;
+    start = match.index + match[0].length;
+  }
+  return { column: position - start + 1, line, selector };
 }
 
 const DOCUMENT_SOURCE_LIMIT = 1024 * 1024;
@@ -463,30 +445,40 @@ export default function registerConfigurationTools(
         return toolSuccess(
           await execute(
             { filePath, revision, workspaceId },
-            async () => {
+            async (signal) => {
               const resolved = await resolveWorkspacePath(filePath);
-              const historical = await readWorkspaceRevisionBytes(resolved);
+              const historical = await readWorkspaceRevisionBytes(
+                resolved,
+                signal,
+                DOCUMENT_SOURCE_LIMIT,
+              ).catch((error) => {
+                if (error?.code === "git_output_limit_exceeded")
+                  throw documentTooLarge();
+                throw error;
+              });
               const bytes = historical
                 ? Buffer.from(historical)
                 : await readBoundedDocument(resolved);
               const source = bytes.toString("utf8");
               const document = parseStructuredDocument(resolved, source);
-              const values = selectors.map((selector) => ({
-                location: sourceLocation(
-                  source,
-                  selector,
-                  path.extname(resolved).toLowerCase(),
-                ),
-                selector,
-                value: selectDocumentValue(document, selector),
-              }));
-              if (Buffer.byteLength(JSON.stringify(values)) > 256 * 1024)
-                throw Object.assign(
-                  new Error(
-                    "document_query result exceeds the 256 KiB limit; use narrower selectors",
-                  ),
-                  { code: "document_result_too_large", retryable: true },
-                );
+              const extension = path.extname(resolved).toLowerCase();
+              const locations =
+                extension === ".json" || extension === ".jsonc"
+                  ? jsonPointerLocations(source, selectors)
+                  : undefined;
+              const values = projectSelections(
+                selectors,
+                (selector) => {
+                  const value = selectDocumentValue(document, selector);
+                  // A later duplicate ancestor can remove a previously visited key.
+                  const location =
+                    value === undefined
+                      ? { selector }
+                      : sourceLocation(source, selector, locations);
+                  return { location, selector, value };
+                },
+                DOCUMENT_RESULT_MAX_BYTES,
+              );
               return {
                 filePath: resolved,
                 sha256: sha256(bytes),
@@ -552,10 +544,7 @@ export default function registerConfigurationTools(
                     .max(4)
                     .optional(),
                   sql: sqlAssistanceOptionsSchema.optional(),
-                  strategies: z
-                    .array(z.enum(["ast", "aider_block"]))
-                    .max(2)
-                    .optional(),
+                  strategies: patchStrategiesSchema.optional(),
                 })
                 .strict()
                 .optional(),

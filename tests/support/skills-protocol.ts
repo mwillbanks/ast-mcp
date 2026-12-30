@@ -47,6 +47,11 @@ export async function exerciseSkillsRequests(
     ).error?.code,
   ).toBe(-32602);
   const tools = await request("tools/list");
+  const patch = tools.result.tools.find(
+    (tool: { name: string }) => tool.name === "file_patch",
+  );
+  expect(JSON.stringify(patch?.inputSchema)).toContain("unified_diff");
+  expect(JSON.stringify(patch?.inputSchema)).toContain("unifiedDiff");
   expect(
     tools.result.tools.some(
       (tool: { name: string }) => tool.name === "file_read",
@@ -169,8 +174,8 @@ export async function exerciseModernWorkspaceHttp(
   const file = (expectedSha256: string) => ({
     "modern.txt": {
       expectedSha256,
-      patchStrategy: "aider_block",
-      aiderBlocks: [{ search: "original\n", replace: "updated\n" }],
+      patchStrategy: "unified_diff",
+      unifiedDiff: "@@ -1,2 +1,2 @@\n a\n-b\n+B\n",
     },
   });
   const stale = await call(first, "file_patch", {
@@ -193,8 +198,8 @@ export async function exerciseModernWorkspaceHttp(
     files: file(sha),
   });
   expect(patched.isError, JSON.stringify(patched)).not.toBeTrue();
-  expect(await readFile(path.join(fixture, "modern.txt"), "utf8")).toBe(
-    "updated\n",
+  expect(await readFile(path.join(fixture, "modern.txt"))).toEqual(
+    Buffer.from("prefix\na\nB\n"),
   );
   const edited = await call(second, "workspace_status", { workspaceId });
   expect(edited.isError, JSON.stringify(edited)).not.toBeTrue();

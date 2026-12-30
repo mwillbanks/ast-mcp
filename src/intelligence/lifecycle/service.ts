@@ -27,6 +27,7 @@ export interface EmbeddingRuntimeContext {
 }
 
 export interface ParserPoolLifecycle {
+  readonly parserSlots?: number;
   close(options?: { drain?: boolean }): Promise<void>;
   parse(
     request: ParseSourceRequest,
@@ -54,6 +55,7 @@ export interface IntelligenceRuntimeOptions {
 }
 
 export interface IndexRuntimeResources {
+  parserSlots?: number;
   analyze: IntelligenceDispatcherLifecycle["analyze"];
   embedding?: {
     config: EmbeddingModelConfig;
@@ -125,6 +127,7 @@ export class IntelligenceRuntime {
           }
         : {}),
       parse: (request, options) => this.#parserPool.parse(request, options),
+      parserSlots: this.#parserPool.parserSlots,
       supports:
         this.#dispatcher.supports?.bind(this.#dispatcher) ?? (() => true),
     };

@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
+import { pathToFileURL } from "node:url";
 
 import type { McpServer, ServerContext } from "@modelcontextprotocol/server";
 
@@ -143,6 +144,29 @@ test("an older roots failure does not evict refreshed roots", async () => {
   await expect(first).rejects.toBe(failure);
   expect(await execute.clientRoots!()).toEqual(["file:///fresh"]);
   expect(calls).toBe(2);
+});
+
+test("ambiguous relative paths stop before dispatch across advertised roots", async () => {
+  const execute = executor(async () => ({
+    roots: ["first", "second"].map((name) => ({
+      uri: pathToFileURL(name).href,
+    })),
+  }));
+  let dispatched = false;
+  await expect(
+    execute(
+      { files: [{ filePath: "notes.txt" }] },
+      async () => {
+        dispatched = true;
+      },
+      undefined,
+      "file_read",
+    ),
+  ).rejects.toMatchObject({
+    code: "workspace_ambiguous",
+    suggestedNextCall: "workspace_open",
+  });
+  expect(dispatched).toBe(false);
 });
 
 test("modern requests bypass legacy roots discovery", async () => {

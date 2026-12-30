@@ -28,6 +28,20 @@ afterEach(async () => {
     roots.splice(0).map((root) => rm(root, { recursive: true, force: true })),
   );
 });
+test("the scan skips malformed data documents but catches untracked source imports", async () => {
+  const root = await temporaryRoot();
+  const target = path.join(root, "target.ts");
+  const source = "export const target = 1;\n";
+  await writeFile(target, source);
+  for (const extension of ["json", "jsonc", "toml", "yaml", "yml"])
+    await writeFile(path.join(root, `bad.${extension}`), Uint8Array.of(0xff));
+  await writeFile(path.join(root, "untracked.ts"), 'import "./target";\n');
+  await expect(
+    deleteFilesSafely({ [target]: { expectedSha256: sha256(source) } }),
+  ).rejects.toThrow("referenced by untracked.ts");
+  expect(await readFile(target, "utf8")).toBe(source);
+});
+
 test("mixed documents preserve source and JSON import protection", async () => {
   const root = await temporaryRoot();
   const source = path.join(root, "source.ts");

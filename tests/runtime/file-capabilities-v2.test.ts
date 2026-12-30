@@ -1,17 +1,22 @@
-import { afterEach, expect, test } from "bun:test";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { afterEach, expect, spyOn, test } from "bun:test";
+import * as fs from "node:fs";
+import { mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 
 import { withConfig } from "../../src/config";
-import { patchFile, patchFiles } from "../../src/patch/engine";
+import { patchFile, patchFiles, writeFileSafely } from "../../src/patch/engine";
 import { patchStrategyAdapter } from "../../src/patch/strategy";
+import { telemetryFailure } from "../../src/runtime/failure-origin";
 import {
   inspectFileCapabilities,
   inspectFileCapabilitiesSafely,
   validateStructuredCandidate,
 } from "../../src/runtime/file-capabilities";
-import { readFileSafely } from "../../src/runtime/file-read";
+import {
+  inspectWorkspaceFileCapabilitiesSafely,
+  readFileSafely,
+} from "../../src/runtime/file-read";
 import { sha256 } from "../../src/runtime/hash";
 
 const folders: string[] = [];
@@ -32,6 +37,38 @@ afterEach(async () => {
       .splice(0)
       .map((folder) => rm(folder, { force: true, recursive: true })),
   );
+});
+
+test("unified diff requires both native functions even for an explicit allowlist", async () => {
+  const root = await temporaryRoot("ast-mcp-native-diff-");
+  const file = path.join(root, "source.txt");
+  await writeFile(file, "old\n");
+  await writeFile(
+    path.join(root, "ast-mcp.toml"),
+    'version = 2\n[files.patch]\nstrategies = ["unified_diff"]\n[[paths]]\nid = "workspace"\npath = "."\npolicies = { read = "allow", write = "allow" }\n',
+  );
+  for (const key of ["applyPatch", "parsePatch"] as const) {
+    const descriptor = Object.getOwnPropertyDescriptor(Bun.diff, key)!;
+    try {
+      Object.defineProperty(Bun.diff, key, { ...descriptor, value: undefined });
+      await withConfig({ cwd: root, env: environment(root) }, async () => {
+        const capabilities = await inspectFileCapabilities(file);
+        expect(capabilities.intrinsic.patch).toEqual(["aider_block"]);
+        expect(capabilities.effective.patch).toEqual([]);
+        await expect(
+          patchFile({
+            filePath: file,
+            expectedSha256: sha256("old\n"),
+            patchStrategy: "unified_diff",
+            unifiedDiff: "@@ -1 +1 @@\n-old\n+new\n",
+          }),
+        ).rejects.toMatchObject({ code: "patch_strategy_unavailable" });
+      });
+    } finally {
+      Object.defineProperty(Bun.diff, key, descriptor);
+    }
+  }
+  expect(await readFile(file, "utf8")).toBe("old\n");
 });
 
 test("file capabilities classify source, document, text, and binary files", async () => {
@@ -58,7 +95,10 @@ test("file capabilities classify source, document, text, and binary files", asyn
       binaryCapability,
     ] = await inspectFileCapabilitiesSafely([source, json, toml, text, binary]);
     expect(sourceCapability).toMatchObject({
-      intrinsic: { patch: ["ast", "aider_block"], read: ["ast", "text"] },
+      intrinsic: {
+        patch: ["ast", "aider_block", "unified_diff"],
+        read: ["ast", "text"],
+      },
       kind: "source",
       parseStatus: "parseable",
     });
@@ -69,17 +109,23 @@ test("file capabilities classify source, document, text, and binary files", asyn
       "diff-match-patch",
     ]);
     expect(jsonCapability).toMatchObject({
-      intrinsic: { patch: ["ast", "aider_block"], read: ["ast", "text"] },
+      intrinsic: {
+        patch: ["ast", "aider_block", "unified_diff"],
+        read: ["ast", "text"],
+      },
       kind: "document",
       parseStatus: "parseable",
     });
     expect(tomlCapability).toMatchObject({
-      intrinsic: { patch: ["aider_block"], read: ["ast", "text"] },
+      intrinsic: {
+        patch: ["aider_block", "unified_diff"],
+        read: ["ast", "text"],
+      },
       kind: "document",
       parseStatus: "parseable",
     });
     expect(textCapability).toMatchObject({
-      intrinsic: { patch: ["aider_block"], read: ["text"] },
+      intrinsic: { patch: ["aider_block", "unified_diff"], read: ["text"] },
       kind: "text",
       parseStatus: "unsupported",
     });
@@ -109,7 +155,7 @@ test("version 2 enables every supported method and matcher by default", async ()
         "relative-indentation",
         "diff-match-patch",
       ],
-      patch: ["ast", "aider_block"],
+      patch: ["ast", "aider_block", "unified_diff"],
       read: ["ast", "text"],
     });
     const result = await readFileSafely({
@@ -220,5 +266,76 @@ test("version 2 filters effective methods and safe Aider matchers", async () => 
         },
       }),
     ).rejects.toMatchObject({ code: "patch_strategy_arguments" });
+  });
+});
+
+test("capability and read snapshots reject files changed during I/O", async () => {
+  const root = await realpath(
+    await temporaryRoot("ast-mcp-capabilities-race-"),
+  );
+  const filePath = path.join(root, "value.ts");
+  await withConfig({ cwd: root, env: environment(root) }, async () => {
+    for (const operation of ["capabilities", "read"]) {
+      await writeFile(filePath, "export const value = 1;\n");
+      const open = fs.createReadStream;
+      const stream = spyOn(fs, "createReadStream").mockImplementation(
+        (file, options) => {
+          const input = open(file, options);
+          if (file === filePath)
+            input.once("data", () =>
+              fs.appendFileSync(filePath, "// changed\n"),
+            );
+          return input;
+        },
+      );
+      try {
+        if (operation === "capabilities") {
+          const [result] = await inspectWorkspaceFileCapabilitiesSafely([
+            filePath,
+          ]);
+          expect(result).toMatchObject({
+            status: "rejected",
+            error: { code: "file_changed" },
+          });
+          if (result?.status === "rejected")
+            expect(telemetryFailure(result.error)).toEqual({
+              code: "file_changed",
+              outcome: "operational_error",
+            });
+        } else {
+          await expect(
+            readFileSafely({ filePath, mode: "ast" }),
+          ).rejects.toMatchObject({ code: "file_changed" });
+        }
+      } finally {
+        stream.mockRestore();
+      }
+    }
+  });
+});
+
+test("no-worker inspection never parses a partial source or rereads past the inspection cap", async () => {
+  const root = await temporaryRoot("ast-mcp-capabilities-large-");
+  const json = path.join(root, "large.json");
+  const ts = path.join(root, "large.ts");
+  const document = "{}" + " ".repeat(1024 * 1024);
+  await writeFile(json, document);
+  await writeFile(ts, "//" + "x".repeat(2 * 1024 * 1024));
+  await withConfig({ cwd: root, env: environment(root) }, async () => {
+    const capabilities = await inspectFileCapabilitiesSafely([json, ts]);
+    for (const item of capabilities)
+      expect(item).toMatchObject({
+        parseStatus: "unsupported",
+        effective: { read: ["text"] },
+      });
+    // A mutation already owns the verified original under its distinct 16 MiB cap.
+    await expect(
+      writeFileSafely({
+        filePath: json,
+        content: "{}",
+        expectedSha256: sha256(document),
+      }),
+    ).rejects.toMatchObject({ details: { reason: "structural_overwrite" } });
+    expect(await readFile(json, "utf8")).toBe(document);
   });
 });

@@ -1,7 +1,8 @@
 import { createHash } from "node:crypto";
-import { writeFile } from "node:fs/promises";
+import { open, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 
+import { pumpBytes } from "../runtime/bounded-bytes.ts";
 import { setupPackage, type PackDescriptor } from "./catalog.ts";
 
 const maxArchiveBytes = 16 * 1024 * 1024;
@@ -10,45 +11,75 @@ export async function verifiedPackArchive(
   url: string,
   integrity: string,
   signal: AbortSignal,
-): Promise<Buffer> {
-  const response = await fetch(url, { redirect: "error", signal });
-  if (!response.ok || !response.body)
-    throw new Error(
-      `Language pack archive request failed with HTTP ${response.status}`,
-    );
-  const digest = createHash("sha512");
-  const reader = response.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let size = 0;
+  destination: string,
+): Promise<void> {
+  signal.throwIfAborted();
+  const file = await open(destination, "wx", 0o600);
   try {
-    for (;;) {
-      const item = await reader.read();
-      if (item.done) break;
-      size += item.value.byteLength;
-      if (size > maxArchiveBytes)
-        throw new Error("Language pack archive exceeds its size budget");
-      chunks.push(item.value);
-      digest.update(item.value);
+    const digest = createHash("sha512");
+    try {
+      const response = await fetch(url, { redirect: "error", signal });
+      if (!response.ok || !response.body) {
+        void response.body?.cancel().catch(() => {});
+        throw new Error(
+          `Language pack archive request failed with HTTP ${response.status}`,
+        );
+      }
+      await pumpBytes(
+        response.body,
+        {
+          signal,
+          limit: maxArchiveBytes,
+          overflow: () =>
+            new Error("Language pack archive exceeds its size budget"),
+        },
+        async (view) => {
+          digest.update(view);
+          await file.writeFile(view, { signal });
+        },
+      );
+    } finally {
+      await file.close();
     }
-  } finally {
-    await reader.cancel();
+    signal.throwIfAborted();
+    if (digest.digest("base64") !== integrity)
+      throw new Error("Language pack archive integrity mismatch");
+  } catch (error) {
+    await unlink(destination);
+    throw error;
   }
-  if (digest.digest("base64") !== integrity)
-    throw new Error("Language pack archive integrity mismatch");
-  return Buffer.concat(chunks, size);
 }
 
-/** Install only verified local tarballs. Bun owns extraction and dependency resolution. */
+/** Bun inflates the verified files once, checking gzip trailers during extraction. */
 export async function stagePackWithBun(
   stage: string,
   descriptor: PackDescriptor,
   signal: AbortSignal,
   setupDescriptor: Readonly<typeof setupPackage> = setupPackage,
 ): Promise<string> {
-  const [grammar, setup] = await Promise.all([
-    verifiedPackArchive(descriptor.url, descriptor.integrity, signal),
-    verifiedPackArchive(setupDescriptor.url, setupDescriptor.integrity, signal),
-  ]);
+  const controller = new AbortController();
+  const combined = AbortSignal.any([signal, controller.signal]);
+  const downloads = [
+    verifiedPackArchive(
+      descriptor.url,
+      descriptor.integrity,
+      combined,
+      path.join(stage, "grammar.tgz"),
+    ),
+    verifiedPackArchive(
+      setupDescriptor.url,
+      setupDescriptor.integrity,
+      combined,
+      path.join(stage, "setup.tgz"),
+    ),
+  ];
+  try {
+    await Promise.all(downloads);
+  } catch (error) {
+    controller.abort(error);
+    await Promise.allSettled(downloads);
+    throw error;
+  }
   const manifest = {
     name: "ast-mcp-language-pack-stage",
     private: true,
@@ -61,8 +92,6 @@ export async function stagePackWithBun(
   };
   const configPath = path.join(stage, "bunfig.toml");
   await Promise.all([
-    writeFile(path.join(stage, "grammar.tgz"), grammar, { mode: 0o600 }),
-    writeFile(path.join(stage, "setup.tgz"), setup, { mode: 0o600 }),
     writeFile(path.join(stage, "package.json"), JSON.stringify(manifest), {
       mode: 0o600,
     }),
@@ -101,6 +130,7 @@ export async function stagePackWithBun(
       stderr: "ignore",
     },
   );
+  // Abort signals Bun to stop. Join the writer before its owner removes staging.
   const status = await child.exited;
   signal.throwIfAborted();
   if (status !== 0)

@@ -1,11 +1,18 @@
 import { AsyncLocalStorage } from "node:async_hooks";
-import { lstat, readlink, realpath } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { constants } from "node:fs";
+import { lstat, open, readlink, realpath } from "node:fs/promises";
 import path from "node:path";
 
+import { collectBytes, pumpBytes } from "../../runtime/bounded-bytes.ts";
 import { nestedWorktreeFilter } from "../../runtime/git-worktrees.ts";
-import { sha256 } from "../../runtime/hash.ts";
+import { sha256, sha256Handle } from "../../runtime/hash.ts";
 import { pathWithin } from "../../runtime/path-utils.ts";
-import { terminateProcessTree } from "../../runtime/subprocess.ts";
+import {
+  terminateProcessTree,
+  waitForChildExit,
+  waitForSubprocessIO,
+} from "../../runtime/subprocess.ts";
 import { isTransactionLockArtifact } from "../../runtime/transaction-lock.ts";
 import {
   createRevisionId,
@@ -40,7 +47,10 @@ export function withWorkspaceGitContext<T>(
   const previous = workspaceGitContext.getStore();
   return workspaceGitContext.run(
     {
-      signal: options.signal ?? previous?.signal,
+      signal:
+        options.signal && previous?.signal && options.signal !== previous.signal
+          ? AbortSignal.any([options.signal, previous.signal])
+          : (options.signal ?? previous?.signal),
       timeoutMs: options.timeoutMs ?? previous?.timeoutMs,
     },
     operation,
@@ -71,37 +81,29 @@ function sanitizedGitEnvironment(): Record<string, string> {
   return environment;
 }
 
+type GitSink = (bytes: Uint8Array, signal: AbortSignal) => Promise<void>;
+
 async function readBoundedGitOutput(
   stream: ReadableStream<Uint8Array>,
-  maxBytes: number,
-  terminate: () => void,
+  limit: number,
+  signal: AbortSignal,
+  abortProducer: () => void,
+  consume?: GitSink,
 ): Promise<Uint8Array> {
-  const reader = stream.getReader();
-  const chunks: Uint8Array[] = [];
-  let size = 0;
-  try {
-    while (true) {
-      const next = await reader.read();
-      if (next.done) break;
-      if (next.value.byteLength > maxBytes - size) {
-        terminate();
-        throw Object.assign(new Error("Git output exceeds the byte limit"), {
-          code: "git_output_limit_exceeded",
-        });
-      }
-      chunks.push(next.value);
-      size += next.value.byteLength;
-    }
-  } finally {
-    reader.releaseLock();
-  }
-  const bytes = new Uint8Array(size);
-  let offset = 0;
-  for (const chunk of chunks) {
-    bytes.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  return bytes;
+  const options = {
+    limit,
+    signal,
+    abortProducer,
+    overflow: () =>
+      Object.assign(new Error("Git output exceeds the byte limit"), {
+        code: "git_output_limit_exceeded",
+      }),
+  };
+  if (!consume) return collectBytes(stream, options);
+  await pumpBytes(stream, options, (bytes) =>
+    waitForSubprocessIO(consume(bytes, signal), signal),
+  );
+  return new Uint8Array();
 }
 
 export async function runGitRaw(
@@ -110,13 +112,14 @@ export async function runGitRaw(
   signal?: AbortSignal,
   assertNotAborted: (signal?: AbortSignal) => void = throwIfGitAborted,
   maxStdoutBytes?: number,
+  consume?: GitSink,
 ): Promise<GitResult> {
   const context = workspaceGitContext.getStore();
   const deadline = new AbortController();
-  const effectiveSignal = signal ?? context?.signal;
-  const combined = effectiveSignal
-    ? AbortSignal.any([effectiveSignal, deadline.signal])
-    : deadline.signal;
+  const signals = new Set(
+    [signal, context?.signal].filter((s): s is AbortSignal => !!s),
+  );
+  const combined = AbortSignal.any([...signals, deadline.signal]);
   assertNotAborted(combined);
   const timeoutMs = Math.max(0, context?.timeoutMs ?? 30_000);
   if (timeoutMs === 0)
@@ -151,17 +154,32 @@ export async function runGitRaw(
       graceMs: 250,
     });
   };
-  effectiveSignal?.addEventListener("abort", terminate, { once: true });
+  // A custom policy may request the exit status after cancellation. The
+  // operation deadline still bounds both pipe drainage and child exit.
+  const cancelled = new AbortController();
+  const ioSignal = AbortSignal.any([cancelled.signal, deadline.signal]);
+  const cancel = () => {
+    terminate();
+    try {
+      assertNotAborted(combined);
+    } catch (error) {
+      cancelled.abort(error);
+    }
+  };
+  for (const source of signals)
+    source.addEventListener("abort", cancel, { once: true });
   deadline.signal.addEventListener("abort", terminate, { once: true });
-  if (combined.aborted) terminate();
+  if (combined.aborted) cancel();
   try {
     const [code, stderr, stdout] = await Promise.all([
-      child.exited,
-      readBoundedGitOutput(child.stderr, 64 * 1024, terminate),
+      waitForChildExit(child, ioSignal),
+      readBoundedGitOutput(child.stderr, 64 * 1024, ioSignal, terminate),
       readBoundedGitOutput(
         child.stdout,
         maxStdoutBytes ?? 64 * 1024 * 1024,
+        ioSignal,
         terminate,
+        consume,
       ),
     ]);
     assertNotAborted(combined);
@@ -172,10 +190,11 @@ export async function runGitRaw(
     };
   } catch (error) {
     assertNotAborted(combined);
+    deadline.abort(error);
     throw error;
   } finally {
     clearTimeout(timer);
-    effectiveSignal?.removeEventListener("abort", terminate);
+    for (const source of signals) source.removeEventListener("abort", cancel);
     deadline.signal.removeEventListener("abort", terminate);
     if (termination) await termination;
   }
@@ -351,31 +370,64 @@ async function refForSelector(
   return ref;
 }
 
-function intentToAddPaths(status: Uint8Array): string[] {
-  return Buffer.from(status)
-    .toString("utf8")
-    .split("\0")
-    .flatMap((record) => {
-      const match = /^1 \.A [^ ]+ [^ ]+ [^ ]+ [^ ]+ [^ ]+ [^ ]+ (.*)$/su.exec(
-        record,
-      );
-      return match?.[1] ? [match[1]] : [];
-    });
+/** Decode each NUL field once, even across split multi-byte characters. */
+export function gitFieldSink(
+  accept: (field: string, signal: AbortSignal) => Promise<void>,
+) {
+  const decoder = new TextDecoder("utf8", { ignoreBOM: true });
+  let fragment = "";
+  return {
+    async consume(bytes: Uint8Array, signal: AbortSignal) {
+      const text = decoder.decode(bytes, { stream: true });
+      let offset = 0;
+      for (;;) {
+        const end = text.indexOf("\0", offset);
+        if (end < 0) break;
+        const field = fragment + text.slice(offset, end);
+        fragment = "";
+        if (field) {
+          signal.throwIfAborted();
+          await accept(field, signal);
+        }
+        offset = end + 1;
+      }
+      fragment += text.slice(offset);
+    },
+    finish() {
+      if (fragment || decoder.decode())
+        throw new WorkspaceError(
+          "workspace_git_failure",
+          "Incomplete Git record",
+        );
+    },
+  };
+}
+
+async function hashRegularFile(file: string, signal?: AbortSignal) {
+  const handle = await open(
+    file,
+    constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW,
+  );
+  try {
+    return await sha256Handle(handle, signal);
+  } finally {
+    await handle.close();
+  }
 }
 
 async function intentToAddIdentity(
   checkoutRoot: string,
   repositoryPath: string,
+  signal: AbortSignal,
 ) {
   const absolutePath = path.join(checkoutRoot, repositoryPath);
   const metadata = await lstat(absolutePath).catch(() => undefined);
   if (!metadata)
     return { contentDigest: null, kind: "missing", path: repositoryPath };
-  const content = metadata.isSymbolicLink()
-    ? await readlink(absolutePath)
-    : await Bun.file(absolutePath).bytes();
   return {
-    contentDigest: sha256(content),
+    contentDigest: metadata.isSymbolicLink()
+      ? sha256(await readlink(absolutePath))
+      : await hashRegularFile(absolutePath, signal),
     kind: metadata.isSymbolicLink() ? "symlink" : "file",
     path: repositoryPath,
   };
@@ -389,36 +441,66 @@ export async function gitIndexFingerprint(
       "workspace_revision_invalid",
       "Index fingerprints require a Git workspace",
     );
-  const [listing, status] = await Promise.all([
-    runGitRaw(git.checkoutRoot, ["ls-files", "--stage", "-z"]),
-    runGitRaw(git.checkoutRoot, [
-      "status",
-      "--porcelain=v2",
-      "-z",
-      "--untracked-files=no",
-    ]),
-  ]);
-  const failed = [listing, status].find((result) => result.code !== 0);
-  if (failed)
+  const hash = createHash("sha256").update('{"indexEntries":"');
+  let remainder = Buffer.alloc(0);
+  const listing = await runGitRaw(
+    git.checkoutRoot,
+    ["ls-files", "--stage", "-z"],
+    undefined,
+    undefined,
+    undefined,
+    async (bytes) => {
+      const chunk = remainder.length
+        ? Buffer.concat([remainder, bytes])
+        : Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+      const end = chunk.length - (chunk.length % 3);
+      hash.update(chunk.toString("base64", 0, end));
+      remainder = Buffer.from(chunk.subarray(end));
+    },
+  );
+  hash.update(remainder.toString("base64")).update('","intentToAdd":[');
+  const intentToAdd: Awaited<ReturnType<typeof intentToAddIdentity>>[] = [];
+  let renameSource = false;
+  const sink = gitFieldSink(async (record, signal) => {
+    if (renameSource) {
+      renameSource = false;
+      return;
+    }
+    renameSource = record.startsWith("2 ");
+    const match = /^1 \.A [^ ]+ [^ ]+ [^ ]+ [^ ]+ [^ ]+ [^ ]+ (.*)$/su.exec(
+      record,
+    );
+    if (match?.[1])
+      intentToAdd.push(
+        await intentToAddIdentity(git.checkoutRoot, match[1], signal),
+      );
+  });
+  const status =
+    listing.code === 0
+      ? await runGitRaw(
+          git.checkoutRoot,
+          ["status", "--porcelain=v2", "-z", "--untracked-files=no"],
+          undefined,
+          undefined,
+          undefined,
+          sink.consume,
+        )
+      : listing;
+  if (status.code !== 0)
     throw new WorkspaceError(
       "workspace_git_failure",
-      failed.stderr || "Unable to fingerprint the Git index",
+      status.stderr || "Unable to fingerprint the Git index",
       { checkoutRoot: git.checkoutRoot },
     );
-  const intentToAdd = await Promise.all(
-    intentToAddPaths(status.stdout)
-      .sort((left, right) => left.localeCompare(right))
-      .map((repositoryPath) =>
-        intentToAddIdentity(git.checkoutRoot, repositoryPath),
-      ),
-  );
-  return sha256(
-    JSON.stringify({
-      indexEntries: Buffer.from(listing.stdout).toString("base64"),
-      intentToAdd,
-      version: 1,
-    }),
-  );
+  sink.finish();
+  if (renameSource)
+    throw new WorkspaceError("workspace_git_failure", "Incomplete Git rename");
+  intentToAdd.sort((left, right) => left.path.localeCompare(right.path));
+  for (const [index, identity] of intentToAdd.entries()) {
+    if (index) hash.update(",");
+    hash.update(JSON.stringify(identity));
+  }
+  return hash.update('],"version":1}').digest("hex");
 }
 
 export class UnresolvedGitRevisionError extends WorkspaceError {
@@ -507,6 +589,7 @@ export async function readGitRevisionFile(
   absolutePath: string,
   signal?: AbortSignal,
   maxBytes?: number,
+  consume?: GitSink,
 ): Promise<Uint8Array> {
   if (!git.isGit || revision.selector.kind === "working") {
     throw new WorkspaceError(
@@ -526,6 +609,7 @@ export async function readGitRevisionFile(
     signal,
     throwIfGitAborted,
     maxBytes,
+    consume,
   );
   if (result.code !== 0) {
     throw new WorkspaceError(
@@ -541,17 +625,28 @@ async function directoryStateDigest(
   directory: string,
   statusCode: string,
 ): Promise<string> {
-  const [head, status] = await Promise.all([
-    runGitRaw(directory, ["rev-parse", "--verify", "HEAD"]),
-    runGitRaw(directory, ["status", "--porcelain=v1", "-z"]),
-  ]);
-  return sha256(
-    Buffer.concat([
-      Buffer.from(statusCode),
-      Buffer.from(head.stdout),
-      Buffer.from(status.stdout),
-    ]),
-  );
+  const hash = createHash("sha256").update(statusCode);
+  for (const args of [
+    ["rev-parse", "--verify", "HEAD"],
+    ["status", "--porcelain=v1", "-z"],
+  ]) {
+    const result = await runGitRaw(
+      directory,
+      args,
+      undefined,
+      undefined,
+      undefined,
+      async (bytes) => {
+        hash.update(bytes);
+      },
+    );
+    if (result.code !== 0)
+      throw new WorkspaceError(
+        "workspace_git_failure",
+        result.stderr || "Unable to inspect Git directory",
+      );
+  }
+  return hash.digest("hex");
 }
 
 interface GitStatusRecord {
@@ -590,6 +685,71 @@ export function parseGitPorcelainV1Z(
   return records;
 }
 
+export function gitStatusSink(
+  accept: (record: GitStatusRecord, signal: AbortSignal) => Promise<void>,
+) {
+  let pending: string | undefined;
+  const fields = gitFieldSink(async (field, signal) => {
+    if (!pending && /[RC]/u.test(field.slice(0, 2))) {
+      pending = field;
+      return;
+    }
+    const [record] = parseGitPorcelainV1Z(
+      pending ? pending + "\0" + field : field,
+    );
+    pending = undefined;
+    if (record) await accept(record, signal);
+  });
+  return {
+    consume: fields.consume,
+    finish() {
+      fields.finish();
+      if (pending)
+        throw new WorkspaceError(
+          "workspace_git_failure",
+          "Incomplete Git rename",
+        );
+    },
+  };
+}
+
+async function streamWorkingState(
+  git: GitWorkspaceIdentity,
+  excludedStorageRoot: string | undefined,
+  accept: (
+    record: GitStatusRecord,
+    included: (file: string) => boolean,
+    signal: AbortSignal,
+  ) => Promise<void>,
+) {
+  const managed = managedStorageFilter(git.checkoutRoot, excludedStorageRoot);
+  const nested = await nestedWorktreeFilter(git.checkoutRoot);
+  const included = (file: string) => !managed(file) && !nested(file);
+  const sink = gitStatusSink(async (record, signal) => {
+    if (
+      !isTransactionLockArtifact(record.path) &&
+      (included(record.path) ||
+        (record.sourcePath && included(record.sourcePath)))
+    )
+      await accept(record, included, signal);
+  });
+  const result = await runGitRaw(
+    git.checkoutRoot,
+    ["status", "--porcelain=v1", "-z", "--untracked-files=all"],
+    undefined,
+    undefined,
+    undefined,
+    sink.consume,
+  );
+  if (result.code !== 0)
+    throw new WorkspaceError(
+      "workspace_git_failure",
+      result.stderr || "Unable to inspect Git working state",
+      { checkoutRoot: git.checkoutRoot },
+    );
+  sink.finish();
+}
+
 type DirtyEntry = {
   contentDigest: string | null;
   path: string;
@@ -600,6 +760,7 @@ async function dirtyEntry(
   git: GitWorkspaceIdentity,
   filePath: string,
   code: string,
+  signal: AbortSignal,
   forcedStatus?: DirtyEntry["status"],
 ): Promise<DirtyEntry> {
   const absolute = path.join(git.checkoutRoot, filePath);
@@ -615,12 +776,14 @@ async function dirtyEntry(
   const contentDigest = deleted
     ? null
     : metadata?.isDirectory()
-      ? await directoryStateDigest(absolute, code)
+      ? await withWorkspaceGitContext({ signal }, () =>
+          directoryStateDigest(absolute, code),
+        )
       : await (
           metadata?.isSymbolicLink()
-            ? readlink(absolute)
-            : Bun.file(absolute).bytes()
-        ).then(sha256, (error: NodeJS.ErrnoException) => {
+            ? readlink(absolute).then(sha256)
+            : hashRegularFile(absolute, signal)
+        ).catch((error: NodeJS.ErrnoException) => {
           if (error.code === "ENOENT" || error.code === "ENOTDIR") return null;
           throw error;
         });
@@ -638,44 +801,26 @@ export async function gitDirtyOverlayId(
   excludedStorageRoot?: string,
 ): Promise<string | null> {
   if (!git.isGit) return null;
-  const result = await runGitRaw(git.checkoutRoot, [
-    "status",
-    "--porcelain=v1",
-    "-z",
-    "--untracked-files=all",
-  ]);
-  if (result.code !== 0)
-    throw new WorkspaceError(
-      "workspace_git_failure",
-      result.stderr || "Unable to inspect Git working state",
-      { checkoutRoot: git.checkoutRoot },
-    );
-  const records = parseGitPorcelainV1Z(result.stdout).filter(
-    (record) => !isTransactionLockArtifact(record.path),
-  );
-  const insideManagedStorage = managedStorageFilter(
-    git.checkoutRoot,
-    excludedStorageRoot,
-  );
-  const nested = await nestedWorktreeFilter(git.checkoutRoot);
-  const included = (filePath: string) =>
-    !insideManagedStorage(filePath) && !nested(filePath);
   const entries: DirtyEntry[] = [];
-  for (const record of records) {
-    if (included(record.path))
-      entries.push(await dirtyEntry(git, record.path, record.code));
-    if (record.sourcePath && included(record.sourcePath)) {
-      const copied = record.code.includes("C");
-      entries.push(
-        await dirtyEntry(
-          git,
-          record.sourcePath,
-          record.code,
-          copied ? "modified" : "deleted",
-        ),
-      );
-    }
-  }
+  await streamWorkingState(
+    git,
+    excludedStorageRoot,
+    async (record, included, signal) => {
+      if (included(record.path))
+        entries.push(await dirtyEntry(git, record.path, record.code, signal));
+      if (record.sourcePath && included(record.sourcePath)) {
+        entries.push(
+          await dirtyEntry(
+            git,
+            record.sourcePath,
+            record.code,
+            signal,
+            record.code.includes("C") ? "modified" : "deleted",
+          ),
+        );
+      }
+    },
+  );
   if (entries.length === 0) return null;
   entries.sort((left, right) => left.path.localeCompare(right.path));
   return dirtyOverlayArtifactIdentity({
@@ -690,42 +835,18 @@ export async function gitWorkingState(
   git: GitWorkspaceIdentity,
   excludedStorageRoot?: string,
 ) {
-  if (!git.isGit)
-    return { deleted: false, dirty: false, staged: false, untracked: false };
-  const result = await runGitRaw(git.checkoutRoot, [
-    "status",
-    "--porcelain=v1",
-    "-z",
-    "--untracked-files=all",
-  ]);
-  if (result.code !== 0) {
-    throw new WorkspaceError(
-      "workspace_git_failure",
-      result.stderr || "Unable to inspect Git working state",
-      { checkoutRoot: git.checkoutRoot },
-    );
-  }
-  const isManaged = managedStorageFilter(git.checkoutRoot, excludedStorageRoot);
-  const nested = await nestedWorktreeFilter(git.checkoutRoot);
-  const included = (filePath: string) =>
-    !isManaged(filePath) && !nested(filePath);
-  const records = parseGitPorcelainV1Z(result.stdout).filter(
-    (record) =>
-      !isTransactionLockArtifact(record.path) &&
-      (included(record.path) ||
-        (record.sourcePath !== undefined && included(record.sourcePath))),
-  );
-  return {
-    deleted: records.some(
-      (record) =>
-        record.code[0] === "D" ||
-        record.code[1] === "D" ||
-        record.code.includes("R"),
-    ),
-    dirty: records.length > 0,
-    staged: records.some(
-      (record) => record.code[0] !== " " && record.code[0] !== "?",
-    ),
-    untracked: records.some((record) => record.code === "??"),
+  const state = {
+    deleted: false,
+    dirty: false,
+    staged: false,
+    untracked: false,
   };
+  if (git.isGit)
+    await streamWorkingState(git, excludedStorageRoot, async ({ code }) => {
+      state.deleted ||= code.includes("D") || code.includes("R");
+      state.dirty = true;
+      state.staged ||= code[0] !== " " && code[0] !== "?";
+      state.untracked ||= code === "??";
+    });
+  return state;
 }

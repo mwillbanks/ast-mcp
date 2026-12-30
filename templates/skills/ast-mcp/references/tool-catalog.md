@@ -1,6 +1,7 @@
 # Tool catalog
 
-Call tools directly by name. There is no intelligence proxy.
+Use the host's advertised AST-MCP namespace (for example, `mcp__ast_mcp__file_read` in Codex).
+On the MCP wire use the bare registered name, such as `file_read`. There is no intelligence proxy.
 The table lists every accepted top-level input. A question mark marks an optional schema property.
 Conditional runtime requirements follow the table.
 Do not transfer options between tools.
@@ -62,28 +63,32 @@ File inspection batches accept 1–50 paths or read targets.
 Mutation `files` objects contain 1–50 path-keyed entries. Rename destinations can have authorized missing parents; marker files are unnecessary.
 File tools accept optional `workspaceId` and `revision`.
 
-A read target accepts `filePath`, `mode`, `language`, `lines`, `range`, `maxBytes`, `selectors`, and `symbols`.
+A read target accepts `filePath`, `mode`, `language`, `lines`, `range`, `maxBytes`, `selectors`, `symbols`, `match`, and `includeCapabilities`.
 Only `filePath` is required.
 Modes are `auto`, `ast`, and `text`.
 `lines: [0, 100]` and `range: { start: 0, end: 100 }` are zero-based, end-exclusive alternatives.
-Do not supply both forms.
+Use integers, not strings. Do not supply both forms. End must exceed start.
 Text defaults to 100 lines, with limits of 1,000 lines and 1 MiB.
 `maxBytes` must be positive and cannot exceed 1 MiB.
 Use up to 100 source `symbols` or structured-document RFC 6901 `selectors`, never both.
 Structured documents include JSON, JSONC, TOML, and YAML.
 
-| Tool          | Each keyed file entry                                                                                                 |
-| ------------- | --------------------------------------------------------------------------------------------------------------------- |
-| `file_write`  | Required `content`; optional `expectedSha256`, `chattr`.                                                              |
-| `file_patch`  | `expectedSha256`, `patchStrategy`, `astRules`, `aiderBlocks`, `sql?`, `chattr`, `preview`, `previewReceipt`, `diff?`. |
-| `file_rename` | Required `destination`; optional `expectedSha256`.                                                                    |
-| `file_chattr` | Required `chattr`; optional `expectedSha256`.                                                                         |
-| `file_delete` | Optional `expectedSha256`, `forceReferences`.                                                                         |
+| Tool          | Each keyed file entry                                                                                                                |
+| ------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| `file_write`  | Required `content`; optional `expectedSha256`, `chattr`.                                                                             |
+| `file_patch`  | `expectedSha256`, `patchStrategy`, `astRules`, `aiderBlocks`, `unifiedDiff`, `sql?`, `chattr`, `preview`, `previewReceipt`, `diff?`. |
+| `file_rename` | Required `destination`; optional `expectedSha256`.                                                                                   |
+| `file_chattr` | Required `chattr`; optional `expectedSha256`.                                                                                        |
+| `file_delete` | Optional `expectedSha256`, `forceReferences`.                                                                                        |
 
-Existing files require fresh SHA-256 values by default.
+Set `files[path].preview` and `files[path].diff` per patch, never on the request root.
+Existing files require fresh SHA-256 values by default. Reuse a current read's whole-file hash.
+Omit the hash for creation; never send `null`. A correct hash does not override structural overwrite restrictions.
 A supplied hash always remains enforced, even when configuration makes hashes optional.
 Patch entries require `patchStrategy` unless they commit a `previewReceipt`.
-Strategies are `ast` and `aider_block`.
+Choose `ast` for structural rules, `aider_block` for unique text anchors, or `unified_diff` for an existing single-file patch.
+Available since `NEXT_RELEASE`: check `tools/list` for `unifiedDiff` on older hosts and `file_capabilities` for effective strategies. Never assume support from a cached catalog.
+Use `unifiedDiff` for one complete patch per path. Bun can relocate a matching hunk to nearby lines even with zero fuzz. Preview repeated context and check the location. `diff: true` requests display only. Never reuse abbreviated output as patch input.
 Each AST rule has `pattern`, `fix`, and optional positive `expectedMatches`.
 Each Aider block has `search` and `replace`.
 Each operation array accepts at most 50 entries.
@@ -123,7 +128,8 @@ Oversized exact-file requests retain typed errors. Mutation verification remains
 ## Workspaces and revisions
 
 `workspace_open.directory` identifies the exact checkout or linked worktree.
-Pass its returned `workspaceId`.
+Pass `structuredContent.data.workspace.workspaceId` from the successful call. Split file batches by advertised root.
+Select each linked checkout separately. File authorization does not expand the intelligence root.
 The `workspaceId` stays stable as working files, commits, and branches change.
 Use `generationWorkspaceId` to identify the working content generation.
 `workspace_status({})` lists known workspaces; supply `workspaceId` for one workspace.
@@ -132,7 +138,7 @@ Revision selectors are:
 
 - `{ kind: "working" }`
 - `{ kind: "index" }`
-- `{ kind: "commit", oid: "<40- or 64-character lowercase hex>" }`
+- `{ kind: "commit", oid: "0123456789abcdef0123456789abcdef01234567" }`
 - `{ kind: "branch", name: "<branch>" }`
 - `{ kind: "tag", name: "<tag>" }`
 
@@ -229,7 +235,7 @@ Use returned cursors unchanged and inspect coverage metadata.
 
 `policy_check.checks` accepts 1–50 objects with `path` and `operation: "read" | "write" | "delete"`.
 `document_query.selectors` accepts 1–100 RFC 6901 pointers.
-Its structured result cannot exceed 256 KiB.
+The encoded `values` array cannot exceed 256 KiB, including repeated selectors and source locations.
 `config_status` reports effective configuration and policies.
 
 `config_core` edits only supplied groups. `target` accepts `project` (default) or `global`.
@@ -270,7 +276,7 @@ Load [diagnostics.md](diagnostics.md) for version status, deadlines, and host re
 {
   "files": {
     "/repo/migration.sql": {
-      "expectedSha256": "<fresh SHA-256>",
+      "expectedSha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
       "patchStrategy": "aider_block",
       "aiderBlocks": [{ "search": "old", "replace": "new" }],
       "sql": {

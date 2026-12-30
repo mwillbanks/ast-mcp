@@ -4,6 +4,7 @@ import type {
 } from "../runtime/file-capabilities";
 import { aiderBlockStrategy } from "./strategy/aiderBlock";
 import { astStrategy } from "./strategy/ast";
+import { preparePatchIsolated } from "./strategy/worker-client";
 
 export interface AstRule {
   expectedMatches?: number;
@@ -21,11 +22,29 @@ export interface PatchStrategyContext {
   astRules: AstRule[];
   capabilities: FileCapabilities;
   filePath: string;
+  target?: string;
+  unifiedDiff?: string;
   language?: string;
   mode: number;
   original: string;
   signal?: AbortSignal;
 }
+
+export interface WorkerInput {
+  original: string;
+  filePath?: string;
+  target?: string;
+  unifiedDiff?: string;
+  language?: string;
+  capabilities: {
+    effective: Pick<FileCapabilities["effective"], "patch" | "aiderMatchers">;
+  };
+  aiderBlocks?: AiderBlock[];
+  astRules?: AstRule[];
+}
+
+export type InlineContext = WorkerInput &
+  Pick<PatchStrategyContext, "aiderBlocks" | "astRules" | "signal">;
 
 export interface PatchStrategyMetadata {
   engine?: string;
@@ -48,6 +67,10 @@ export interface PatchStrategyAdapter {
 const adapters: Record<PatchStrategyName, PatchStrategyAdapter> = {
   aider_block: aiderBlockStrategy,
   ast: astStrategy,
+  unified_diff: {
+    name: "unified_diff",
+    prepare: (context) => preparePatchIsolated("unified_diff", context),
+  },
 };
 
 export function patchStrategyAdapter(
@@ -56,6 +79,11 @@ export function patchStrategyAdapter(
   if (!strategy)
     throw Object.assign(new Error("patchStrategy is required"), {
       code: "patch_strategy_required",
+      retryable: true,
+    });
+  if (!Object.hasOwn(adapters, strategy))
+    throw Object.assign(new Error("Unknown patch strategy"), {
+      code: "patch_strategy_unavailable",
       retryable: true,
     });
   return adapters[strategy];

@@ -8,6 +8,7 @@ import {
   wasmGrammarAssets as grammarAssets,
   wasmProviderVersions,
 } from "../../src/intelligence/languages/shared/wasm-assets.ts";
+import { packageManifest } from "../../src/runtime/package-manifest";
 import {
   buildStandalones,
   optionalExternals,
@@ -24,27 +25,7 @@ const buildId =
   revision.exitCode === 0 ? revision.stdout.toString().trim() : "source";
 const providerMetadata = {
   AST_MCP_SOURCE_FILES: JSON.stringify(
-    (
-      await Array.fromAsync(
-        new Bun.Glob("src/**/*.ts").scan({
-          cwd: path.resolve(import.meta.dir, "../.."),
-        }),
-      )
-    )
-      .concat([
-        "dist/ast-mcp.js",
-        "dist/workers/code-intelligence-worker.js",
-        "dist/workers/parser-worker.js",
-        "dist/workers/sql-postgres-worker.js",
-        "dist/workers/embedding-model-worker.js",
-        "dist/workers/patch-strategy-worker.js",
-        "dist/workers/dynamic-wasm-worker.js",
-        "dist/workers/infra-wasm-worker.js",
-        "dist/workers/jvm-wasm-worker.js",
-        "dist/workers/legacy-wasm-worker.js",
-        "dist/workers/systems-wasm-worker.js",
-      ])
-      .sort(),
+    packageManifest(path.resolve(import.meta.dir, "../..")),
   ),
   AST_MCP_BUILD_ID: JSON.stringify(
     /^[a-f0-9]{40}$/.test(buildId) ? buildId : "source",

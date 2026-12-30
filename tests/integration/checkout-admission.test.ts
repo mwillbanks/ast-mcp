@@ -1,6 +1,6 @@
 import { expect, spyOn, test } from "bun:test";
 import { randomUUID } from "node:crypto";
-import { watch, type FSWatcher } from "node:fs";
+import type { FSWatcher } from "node:fs";
 import * as fs from "node:fs";
 import {
   appendFile,
@@ -24,36 +24,55 @@ const admissionUrl = new URL(
 
 function contender(checkout: string, label: string) {
   const script = `
+    import { spyOn } from "bun:test";
+    import * as fs from "node:fs";
     import { appendFile } from "node:fs/promises";
     import { withCheckoutAdmission } from ${JSON.stringify(admissionUrl)};
     const checkout = ${JSON.stringify(checkout)};
+    const watch = fs.watch;
+    spyOn(fs, "watch").mockImplementation((...args) => {
+      if (args[0] === checkout + ".admission") process.stdout.write("1");
+      return watch(...args);
+    });
     await withCheckoutAdmission(checkout, { deadline: Date.now() + 10000 },
       async () => appendFile(checkout + ".order", ${JSON.stringify(label + "\n")}));
   `;
   return Bun.spawn([process.execPath, "--eval", script], {
-    stdout: "ignore",
+    stdout: "pipe",
     stderr: "pipe",
   });
 }
 
-async function observeTickets(checkout: string, count: number) {
-  const directory = checkout + ".admission";
-  let changed = Promise.withResolvers<void>();
-  const signal = AbortSignal.timeout(5000);
-  const wake = () => changed.resolve();
-  const watcher = watch(directory, { persistent: false }, wake);
-  signal.addEventListener("abort", wake);
+// Admission installs its watcher after publishing the ticket and releasing
+// the enqueue lock. Observe that call, not lossy filesystem notifications.
+async function expectPublished(child: ReturnType<typeof contender>) {
+  const output = child.stdout.getReader();
   try {
-    while (true) {
-      signal.throwIfAborted();
-      if ((await readdir(directory)).length === count) return;
-      await changed.promise;
-      changed = Promise.withResolvers<void>();
-    }
+    const marker = await output.read();
+    expect(new TextDecoder().decode(marker.value)).toBe("1");
   } finally {
-    watcher.close();
-    signal.removeEventListener("abort", wake);
+    output.releaseLock();
   }
+}
+
+function observeWaiter<T>(queue: string, start: () => Promise<T>) {
+  const observed = Promise.withResolvers<FSWatcher>();
+  const realWatch = fs.watch;
+  const watchSpy = spyOn(fs, "watch").mockImplementation(
+    (...args: unknown[]) => {
+      const watcher = Reflect.apply(realWatch, fs, args) as FSWatcher;
+      if (args[0] === queue) observed.resolve(watcher);
+      return watcher;
+    },
+  );
+  const result = start();
+  const published = Promise.race([
+    observed.promise,
+    result.then(() => {
+      throw new Error("unexpected admission");
+    }),
+  ]).finally(() => watchSpy.mockRestore());
+  return { result, published };
 }
 
 test("checkout admission preserves published order across Bun processes and removes a cancelled waiter", async () => {
@@ -69,23 +88,33 @@ test("checkout admission preserves published order across Bun processes and remo
     await appendFile(checkout + ".order", "owner\n");
   });
   const children: ReturnType<typeof contender>[] = [];
+  let cancelled: Promise<unknown> | undefined;
   try {
     await Promise.race([owner, entered.promise]);
-    children.push(contender(checkout, "first"));
-    await observeTickets(checkout, 2);
+    const queue = checkout + ".admission";
+    const first = contender(checkout, "first");
+    children.push(first);
+    await expectPublished(first);
+    expect(await readdir(queue)).toHaveLength(2);
 
-    const cancelled = withCheckoutAdmission(
-      checkout,
-      { ...options, signal: controller.signal },
-      async () => "entered unexpectedly",
-    ).catch((error: unknown) => error);
-    await observeTickets(checkout, 3);
+    const pending = observeWaiter(queue, () =>
+      withCheckoutAdmission(
+        checkout,
+        { ...options, signal: controller.signal },
+        async () => "entered unexpectedly",
+      ),
+    );
+    cancelled = pending.result.catch((error: unknown) => error);
+    await pending.published;
+    expect(await readdir(queue)).toHaveLength(3);
 
-    children.push(contender(checkout, "second"));
-    await observeTickets(checkout, 4);
+    const second = contender(checkout, "second");
+    children.push(second);
+    await expectPublished(second);
+    expect(await readdir(queue)).toHaveLength(4);
     controller.abort();
     expect(await cancelled).toMatchObject({ code: "lock_aborted" });
-    await observeTickets(checkout, 3);
+    expect(await readdir(queue)).toHaveLength(3);
     expect(
       await withCheckoutAdmission(
         path.join(directory, "other"),
@@ -108,7 +137,9 @@ test("checkout admission preserves published order across Bun processes and remo
     controller.abort();
     release.resolve();
     await owner.catch(() => undefined);
-    for (const child of children) if (child.exitCode === null) child.kill();
+    await cancelled;
+    for (const child of children)
+      if (child.exitCode === null && child.signalCode === null) child.kill();
     await Promise.all(children.map((child) => child.exited));
     await rm(directory, { recursive: true, force: true });
   }
@@ -228,11 +259,15 @@ test("checkout admission fences a removed waiter and makes explicit release idem
   let waiter: Promise<unknown> | undefined;
   try {
     await Promise.race([owner, entered.promise]);
-    waiter = withCheckoutAdmission(checkout, options, async () => {
-      throw new Error("unexpected admission");
-    }).catch((error: unknown) => error);
-    await observeTickets(checkout, 2);
+    const pending = observeWaiter(queue, () =>
+      withCheckoutAdmission(checkout, options, async () => {
+        throw new Error("unexpected admission");
+      }),
+    );
+    waiter = pending.result.catch((error: unknown) => error);
+    await pending.published;
     const names = (await readdir(queue)).sort();
+    expect(names).toHaveLength(2);
     await unlink(path.join(queue, names[1]!));
     release.resolve();
     await owner;
@@ -262,28 +297,17 @@ test("checkout admission continues after watcher loss and an expired predecessor
     await Promise.race([owner, entered.promise]);
     const fakePredecessor = `000000000002-${process.pid}-${options.deadline}-${randomUUID()}`;
     await writeFile(path.join(queue, fakePredecessor), "");
-    const observed = Promise.withResolvers<FSWatcher>();
-    const realWatch = fs.watch;
-    const watchSpy = spyOn(fs, "watch").mockImplementation(
-      (...args: unknown[]) => {
-        const watcher = Reflect.apply(realWatch, fs, args) as FSWatcher;
-        observed.resolve(watcher);
-        return watcher;
-      },
-    );
     const clock = spyOn(Date, "now");
     try {
-      waiter = withCheckoutAdmission(
-        checkout,
-        { deadline: options.deadline + 1_000 },
-        async () => "entered",
+      const pending = observeWaiter(queue, () =>
+        withCheckoutAdmission(
+          checkout,
+          { deadline: options.deadline + 1_000 },
+          async () => "entered",
+        ),
       );
-      const watcher = await Promise.race([
-        observed.promise,
-        waiter.then(() => {
-          throw new Error("unexpected admission");
-        }),
-      ]);
+      waiter = pending.result;
+      const watcher = await pending.published;
       release.resolve();
       await owner;
       clock.mockReturnValue(options.deadline);
@@ -291,7 +315,6 @@ test("checkout admission continues after watcher loss and an expired predecessor
       expect(await waiter).toBe("entered");
     } finally {
       clock.mockRestore();
-      watchSpy.mockRestore();
     }
     expect(await readdir(queue)).toEqual([]);
   } finally {

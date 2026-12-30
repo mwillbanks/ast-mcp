@@ -48,6 +48,82 @@ test("canonical pages cover each registration once and every example satisfies i
     [...page.matchAll(/^## (\w+)$/gm)].map((match) => match[1]!),
   );
   const examples = collectExamples(pages);
+  const skill = await readFile(
+    new URL("../../templates/skills/ast-mcp/SKILL.md", import.meta.url),
+    "utf8",
+  );
+  const calls = [
+    ...skill.matchAll(/\x60\x60\x60json\n([\s\S]*?)\x60\x60\x60/g),
+  ].map((block) => JSON.parse(block[1]!));
+  expect(calls.map((call) => call.name)).toEqual([
+    "file_read",
+    "file_patch",
+    "file_write",
+  ]);
+  for (const call of calls) examples[call.name]!.push(call.arguments);
+  const [read, patch, create] = calls;
+  const target = read.arguments.files[0];
+  expect(target.lines).toEqual([0, 20]);
+  const entry = patch.arguments.files[target.filePath];
+  expect(entry).toMatchObject({ preview: true, diff: true });
+  expect(Object.keys(create.arguments.files)).not.toContain(target.filePath);
+  for (const value of Object.values(create.arguments.files))
+    expect(value).not.toHaveProperty("expectedSha256");
+  for (const [name, invalid] of [
+    ["file_patch", { ...patch.arguments, preview: true }],
+    [
+      "file_write",
+      { files: { "new.txt": { content: "", expectedSha256: null } } },
+    ],
+  ] as const) {
+    expect(() =>
+      captureToolReference({ ...examples, [name]: [invalid] }),
+    ).toThrow();
+  }
+  for (const guide of ["patch-state-machine", "tool-catalog"]) {
+    const source = await readFile(
+      new URL(
+        `../../templates/skills/ast-mcp/references/${guide}.md`,
+        import.meta.url,
+      ),
+      "utf8",
+    );
+    const blocks = [
+      ...source.matchAll(/\x60\x60\x60json\n([\s\S]*?)\x60\x60\x60/g),
+    ];
+    expect(blocks.length).toBeGreaterThan(0);
+    for (const block of blocks)
+      examples.file_patch!.push(JSON.parse(block[1]!));
+  }
+  const unified = examples.file_patch!.flatMap((example) =>
+    Object.values(
+      (example as { files: Record<string, Record<string, unknown>> }).files,
+    ).filter((value) => value.patchStrategy === "unified_diff"),
+  );
+  expect(unified).toContainEqual(
+    expect.objectContaining({
+      unifiedDiff: "@@ -1,2 +1,2 @@\n a\n-b\n+B\n",
+      preview: true,
+      diff: true,
+    }),
+  );
+  const entryForPatch = unified[0]!;
+  for (const invalid of [
+    { ...entryForPatch, unifiedDiff: "" },
+    { ...entryForPatch, astRules: [] },
+    { ...entryForPatch, aiderBlocks: [] },
+    {
+      ...entryForPatch,
+      previewReceipt: "12345678-1234-4123-8123-123456789abc",
+    },
+    { patchStrategy: "unified_diff", diff: true },
+  ])
+    expect(() =>
+      captureToolReference({
+        ...examples,
+        file_patch: [{ files: { "example.txt": invalid } }],
+      }),
+    ).toThrow();
   const actual = captureToolReference(examples);
   expect(headings.sort()).toEqual(actual.map((tool) => tool.name));
   expect(new Set(headings).size).toBe(actual.length);

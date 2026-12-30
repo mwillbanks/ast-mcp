@@ -116,7 +116,12 @@ export function createServer(
 
   if (options.receiptServerId)
     setReceiptServerId(server, options.receiptServerId);
-  const telemetry = options.telemetry ?? new Telemetry(telemetryOptions);
+  const telemetry =
+    options.telemetry ??
+    new Telemetry({
+      ...telemetryOptions,
+      transport: options.transport ?? telemetryOptions.transport,
+    });
   const intelligence =
     options.intelligence ?? createIntelligenceToolService(intelligenceOptions);
   tools(server, {

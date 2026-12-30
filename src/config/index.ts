@@ -34,6 +34,10 @@ import {
   type ResolvedLanguagePacks,
 } from "./language-packs";
 import {
+  supportedPatchStrategies,
+  type PatchStrategyName,
+} from "./patch-strategies";
+import {
   cliSchema,
   type CliOutputFormat,
   createHookSchema,
@@ -87,7 +91,7 @@ export interface ResolvedConfig {
       aiderMatchers: Array<
         "exact" | "whitespace" | "relative-indentation" | "diff-match-patch"
       >;
-      strategies: Array<"ast" | "aider_block">;
+      strategies: PatchStrategyName[];
       sql?: SqlAssistanceOptions;
     };
     read: { modes: Array<"ast" | "text"> };
@@ -204,7 +208,7 @@ interface InternalConfig {
       aider_matchers?: Array<
         "exact" | "whitespace" | "relative-indentation" | "diff-match-patch"
       >;
-      strategies?: Array<"ast" | "aider_block">;
+      strategies?: PatchStrategyName[];
       sql?: SqlAssistanceOptions;
     };
     read?: { modes?: Array<"ast" | "text"> };
@@ -905,7 +909,7 @@ function resolvedFiles(value: InternalConfig): ResolvedConfig["files"] {
         "relative-indentation",
         "diff-match-patch",
       ],
-      strategies: value.files?.patch?.strategies ?? ["ast", "aider_block"],
+      strategies: value.files?.patch?.strategies ?? supportedPatchStrategies(),
       sql: { ...value.files?.patch?.sql },
     },
     read: { modes: value.files?.read?.modes ?? ["ast", "text"] },

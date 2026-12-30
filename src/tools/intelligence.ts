@@ -1285,6 +1285,7 @@ export function createIntelligenceToolService(
                   analyze: resources.analyze,
                   embedding: resources.embedding,
                   parse: resources.parse,
+                  parserSlots: resources.parserSlots,
                   signal,
                   store,
                   supports: resources.supports,

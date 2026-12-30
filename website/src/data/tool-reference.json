@@ -297,10 +297,10 @@
                 },
                 "strategies": {
                   "items": {
-                    "enum": ["ast", "aider_block"],
+                    "enum": ["ast", "aider_block", "unified_diff"],
                     "type": "string"
                   },
-                  "maxItems": 2,
+                  "maxItems": 3,
                   "type": "array"
                 }
               },
@@ -1798,7 +1798,7 @@
       "openWorldHint": false,
       "readOnlyHint": false
     },
-    "description": "Patches 1-50 files (ast/aider_block); changedLines, diff=true adds diff. expectedSha256 required unless safety.require_hash=false; supplied enforced. Preview: no commit. Receipts reserved: retry after no-change/rollback confirmed, else re-preview. Approval top-level.",
+    "description": "Patches 1-50 files (ast/aider_block/unified_diff); changedLines, diff=true adds diff. expectedSha256 required unless safety.require_hash=false; supplied enforced. Preview: no commit. Receipts reserved: retry after no-change/rollback confirmed, else re-preview. Approval top-level.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -1880,7 +1880,7 @@
                 "type": "string"
               },
               "patchStrategy": {
-                "enum": ["ast", "aider_block"],
+                "enum": ["ast", "aider_block", "unified_diff"],
                 "type": "string"
               },
               "preview": {
@@ -1918,6 +1918,10 @@
                   }
                 },
                 "type": "object"
+              },
+              "unifiedDiff": {
+                "minLength": 1,
+                "type": "string"
               }
             },
             "type": "object"

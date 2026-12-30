@@ -79,23 +79,40 @@ export function acquireWorker(factory: () => Worker, grammar?: string): Worker {
   return worker;
 }
 
-export function releaseWorker(worker: Worker, grammar?: string): void {
-  if (idleWorkers.size >= MAX_IDLE_WORKERS) {
+let retiringIdleWorkers = 0;
+
+export async function retireWorker(worker: Worker): Promise<void> {
+  try {
+    // Native process transports return child.exited despite the Worker void type.
+    await worker.terminate();
+  } catch {
+    // A failed exit must not replace the original job result.
+  }
+}
+
+export function releaseWorker(
+  worker: Worker,
+  grammar?: string,
+): Promise<void> | undefined {
+  let eviction: Promise<void> | undefined;
+  if (idleWorkers.size + retiringIdleWorkers >= MAX_IDLE_WORKERS) {
     const stale = [...idleWorkers].find(([, slot]) => slot.grammar !== grammar);
-    if (!stale) {
-      worker.terminate();
-      return;
-    }
+    if (!stale) return retireWorker(worker);
     const [previous, { fail }] = stale;
     idleWorkers.delete(previous);
     previous.removeEventListener("error", fail);
-    previous.terminate();
+    // The returning request lends its slot to the evicted worker until exit.
+    eviction = retireWorker(previous);
   }
   const fail = () => {
-    idleWorkers.delete(worker);
-    worker.terminate();
+    if (!idleWorkers.delete(worker)) return;
+    retiringIdleWorkers++;
+    void retireWorker(worker).then(() => {
+      retiringIdleWorkers--;
+    });
   };
   idleWorkers.set(worker, { fail, grammar });
   worker.addEventListener("error", fail, { once: true });
   worker.unref();
+  return eviction;
 }

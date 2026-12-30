@@ -1,7 +1,10 @@
 import {
   applyAiderBlockCascade as applyAiderBlockHelper,
+  type MatcherContext,
   parseAiderBlocksFromOutput as parseAiderBlocksHelper,
 } from "../helpers/aider";
+
+export { createMatcherContext, type MatcherContext } from "../helpers/aider";
 
 export interface SearchReplaceBlock {
   filename: string;
@@ -26,6 +29,7 @@ export function applyAiderBlock(
   fileContent: string,
   searchInput: string,
   replaceInput: string,
+  context?: MatcherContext,
 ): AiderReplacement {
-  return applyAiderBlockHelper(fileContent, searchInput, replaceInput);
+  return applyAiderBlockHelper(fileContent, searchInput, replaceInput, context);
 }

@@ -42,3 +42,47 @@ test.skipIf(process.platform === "win32")(
     }
   },
 );
+
+test.skipIf(process.platform === "win32")(
+  "supervised ephemeral HTTP announces readiness only after negotiation and closes its owned listener",
+  async () => {
+    const server = await spawnHttpMcpProcess(process.execPath, [
+      path.resolve(import.meta.dir, "../../bin/ast-mcp.ts"),
+      "mcp",
+      "--supervise",
+    ]);
+    try {
+      expect(server.url.port).not.toBe("0");
+      expect(
+        (await fetch(server.url, { signal: AbortSignal.timeout(2000) })).status,
+      ).toBe(400);
+      server.process.kill("SIGTERM");
+      expect(await server.waitForExit()).toBe(0);
+      await expect(
+        fetch(server.url, { signal: AbortSignal.timeout(2000) }),
+      ).rejects.toThrow();
+    } finally {
+      await server.stop();
+    }
+  },
+);
+
+test.skipIf(process.platform === "win32")(
+  "the serving child releases its listener when the supervisor disappears",
+  async () => {
+    const server = await spawnHttpMcpProcess(process.execPath, [
+      path.resolve(import.meta.dir, "../../bin/ast-mcp.ts"),
+      "mcp",
+      "--supervise",
+    ]);
+    try {
+      server.process.kill("SIGKILL");
+      expect(await server.waitForExit()).not.toBe(0);
+      await expect(
+        fetch(server.url, { signal: AbortSignal.timeout(2000) }),
+      ).rejects.toThrow();
+    } finally {
+      await server.stop();
+    }
+  },
+);

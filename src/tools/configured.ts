@@ -5,6 +5,7 @@ import type { McpServer, ServerContext } from "@modelcontextprotocol/server";
 
 import { configRequestPaths, withResolvedConfig } from "../config";
 import { configurationResolutionOptions } from "../config/identity";
+import { PATCH_STRATEGIES } from "../config/patch-strategies";
 import { configRegistry, type ConfigSnapshot } from "../config/registry";
 import { toolFailure, toolSuccess } from "../helpers/mcp-schema";
 import type {
@@ -23,8 +24,11 @@ import {
   withWorkspaceContext,
 } from "../intelligence/workspace/index.ts";
 import { withApprovalContext } from "../runtime/approval";
+import { localPath, localReporter } from "../runtime/debug-log";
+import type { BatchOutcome } from "../runtime/file-read";
 import { assertReadableTree } from "../runtime/path-policy";
 import { canonicalPathWithin } from "../runtime/path-utils";
+import { withPressurePhase } from "../runtime/pressure";
 import type { Telemetry } from "../runtime/telemetry";
 
 interface WorkspaceMemo {
@@ -149,6 +153,41 @@ export async function executeFileMutation<T>(
   }
 }
 
+function recordFileItems(args: unknown, tool: string) {
+  const report = localReporter();
+  if (!report || !tool.startsWith("file_") || !args || typeof args !== "object")
+    return;
+  const input = args as { files?: unknown; filePaths?: unknown };
+  const files = input.files ?? input.filePaths;
+  function item(index: number, target: unknown, metadata?: unknown) {
+    const values = metadata as
+      | { lines?: unknown; patchStrategy?: unknown }
+      | undefined;
+    const lines = values?.lines;
+    const strategy = values?.patchStrategy;
+    report?.({
+      event: "item",
+      index,
+      path: localPath(target),
+      range:
+        Array.isArray(lines) &&
+        lines.length === 2 &&
+        lines.every(Number.isSafeInteger)
+          ? lines
+          : undefined,
+      strategy: PATCH_STRATEGIES.find((name) => name === strategy),
+    });
+  }
+  if (Array.isArray(files))
+    files.forEach((value, index) =>
+      item(index, typeof value === "string" ? value : value?.filePath, value),
+    );
+  else if (files && typeof files === "object")
+    Object.entries(files).forEach(([key, value], index) =>
+      item(index, key, value),
+    );
+}
+
 const SETTLED_BATCH_TOOLS = new Set([
   "file_read",
   "file_hash",
@@ -157,49 +196,34 @@ const SETTLED_BATCH_TOOLS = new Set([
 
 // Settled per-item outcomes stand only for partial success. When every item
 // in a batch rejects, surface the first failure as a top-level tool error
-// (pre-branch envelope). Converted here, inside telemetry.run, so the
-// failure is recorded as operational_error rather than success.
-function settledBatchFailure(result: unknown): Error | undefined {
+// without changing which original failure telemetry observes.
+function settledBatchFailure(
+  result: unknown,
+  telemetry?: Telemetry,
+): Error | undefined {
   if (!Array.isArray(result) || result.length === 0) return undefined;
   if (
     !result.every(
       (item) =>
-        item !== null &&
-        typeof item === "object" &&
-        (item as { status?: unknown }).status === "rejected" &&
-        (item as { error?: unknown }).error !== null &&
-        typeof (item as { error?: unknown }).error === "object",
+        item?.status === "fulfilled" ||
+        (item?.status === "rejected" &&
+          item.error &&
+          typeof item.error === "object"),
     )
   )
     return undefined;
-  const first = (
-    result[0] as {
-      error: {
-        code?: string;
-        details?: unknown;
-        message: string;
-        retryable?: boolean;
-        suggestedNextCall?: string;
-      };
-    }
-  ).error;
-  const remainingErrors = (
-    result.slice(1) as Array<{
-      error: {
-        code?: string;
-        message: string;
-        retryable?: boolean;
-        suggestedNextCall?: string;
-      };
-    }>
-  ).map((item) => ({
-    message: item.error.message,
-    ...(item.error.code !== undefined ? { code: item.error.code } : {}),
-    ...(typeof item.error.retryable === "boolean"
-      ? { retryable: item.error.retryable }
-      : {}),
-    ...(item.error.suggestedNextCall !== undefined
-      ? { suggestedNextCall: item.error.suggestedNextCall }
+  const items = result as BatchOutcome<unknown>[];
+  const rejected = items.filter((item) => item.status === "rejected");
+  if (rejected.length) telemetry?.recordBatch(items);
+  if (rejected.length !== items.length) return undefined;
+  const [{ error: first }, ...remaining] = rejected;
+  const remainingErrors = remaining.map(({ error: { details, ...error } }) => ({
+    ...error,
+    ...(details &&
+    typeof details === "object" &&
+    "stage" in details &&
+    details.stage === "read"
+      ? { details }
       : {}),
   }));
   let details = first.details;
@@ -224,11 +248,18 @@ function settledBatchFailure(result: unknown): Error | undefined {
   });
 }
 
+// The SDK cancellation signal does not always include HTTP peer disconnects.
+// Keep it request-local even when a legacy transport serves concurrent POSTs.
+export const httpRequestSignal = new AsyncLocalStorage<AbortSignal>();
+
 function requestSignal(context?: ServerContext): AbortSignal | undefined {
-  return (
+  const protocol =
     context?.mcpReq?.signal ??
-    (context as { signal?: AbortSignal } | undefined)?.signal
-  );
+    (context as { signal?: AbortSignal } | undefined)?.signal;
+  const http = httpRequestSignal.getStore();
+  return http && protocol && http !== protocol
+    ? AbortSignal.any([http, protocol])
+    : (http ?? protocol);
 }
 
 export const localExecution: ConfiguredExecution = async (
@@ -459,14 +490,17 @@ export function configuredExecution(
     context,
     tool = "ast-mcp",
   ) => {
-    const runOperation = async () => {
-      const result = await operation(requestSignal(context));
-      if (SETTLED_BATCH_TOOLS.has(tool)) {
-        const failure = settledBatchFailure(result);
+    const runOperation = () => {
+      const signal = requestSignal(context);
+      if (!SETTLED_BATCH_TOOLS.has(tool)) return operation(signal);
+      return withPressurePhase(tool, "read", async () => {
+        const result = await operation(signal);
+        const failure = settledBatchFailure(result, telemetry);
         if (failure) throw failure;
-      }
-      return result;
+        return result;
+      });
     };
+    recordFileItems(args, tool);
     const roots = await clientRoots(context);
     const requestPaths = configRequestPaths(args);
     const request = registry.request(args);
@@ -593,13 +627,24 @@ export function configuredExecution(
     tool = "ast-mcp",
   ) =>
     withWorkspaceMemo(() =>
-      withWorkspaceGitContext({ signal: requestSignal(context) }, () =>
-        telemetry
-          ? telemetry.run(tool, () =>
-              executeConfigured(args, operation, context, tool),
-            )
-          : executeConfigured(args, operation, context, tool),
-      ),
+      withWorkspaceGitContext({ signal: requestSignal(context) }, () => {
+        const dispatch = () =>
+          withPressurePhase(
+            tool,
+            "dispatch",
+            () => executeConfigured(args, operation, context, tool),
+            {
+              // Modern HTTP can suppress the reply entirely after a disconnect.
+              result: () =>
+                httpRequestSignal.getStore()?.aborted ? "disconnected" : "ok",
+              error: () =>
+                httpRequestSignal.getStore()?.aborted
+                  ? "disconnected"
+                  : "rejected",
+            },
+          );
+        return telemetry ? telemetry.run(tool, dispatch) : dispatch();
+      }),
     );
   execute.clientRoots = clientRoots;
   execute.configurationSnapshot = async (context) => {
@@ -660,7 +705,9 @@ export function configuredExecution(
     };
     return withWorkspaceMemo(() =>
       withWorkspaceGitContext({ signal: requestSignal(context) }, () =>
-        telemetry ? telemetry.run("workspace_open", open) : open(),
+        withPressurePhase("workspace_open", "dispatch", () =>
+          telemetry ? telemetry.run("workspace_open", open) : open(),
+        ),
       ),
     );
   };
@@ -723,11 +770,13 @@ export function configuredExecution(
   };
   execute.workspaceStatus = (workspaceId, context) =>
     withWorkspaceGitContext({ signal: requestSignal(context) }, () =>
-      telemetry
-        ? telemetry.run("workspace_status", () =>
-            workspaceStatus(workspaceId, context),
-          )
-        : workspaceStatus(workspaceId, context),
+      withPressurePhase("workspace_status", "dispatch", () =>
+        telemetry
+          ? telemetry.run("workspace_status", () =>
+              workspaceStatus(workspaceId, context),
+            )
+          : workspaceStatus(workspaceId, context),
+      ),
     );
   server.server.setNotificationHandler("notifications/roots/list_changed", () =>
     execute.refreshRoots?.(),

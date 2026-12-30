@@ -43,6 +43,7 @@ describe("parser worker pool", () => {
       );
       expect(results).toHaveLength(6);
       expect(pool.stats.workers).toBe(2);
+      expect(pool.parserSlots).toBe(2);
       expect(pool.stats.active).toBe(0);
       expect(pool.stats.queued).toBe(0);
       expect(
@@ -72,7 +73,8 @@ describe("parser worker pool", () => {
         hits: 0,
         misses: 1,
       });
-      expect(pool.stats.cache.bytes).toBeGreaterThan(0);
+      const charge = Buffer.byteLength(JSON.stringify(cold));
+      expect(pool.stats.cache.bytes).toBe(charge);
 
       const coldSymbol = cold.symbols.find(
         (symbol) => symbol.name === "cached",
@@ -96,6 +98,7 @@ describe("parser worker pool", () => {
       const repeated = await pool.parse(request);
       expect(repeated.symbols.map((symbol) => symbol.name)).toContain("cached");
       expect(pool.stats.cache.hits).toBe(2);
+      expect(pool.stats.cache.bytes).toBe(charge);
     } finally {
       await pool.close({ drain: true });
     }

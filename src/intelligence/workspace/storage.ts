@@ -3,6 +3,7 @@ import os from "node:os";
 import path from "node:path";
 
 import { globalConfigPath } from "../../config/identity.ts";
+import { debugRoots, debugAliasFilter } from "../../runtime/debug-path.ts";
 import { sha256 } from "../../runtime/hash.ts";
 import { canonicalizePathSync, pathWithin } from "../../runtime/path-utils.ts";
 import {
@@ -188,7 +189,12 @@ export function managedStorageFilter(
 ): (filePath: string) => boolean {
   const lexicalRoot = path.resolve(checkoutRoot);
   const canonicalRoot = canonicalizePathSync(lexicalRoot);
+  const isDebugAlias = debugAliasFilter();
   const excluded = [
+    ...debugRoots().flatMap((root) => [
+      root,
+      path.resolve(lexicalRoot, path.relative(canonicalRoot, root)),
+    ]),
     path.join(lexicalRoot, ".ast-mcp"),
     path.join(canonicalRoot, ".ast-mcp"),
   ];
@@ -212,6 +218,9 @@ export function managedStorageFilter(
   }
   return (filePath) => {
     const absolute = path.resolve(lexicalRoot, filePath);
-    return excluded.some((root) => pathWithin(root, absolute));
+    return (
+      excluded.some((root) => pathWithin(root, absolute)) ||
+      isDebugAlias?.(absolute) === true
+    );
   };
 }

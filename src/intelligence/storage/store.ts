@@ -120,13 +120,18 @@ export interface ReservedWriteOptions {
   immutable?: boolean;
 }
 
-export interface ReservedTableWrite {
+export type ReservedTableWrite = {
   options?: Pick<ReservedWriteOptions, "immutable"> & {
     assertCurrent?: never;
   };
-  rows: readonly StorageRow[] | (() => readonly StorageRow[]);
   tableName: PublicationGenerationTable;
-}
+} & (
+  | {
+      rows: readonly StorageRow[] | (() => readonly StorageRow[]);
+      pages?: never;
+    }
+  | { pages: () => Iterable<readonly StorageRow[]>; rows?: never }
+);
 
 const CONTENT_TABLES = [
   "artifacts",
@@ -1659,46 +1664,61 @@ export class LanceIntelligenceStore {
               },
             );
           }
-          const rows =
-            typeof write.rows === "function" ? write.rows() : write.rows;
-          const tagged = rows.map((row) => {
-            if (
-              (row.publication_generation_id !== undefined &&
-                row.publication_generation_id !== reservation.generationId) ||
-              (row.generation_id !== undefined &&
-                row.generation_id !== reservation.generationId)
-            ) {
-              throw new StorageError(
-                "publication_conflict",
-                "Reserved batch row identity does not match the reservation",
-                false,
-                {
-                  generationId: reservation.generationId,
-                  tableName: write.tableName,
-                },
-              );
-            }
-            return {
-              ...row,
-              publication_generation_id: null,
-            };
-          });
-          metrics.push(
-            await this.writeRowsUnlocked(
+          const pages = write.pages
+            ? write.pages()
+            : [typeof write.rows === "function" ? write.rows() : write.rows];
+          const total: WriteMetrics = {
+            insertedBytes: 0,
+            insertedRows: 0,
+            logicalBytes: 0,
+            reusedBytes: 0,
+            reusedRows: 0,
+          };
+          for (const rows of pages) {
+            if (write.pages) await options.assertCurrent?.();
+            const tagged = rows.map((row) => {
+              if (
+                (row.publication_generation_id !== undefined &&
+                  row.publication_generation_id !== reservation.generationId) ||
+                (row.generation_id !== undefined &&
+                  row.generation_id !== reservation.generationId)
+              ) {
+                throw new StorageError(
+                  "publication_conflict",
+                  "Reserved batch row identity does not match the reservation",
+                  false,
+                  {
+                    generationId: reservation.generationId,
+                    tableName: write.tableName,
+                  },
+                );
+              }
+              return {
+                ...row,
+                publication_generation_id: null,
+              };
+            });
+            const page = await this.writeRowsUnlocked(
               lease,
               write.tableName,
               tagged,
               write.options?.immutable ?? IMMUTABLE_TABLES.has(write.tableName),
               fencedBackgroundWrite,
-            ),
-          );
-          await this.linkGenerationArtifactsUnlocked(
-            lease,
-            reservation,
-            write.tableName,
-            tagged,
-            fencedBackgroundWrite,
-          );
+            );
+            total.insertedBytes += page.insertedBytes;
+            total.insertedRows += page.insertedRows;
+            total.logicalBytes += page.logicalBytes;
+            total.reusedBytes += page.reusedBytes;
+            total.reusedRows += page.reusedRows;
+            await this.linkGenerationArtifactsUnlocked(
+              lease,
+              reservation,
+              write.tableName,
+              tagged,
+              fencedBackgroundWrite,
+            );
+          }
+          metrics.push(total);
           if (options.assertCurrent) {
             const version = await withLatestTable(
               this.connection,

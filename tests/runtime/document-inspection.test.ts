@@ -4,6 +4,7 @@ import { languageForExtension } from "../../src/patch/languages";
 import {
   DOCUMENT_RESULT_MAX_BYTES,
   parseStructuredDocument,
+  projectSelections,
   selectDocumentValue,
   selectDocumentValues,
 } from "../../src/runtime/document-inspection";
@@ -39,6 +40,19 @@ test("RFC 6901 selection handles roots, arrays, and escaped tokens", () => {
   );
 });
 
+test("pointers use own members and canonical array indexes only", () => {
+  const document = { "01": "key", items: ["zero", "one"] };
+  expect(selectDocumentValue(document, "/01")).toBe("key");
+  for (const token of ["", "01", "+1", "1.0", "1e0", " 1", "-", "length"])
+    expect(selectDocumentValue(document, `/items/${token}`)).toBeUndefined();
+  expect(selectDocumentValue(document, "/constructor")).toBeUndefined();
+  expect(selectDocumentValue(document, "/__proto__")).toBeUndefined();
+  for (const pointer of ["/~", "/missing/~2"])
+    expect(() => selectDocumentValue(document, pointer)).toThrow(
+      "Invalid RFC 6901 selector",
+    );
+});
+
 test("structured selections are bounded", () => {
   expect(selectDocumentValues("value.json", '{"value":1}', ["/value"])).toEqual(
     [{ selector: "/value", value: 1 }],
@@ -54,4 +68,23 @@ test("structured selections are bounded", () => {
 test("language lookup normalizes extensions", () => {
   expect(languageForExtension(".TS")).toBe("typescript");
   expect(languageForExtension(".unknown")).toBeUndefined();
+});
+
+test("projections charge encoded entries and stop before resolving later selectors", () => {
+  const calls: string[] = [];
+  const resolve = (selector: string) => {
+    calls.push(selector);
+    return { selector, value: selector === "" ? '😀"\\' : undefined };
+  };
+  const selectors = ["", "", "/missing"];
+  const expected = selectors.map(resolve);
+  const limit = Buffer.byteLength(JSON.stringify(expected));
+  calls.length = 0;
+  expect(projectSelections(selectors, resolve, limit)).toEqual(expected);
+  expect(calls).toEqual(["", "/missing"]);
+  calls.length = 0;
+  expect(() =>
+    projectSelections([...selectors, "/later"], resolve, limit - 1),
+  ).toThrow("exceeds the 256 KiB limit");
+  expect(calls).toEqual(["", "/missing"]);
 });

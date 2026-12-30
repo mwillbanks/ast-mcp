@@ -12,6 +12,17 @@ Bun partitions platform tests with `--shard` and the measured weights in `script
 The Changesets bot validates its generated branch without the diagnostic matrix.
 PR validation tokens remain read-only.
 
+## Isolated reliability checks
+
+Run `bun run test tests/integration/http-reliability.test.ts tests/integration/http-signals.test.ts tests/integration/cli-http-startup.test.ts`.
+The suite starts disposable servers, not the installed service. The test parent samples memory and owns cleanup.
+A suspended HTTP child must retire on POSIX. Healthy HTTP and stdio calls must finish without automatic retries.
+See [reliability experiments](performance-benchmarks.md#isolated-reliability-experiments) for controls and attribution limits.
+
+The packed consumer workflow runs the installed library with Bun and npm on macOS ARM64, Linux ARM64 and x64, and Windows x64.
+It exercises stdio and both HTTP protocols. A local bundle run cannot establish a result for another platform.
+Canary reconciliation checks publication records. It does not run a reliability test or measure uptime.
+
 ## Release benchmark gate
 
 Both channels qualify the packed library on Ubuntu x64. Native release builds run in parallel with benchmarks.

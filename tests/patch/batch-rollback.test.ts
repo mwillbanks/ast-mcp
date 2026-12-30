@@ -1,4 +1,5 @@
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
+import * as fs from "node:fs/promises";
 import {
   chmod,
   mkdir,
@@ -14,7 +15,9 @@ import path from "node:path";
 
 import { withConfig } from "../../src/config";
 import { withMutationLifecycle } from "../../src/intelligence/mutation/lifecycle";
+import * as coordinates from "../../src/intelligence/parser/coordinates.ts";
 import { patchFiles, writeFilesSafely } from "../../src/patch/engine";
+import { FILE_SNAPSHOT_MAX_BYTES } from "../../src/runtime/file-snapshot";
 import { sha256 } from "../../src/runtime/hash";
 import { withFileLock } from "../../src/runtime/locks";
 import { hermeticConfig } from "../support/hermetic-config";
@@ -70,8 +73,17 @@ test("cancelled patch and write batches roll back completed commits and remain u
                         file,
                         {
                           expectedSha256: sha256("before\n"),
-                          patchStrategy: "aider_block" as const,
-                          aiderBlocks: [{ search: "before", replace: "after" }],
+                          ...(file === first
+                            ? {
+                                patchStrategy: "unified_diff" as const,
+                                unifiedDiff: "@@ -1 +1 @@\n-before\n+after\n",
+                              }
+                            : {
+                                patchStrategy: "aider_block" as const,
+                                aiderBlocks: [
+                                  { search: "before", replace: "after" },
+                                ],
+                              }),
                         },
                       ]),
                     ),
@@ -339,6 +351,196 @@ test("file batch lock waits honor deadlines and cancellation", async () => {
     expect(await readFile(target, "utf8")).toBe("retry\n");
   } finally {
     await rm(root, { force: true, recursive: true });
+  }
+});
+
+test("rollback verifies an appended candidate beyond the source input limit", async () => {
+  const root = await configuredRoot("ast-mcp-growth-rollback-");
+  const file = path.join(root, "limit.txt");
+  const original = ("x".repeat(1023) + "\n").repeat(
+    FILE_SNAPSHOT_MAX_BYTES / 1024,
+  );
+  const expectedSha256 = sha256(original);
+  const controller = new AbortController();
+  const reason = new Error("cancel after oversized candidate");
+  let committedSize = 0;
+  try {
+    await writeFile(file, original);
+    await expect(
+      withConfig(hermeticConfig(root), () =>
+        withMutationLifecycle(
+          {
+            begin: async () => {},
+            committed: async () => {
+              committedSize = (await stat(file)).size;
+              controller.abort(reason);
+            },
+            complete: async () => null,
+            failed: async () => {},
+            rolledBack: async () => {},
+          },
+          () =>
+            patchFiles(
+              {
+                [file]: {
+                  expectedSha256,
+                  patchStrategy: "aider_block",
+                  aiderBlocks: [{ search: "", replace: "!" }],
+                },
+              },
+              { signal: controller.signal },
+            ),
+        ),
+      ),
+    ).rejects.toBe(reason);
+    expect(committedSize).toBe(FILE_SNAPSHOT_MAX_BYTES + 1);
+    expect(sha256(await readFile(file))).toBe(expectedSha256);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("patch preflight does not rehash the captured source or candidate for syntax inspection", async () => {
+  const root = await configuredRoot("ast-mcp-preflight-digest-");
+  const file = path.join(root, "value.ts");
+  const original = "const number = 1;\n";
+  const candidate = "const number = 2;\n";
+  await writeFile(file, original);
+  const hash = spyOn(coordinates, "sha256");
+  try {
+    await withConfig(hermeticConfig(root), () =>
+      patchFiles({
+        [file]: {
+          expectedSha256: sha256(original),
+          patchStrategy: "aider_block",
+          aiderBlocks: [{ search: "1", replace: "2" }],
+        },
+      }),
+    );
+    expect(await readFile(file, "utf8")).toBe(candidate);
+    expect(
+      hash.mock.calls.filter(
+        ([value]) => value === original || value === candidate,
+      ),
+    ).toHaveLength(0);
+  } finally {
+    hash.mockRestore();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("rejects a corrupted staged candidate and restores earlier commits from private originals", async () => {
+  const root = await configuredRoot("ast-mcp-staged-recovery-");
+  const targets = ["one", "two"].map((name) => path.join(root, name + ".txt"));
+  const originals = ["before-one", "before-two"];
+  await Promise.all(
+    targets.map((file, index) => writeFile(file, originals[index]!)),
+  );
+  const link = fs.link;
+  const blobs: string[] = [];
+  const spy = spyOn(fs, "link").mockImplementation(async (from, to) => {
+    await link(from, to);
+    if (String(to).endsWith(".blob")) blobs.push(String(to));
+  });
+  let commits = 0;
+  try {
+    await expect(
+      withConfig(hermeticConfig(root), () =>
+        withMutationLifecycle(
+          {
+            begin: async () => {
+              const candidate = blobs.find(
+                (file) => path.basename(file) === sha256("after-two") + ".blob",
+              );
+              expect(candidate).toBeDefined();
+              if (process.platform !== "win32")
+                expect((await stat(candidate!)).mode & 0o777).toBe(0o600);
+              await writeFile(candidate!, "tamper-xx");
+            },
+            committed: async () => {
+              commits++;
+            },
+            complete: async () => null,
+            failed: async () => {},
+            rolledBack: async () => {},
+          },
+          () =>
+            patchFiles(
+              Object.fromEntries(
+                targets.map((file, index) => [
+                  file,
+                  {
+                    patchStrategy: "aider_block",
+                    expectedSha256: sha256(originals[index]!),
+                    aiderBlocks: [{ search: "before", replace: "after" }],
+                  },
+                ]),
+              ),
+            ),
+        ),
+      ),
+    ).rejects.toMatchObject({ code: "mutation_recovery_material_mismatch" });
+    expect(commits).toBe(1);
+    expect(
+      await Promise.all(
+        targets.map((file) => readFile(file, "utf8").then(sha256)),
+      ),
+    ).toEqual(originals.map(sha256));
+    expect(blobs).toHaveLength(4);
+    for (const blob of blobs)
+      await expect(stat(blob)).rejects.toMatchObject({ code: "ENOENT" });
+  } finally {
+    spy.mockRestore();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("captures the target once before journaling and rejects same-content path replacement", async () => {
+  const root = await configuredRoot("ast-mcp-capture-");
+  const target = path.join(root, "target.txt"),
+    replacement = path.join(root, "replacement.txt");
+  await writeFile(target, "before");
+  await writeFile(replacement, "before");
+  const open = fs.open;
+  let captures = 0,
+    beforeBegin = 0;
+  const spy = spyOn(fs, "open").mockImplementation((async (
+    ...args: Parameters<typeof open>
+  ) => {
+    if (args[0] === target) captures++;
+    return open(...args);
+  }) as typeof open);
+  try {
+    const operation = withConfig(hermeticConfig(root), () =>
+      withMutationLifecycle(
+        {
+          begin: async () => {
+            beforeBegin = captures;
+            await fs.rename(replacement, target);
+          },
+          committed: async () => {},
+          complete: async () => null,
+          failed: async () => {},
+          rolledBack: async () => {},
+        },
+        () =>
+          patchFiles({
+            [target]: {
+              patchStrategy: "aider_block",
+              expectedSha256: sha256("before"),
+              aiderBlocks: [{ search: "before", replace: "after" }],
+            },
+          }),
+      ),
+    );
+    await expect(operation).rejects.toMatchObject({
+      code: "stale_or_missing_hash",
+    });
+    expect(beforeBegin).toBe(1);
+    expect(await readFile(target, "utf8")).toBe("before");
+  } finally {
+    spy.mockRestore();
+    await rm(root, { recursive: true, force: true });
   }
 });
 

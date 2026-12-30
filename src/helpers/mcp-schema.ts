@@ -1,7 +1,24 @@
+import {
+  type JSONRPCMessage,
+  specTypeSchemas,
+} from "@modelcontextprotocol/server";
 import * as z from "zod/v4";
 
 import { InputRequiredSignal } from "../runtime/approval";
 import { FILE_READ_MAX_BATCH } from "../runtime/file-read";
+
+export function cancelledRequestId(message: JSONRPCMessage) {
+  if (
+    !("method" in message) ||
+    "id" in message ||
+    message.method !== "notifications/cancelled"
+  )
+    return undefined;
+  // Envelope parsing alone does not validate cancellation parameters.
+  const parsed =
+    specTypeSchemas.CancelledNotification["~standard"].validate(message);
+  return parsed.issues ? undefined : parsed.value.params.requestId;
+}
 
 export const chattrSchema = z.object({
   chmod: z.number().int().min(0).max(0o777).optional(),
@@ -169,11 +186,23 @@ export function toolFailure(error: unknown) {
   };
 }
 
-export function toolSuccess<T>(data: T) {
-  const structuredContent = { data, ok: true as const };
+export function toolSuccess<T>(
+  data: T,
+  renderText = () => JSON.stringify(data),
+) {
+  // The SDK checks for content before protocol projection. Delay only the
+  // text field so structured clients never build the discarded fallback.
+  let rendered: string | undefined;
   return {
-    content: [{ text: JSON.stringify(data), type: "text" as const }],
-    structuredContent,
+    content: [
+      {
+        get text() {
+          return (rendered ??= renderText());
+        },
+        type: "text" as const,
+      },
+    ],
+    structuredContent: { data, ok: true as const },
   };
 }
 

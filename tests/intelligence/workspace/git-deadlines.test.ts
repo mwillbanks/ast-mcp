@@ -5,8 +5,9 @@ import {
   deferred,
   flushMicrotasks,
 } from "../../support/mock-time.ts";
+let time: ReturnType<typeof createMockTime>;
 beforeEach(() => {
-  createMockTime();
+  time = createMockTime();
 });
 import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
@@ -15,11 +16,56 @@ import path from "node:path";
 import {
   discoverGitWorkspace,
   gitDirtyOverlayId,
+  gitIndexFingerprint,
+  gitStatusSink,
   gitWorkingState,
+  readGitRevisionFile,
   resolveRevision,
   runGitRaw,
   withWorkspaceGitContext,
 } from "../../../src/intelligence/workspace/git.ts";
+
+test.skipIf(process.platform === "win32")(
+  "Git deadlines bound exit after both pipes reach EOF",
+  async () => {
+    const exited = deferred<number>();
+    const child = {
+      exitCode: null,
+      exited: exited.promise,
+      stdout: new Blob().stream(),
+      stderr: new Blob().stream(),
+      pid: 12345,
+    };
+    const spawn = spyOn(Bun, "spawn").mockReturnValue(child as never);
+    const kill = spyOn(process, "kill").mockReturnValue(true);
+    const result = withWorkspaceGitContext({ timeoutMs: 100 }, () =>
+      runGitRaw(process.cwd(), ["status"]),
+    ).catch((error: unknown) => error);
+    try {
+      await time.advanceBy(99);
+      expect(child.stdout.locked).toBeFalse();
+      expect(child.stderr.locked).toBeFalse();
+      expect(kill).not.toHaveBeenCalled();
+      await time.advanceBy(1);
+      expect(kill).toHaveBeenCalledWith(-12345, "SIGTERM");
+      await time.advanceBy(250);
+      expect(kill).toHaveBeenCalledWith(-12345, "SIGKILL");
+      await time.advanceBy(250);
+      expect(
+        await Promise.race([result, Promise.resolve("pending")]),
+      ).toMatchObject({
+        code: "workspace_git_failure",
+        message: "Git operation deadline expired",
+      });
+      expect(time.pending()).toBe(0);
+    } finally {
+      exited.resolve(1);
+      await result;
+      kill.mockRestore();
+      spawn.mockRestore();
+    }
+  },
+);
 
 test("an expired Git context rejects before spawning a process", async () => {
   const spawn = spyOn(Bun, "spawn");
@@ -35,7 +81,7 @@ test("an expired Git context rejects before spawning a process", async () => {
   }
 });
 
-for (const mode of ["abort", "overflow"] as const)
+for (const mode of ["abort", "overflow", "stderr"] as const)
   test.skipIf(process.platform === "win32")(
     `POSIX Git ${mode} reaps descendants after its process leader exits`,
     async () => {
@@ -91,18 +137,242 @@ for (const mode of ["abort", "overflow"] as const)
           controller.abort(reason);
           await expect(pending).rejects.toBe(reason);
         } else {
-          stdout.enqueue(new Uint8Array(2));
+          if (mode === "stderr") stderr.enqueue(new Uint8Array(64 * 1024 + 1));
+          else stdout.enqueue(new Uint8Array(2));
           await expect(pending).rejects.toMatchObject({
             code: "git_output_limit_exceeded",
           });
         }
         expect(kill).toHaveBeenCalledWith(-12345, "SIGKILL");
+        expect(kill).toHaveBeenCalledTimes(1);
+        expect(child.stdout.locked).toBeFalse();
+        expect(child.stderr.locked).toBeFalse();
       } finally {
         kill.mockRestore();
         spawn.mockRestore();
       }
     },
   );
+
+const testGit = {
+  branch: "main",
+  checkoutRoot: process.cwd(),
+  commonGitDirectory: null,
+  gitDirectory: null,
+  headOid: "a".repeat(40),
+  isGit: true,
+  isLinkedWorktree: false,
+  repositoryRoot: process.cwd(),
+};
+
+test("porcelain carries split UTF-8, rename and copy fields at every boundary", async () => {
+  const bytes = Buffer.from(
+    "R  é.ts\0old.ts\0 C copy.ts\0é.ts\0?? a\nb.ts\0 D gone.ts\0",
+  );
+  for (let split = 0; split <= bytes.length; split++) {
+    const records: unknown[] = [];
+    const sink = gitStatusSink(async (record) => {
+      records.push(record);
+    });
+    const { signal } = new AbortController();
+    await sink.consume(bytes.subarray(0, split), signal);
+    await sink.consume(bytes.subarray(split), signal);
+    await sink.finish();
+    expect(records).toEqual([
+      { code: "R ", path: "é.ts", sourcePath: "old.ts" },
+      { code: " C", path: "copy.ts", sourcePath: "é.ts" },
+      { code: "??", path: "a\nb.ts" },
+      { code: " D", path: "gone.ts" },
+    ]);
+  }
+});
+
+test("streamed index digest preserves base64 framing and skips rename sources at every split", async () => {
+  const listing = Buffer.from("100644 abc 0\té.ts\0" + "100755 def 0\ta.ts\0");
+  const status = Buffer.from(
+    "2 R. ... renamed\0" + "1 .A a b c d e f fake.ts\0",
+  );
+  const expected = new Bun.CryptoHasher("sha256")
+    .update(
+      JSON.stringify({
+        indexEntries: listing.toString("base64"),
+        intentToAdd: [],
+        version: 1,
+      }),
+    )
+    .digest("hex");
+  const spawn = spyOn(Bun, "spawn");
+  try {
+    for (
+      let split = 0;
+      split <= Math.max(listing.length, status.length);
+      split++
+    ) {
+      for (const bytes of [listing, status]) {
+        spawn.mockReturnValueOnce({
+          exited: Promise.resolve(0),
+          stderr: new Blob().stream(),
+          stdout: new ReadableStream({
+            start(controller) {
+              controller.enqueue(bytes.subarray(0, split));
+              controller.enqueue(bytes.subarray(split));
+              controller.close();
+            },
+          }),
+        } as never);
+      }
+      expect(await gitIndexFingerprint(testGit)).toBe(expected);
+    }
+  } finally {
+    spawn.mockRestore();
+  }
+});
+
+test("a revision read respects the ambient Git signal even with a distinct caller", async () => {
+  const context = new AbortController();
+  const reason = new Error("context closed");
+  context.abort(reason);
+  const spawn = spyOn(Bun, "spawn");
+  try {
+    await expect(
+      withWorkspaceGitContext({ signal: context.signal }, () =>
+        runGitRaw(process.cwd(), ["status"], new AbortController().signal),
+      ),
+    ).rejects.toBe(reason);
+    expect(spawn).not.toHaveBeenCalled();
+  } finally {
+    spawn.mockRestore();
+  }
+});
+
+for (const interrupt of ["deadline", "cancel"] as const)
+  test(
+    "settled Git exit and stderr do not strand a deferred sink on " + interrupt,
+    async () => {
+      const blocked = deferred();
+      const started = deferred<AbortSignal>();
+      const caller = new AbortController();
+      const child = {
+        exitCode: 0,
+        exited: Promise.resolve(0),
+        pid: 12345,
+        kill() {},
+        stderr: new Blob().stream(),
+        stdout: new Response("partial").body!,
+      };
+      const spawn = spyOn(Bun, "spawn").mockReturnValueOnce(child as never);
+      const kill = spyOn(process, "kill").mockReturnValue(true);
+      const received: string[] = [];
+      const request = withWorkspaceGitContext({ timeoutMs: 100 }, () =>
+        runGitRaw(
+          process.cwd(),
+          ["show"],
+          caller.signal,
+          undefined,
+          undefined,
+          async (bytes, signal) => {
+            started.resolve(signal);
+            await blocked.promise;
+            signal.throwIfAborted();
+            received.push(Buffer.from(bytes).toString());
+          },
+        ),
+      ).catch((error: unknown) => error);
+      try {
+        const ioSignal = await started.promise;
+        await time.advanceBy(99);
+        expect(child.stderr.locked).toBeFalse();
+        expect(child.stdout.locked).toBeTrue();
+        if (interrupt === "cancel") {
+          caller.abort(new Error("cancelled"));
+          await flushMicrotasks();
+        } else await time.advanceBy(1);
+        const result = await Promise.race([
+          request,
+          Promise.resolve("stalled"),
+        ]);
+        expect(result).toMatchObject({
+          message:
+            interrupt === "deadline"
+              ? "Git operation deadline expired"
+              : "cancelled",
+        });
+        expect(ioSignal.aborted).toBeTrue();
+        expect(child.stdout.locked).toBeFalse();
+        expect(time.pending()).toBe(0);
+        blocked.resolve();
+        await flushMicrotasks();
+        expect(received).toEqual([]);
+      } finally {
+        blocked.resolve();
+        await request;
+        kill.mockRestore();
+        spawn.mockRestore();
+      }
+    },
+  );
+
+test("revision sinks await writes and reject provisional bytes on late child failure", async () => {
+  const gate = deferred();
+  const exit = deferred<number>();
+  const spawn = spyOn(Bun, "spawn").mockReturnValueOnce(
+    gitProbeResult(exit.promise, "provisional"),
+  );
+  const received: string[] = [];
+  try {
+    const request = readGitRevisionFile(
+      testGit,
+      {
+        selector: { kind: "index" },
+        readOnly: true,
+        resolvedCommitOid: testGit.headOid,
+        revisionId: "revision:v1:" + "b".repeat(64),
+      },
+      path.join(process.cwd(), "file.ts"),
+      undefined,
+      undefined,
+      async (bytes) => {
+        received.push(Buffer.from(bytes).toString());
+        await gate.promise;
+      },
+    );
+    const result = request.catch((error: unknown) => error);
+    await flushMicrotasks();
+    expect(received).toEqual(["provisional"]);
+    exit.resolve(1);
+    await flushMicrotasks();
+    expect(await Promise.race([result, Promise.resolve("pending")])).toBe(
+      "pending",
+    );
+    gate.resolve();
+    expect(await result).toMatchObject({ code: "workspace_revision_invalid" });
+  } finally {
+    gate.resolve();
+    exit.resolve(1);
+    spawn.mockRestore();
+  }
+});
+
+test("Git drains stderr at its exact limit alongside stdout on nonzero exit", async () => {
+  const stderr = "e".repeat(64 * 1024);
+  const spawn = spyOn(Bun, "spawn").mockReturnValueOnce(
+    gitProbeResult(7, "x", stderr),
+  );
+  try {
+    const result = await runGitRaw(
+      process.cwd(),
+      ["status"],
+      undefined,
+      undefined,
+      1,
+    );
+    expect(result.code).toBe(7);
+    expect(result.stderr).toBe(stderr);
+    expect(result.stdout).toEqual(Uint8Array.of(120));
+  } finally {
+    spawn.mockRestore();
+  }
+});
 
 function gitProbeResult(
   exitCode: number | Promise<number>,

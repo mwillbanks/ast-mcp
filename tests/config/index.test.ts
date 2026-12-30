@@ -52,6 +52,32 @@ afterEach(async () => {
   );
 });
 
+test("default strategies include native unified diffs without expanding explicit lists", async () => {
+  const root = await project("ast-mcp-strategy-config-");
+  const options = { cwd: root, env: {}, home: path.join(root, "home") };
+  expect((await resolveConfig(options)).files.patch.strategies).toEqual([
+    "ast",
+    "aider_block",
+    "unified_diff",
+  ]);
+  for (const strategies of [
+    [],
+    ["ast", "aider_block"],
+    ["unified_diff"],
+    ["ast", "aider_block", "unified_diff"],
+  ] as const) {
+    await writeFile(
+      path.join(root, "ast-mcp.toml"),
+      "version = 2\n[files.patch]\nstrategies = " +
+        JSON.stringify(strategies) +
+        "\n",
+    );
+    expect((await resolveConfig(options)).files.patch.strategies).toEqual([
+      ...strategies,
+    ]);
+  }
+});
+
 test("only the global config can opt out of the mutation queue", async () => {
   const root = await project("ast-mcp-mutation-lock-config-");
   const home = path.join(root, "home");

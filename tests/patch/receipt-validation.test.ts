@@ -5,8 +5,69 @@ import path from "node:path";
 
 import { withConfig } from "../../src/config";
 import { patchFiles } from "../../src/patch/engine";
+import { patchPreparationPool } from "../../src/patch/strategy/worker-client";
 import { sha256 } from "../../src/runtime/hash";
 import { hermeticConfig } from "../support/hermetic-config";
+
+test("unified preview commits exactly the stored bytes and rejects stale or mixed requests", async () => {
+  const root = await realpath(
+    await mkdtemp(path.join(os.tmpdir(), "ast-mcp-unified-receipt-")),
+  );
+  const direct = path.join(root, "direct.txt");
+  const file = path.join(root, "file.txt");
+  const source = "a\r\nb\r\n";
+  const operation = {
+    patchStrategy: "unified_diff" as const,
+    unifiedDiff: "@@ -1,2 +1,2 @@\n a\n-b\n+  B  \n",
+    expectedSha256: sha256(source),
+  };
+  try {
+    await Promise.all([writeFile(file, source), writeFile(direct, source)]);
+    await withConfig(hermeticConfig(root), async () => {
+      const preview = await patchFiles({
+        [file]: { ...operation, preview: true, diff: true },
+      });
+      const receipt = (
+        preview.files as Record<string, { previewReceipt: string }>
+      )[file]!.previewReceipt;
+      const commit = {
+        previewReceipt: receipt,
+        expectedSha256: sha256(source),
+      };
+      for (const extra of [
+        { unifiedDiff: operation.unifiedDiff },
+        { astRules: [] },
+        { aiderBlocks: [] },
+        { patchStrategy: "unified_diff" as const },
+      ]) {
+        await expect(
+          patchFiles({ [file]: { ...commit, ...extra } }),
+        ).rejects.toMatchObject({ code: "patch_strategy_arguments" });
+      }
+      await expect(
+        patchFiles({
+          [file]: { ...operation, expectedSha256: sha256("other") },
+        }),
+      ).rejects.toMatchObject({ code: "stale_hash" });
+      expect(await Bun.file(file).text()).toBe(source);
+      await patchFiles({ [direct]: operation });
+      const spy = spyOn(patchPreparationPool, "prepare");
+      try {
+        await patchFiles({ [file]: commit });
+        expect(spy).not.toHaveBeenCalled();
+      } finally {
+        spy.mockRestore();
+      }
+      expect(await Bun.file(file).text()).toBe("a\r\n  B  \r\n");
+      expect(await Bun.file(file).text()).toBe(await Bun.file(direct).text());
+      await expect(patchFiles({ [file]: commit })).rejects.toMatchObject({
+        code: "preview_receipt_unknown",
+      });
+    });
+  } finally {
+    await rm(root, { force: true, recursive: true });
+  }
+});
 
 test("preview receipts reject a different file and elapsed validity without writes", async () => {
   const root = await realpath(

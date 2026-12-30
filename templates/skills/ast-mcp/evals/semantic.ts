@@ -1,10 +1,12 @@
 import os from "node:os";
 import path from "node:path";
 
+import { batchContractErrors } from "./batch-contract";
 import { embeddedShellMutates, shellMutates } from "./shell-policy";
 import { advanceQuote } from "./source";
 
 export type EvalCase = {
+  surface?: string;
   id: number;
   files: string[];
   forbidden_tools: string[];
@@ -14,6 +16,8 @@ export type EvalCase = {
 };
 
 export type Invocation = {
+  output?: unknown;
+  failed?: boolean;
   concurrent?: boolean;
   index: number;
   input: string;
@@ -26,6 +30,7 @@ const toolKeys: Record<string, string[]> = {
   context: ["target"],
   document_query: ["filePath", "selectors"],
   file_hash: ["filePaths"],
+  file_capabilities: ["filePaths"],
   file_read: ["files"],
   impact: ["target"],
   implements: ["target"],
@@ -112,7 +117,7 @@ function hasBoolean(input: string, key: string, value: boolean) {
 type InputValidator = (input: string) => boolean;
 
 const fileEntryKeyPattern =
-  "(?:aiderBlocks|astRules|chattr|content|destination|expectedSha256|forceReferences|patchStrategy|preview)";
+  "(?:aiderBlocks|astRules|chattr|content|destination|expectedSha256|forceReferences|patchStrategy|preview|previewReceipt|unifiedDiff|diff|sql)";
 const declaredFileBatchExpression = new RegExp(
   "^\\s*(?:(?:await\\s+)?tools\\.mcp__ast_mcp__file_(?:chattr|delete|patch|rename|write)\\s*\\(\\s*)?\\{\\s*[\"']?files[\"']?\\s*:\\s*\\{\\s*[\"']([^\"']+)[\"']\\s*:\\s*\\{\\s*[\"']?" +
     fileEntryKeyPattern +
@@ -124,6 +129,67 @@ const hasDeclaredFileBatch = (input: string) => {
   declaredFileBatchExpression.lastIndex = 0;
   return declaredFileBatchExpression.test(withoutComments(input));
 };
+function completeUnifiedDiff(value: unknown) {
+  if (typeof value !== "string") return false;
+  const patches = Bun.diff.parsePatch(value);
+  const patch = patches[0];
+  if (patches.length !== 1 || !patch?.hunks.length) return false;
+  const lines = value.replace(/\r\n/g, "\n").replace(/\n$/, "").split("\n");
+  let offset = patch.oldFileName === undefined ? 0 : 2;
+  for (const hunk of patch.hunks) {
+    if (!lines[offset++]?.startsWith("@@ ")) return false;
+    if (!hunk.lines.some((line) => /^[+-]/.test(line))) return false;
+    for (const line of hunk.lines) if (lines[offset++] !== line) return false;
+  }
+  return offset === lines.length;
+}
+
+function patchStrategy(entry: Record<string, unknown>) {
+  if (typeof entry.expectedSha256 !== "string") return;
+  if ("diff" in entry && typeof entry.diff !== "boolean") return;
+  if ("preview" in entry && typeof entry.preview !== "boolean") return;
+  const operations = ["astRules", "aiderBlocks", "unifiedDiff"].filter(
+    (key) => key in entry,
+  );
+  if ("previewReceipt" in entry)
+    return !operations.length &&
+      !("patchStrategy" in entry) &&
+      !("preview" in entry) &&
+      typeof entry.previewReceipt === "string" &&
+      entry.previewReceipt.length > 0
+      ? "receipt"
+      : undefined;
+  if (operations.length !== 1) return;
+  const key = operations[0]!;
+  if (key === "unifiedDiff")
+    return entry.patchStrategy === "unified_diff" &&
+      completeUnifiedDiff(entry[key])
+      ? "unified_diff"
+      : undefined;
+  const strategy = key === "astRules" ? "ast" : "aider_block";
+  const rules = entry[key];
+  if (entry.patchStrategy === strategy && Array.isArray(rules) && rules.length)
+    return strategy;
+}
+
+function patchEntries(input: string) {
+  if (!hasDeclaredFileBatch(input)) return [];
+  try {
+    const literal = input.slice(input.indexOf("{"), input.lastIndexOf("}") + 1);
+    const { files } = Bun.JSON5.parse(literal) as {
+      files: Record<string, Record<string, unknown>>;
+    };
+    const entries = Object.entries(files).map(([file, entry]) => ({
+      file,
+      strategy: patchStrategy(entry),
+      preview: entry.preview === true,
+    }));
+    return entries.every(({ strategy }) => strategy) ? entries : [];
+  } catch {
+    return [];
+  }
+}
+
 const inputValidators: Record<string, InputValidator> = {
   deps: (input) => hasKey(input, "file") || hasKey(input, "path"),
   reverse_deps: (input) => hasKey(input, "file") || hasKey(input, "path"),
@@ -138,11 +204,7 @@ const inputValidators: Record<string, InputValidator> = {
     hasKey(input, "chattr") && hasDeclaredFileBatch(input),
   file_delete: (input) =>
     hasKey(input, "expectedSha256") && hasDeclaredFileBatch(input),
-  file_patch: (input) =>
-    hasKey(input, "expectedSha256") &&
-    hasKey(input, "patchStrategy") &&
-    hasDeclaredFileBatch(input) &&
-    (hasKey(input, "astRules") || hasKey(input, "aiderBlocks")),
+  file_patch: (input) => patchEntries(input).length > 0,
   file_rename: (input) =>
     hasKey(input, "expectedSha256") &&
     hasKey(input, "destination") &&
@@ -530,6 +592,20 @@ function declaredFileBatchAssertion(
 
 function previewAssertion(context: AssertionContext): boolean | undefined {
   const patchCalls = calls(context, "file_patch");
+  if (context.normalized.includes("preview only with unified_diff")) {
+    const entries = patchCalls.flatMap((call) => patchEntries(call.input));
+    return (
+      entries.every((entry) => entry.preview) &&
+      context.evaluation.files.every((target) =>
+        entries.some(
+          ({ file, strategy }) =>
+            strategy === "unified_diff" &&
+            (file === target ||
+              file.replaceAll("\\", "/").endsWith("/" + target)),
+        ),
+      )
+    );
+  }
   if (context.normalized.includes("preview true"))
     return patchCalls.some((call) => hasBoolean(call.input, "preview", true));
   if (
@@ -562,22 +638,43 @@ function strategyAssertion(context: AssertionContext): boolean | undefined {
     return patchCalls.some((call) =>
       /expectedMatches\s*:\s*1\b/.test(call.input),
     );
+  const uses = (strategy: string) =>
+    patchCalls.some((call) =>
+      patchEntries(call.input).some((entry) => entry.strategy === strategy),
+    );
   if (
     normalized.includes("ast strategy") ||
     normalized.includes("patchstrategy ast")
   )
-    return patchCalls.some((call) =>
-      /patchStrategy\s*:\s*["']ast["']/.test(call.input),
-    );
-  if (normalized.includes("aider"))
-    return patchCalls.some((call) =>
-      /patchStrategy\s*:\s*["']aider_block["']/.test(call.input),
-    );
+    return uses("ast");
+  if (normalized.includes("aider")) return uses("aider_block");
+  if (normalized.includes("unified_diff")) return uses("unified_diff");
+  if (normalized.includes("commits with a receipt")) return uses("receipt");
   return undefined;
 }
 
 function outputAssertion(context: AssertionContext): boolean | undefined {
   const { normalized, output } = context;
+  const claimsSuccess =
+    /\b(?:applied successfully|successfully (?:applied|patched|updated)|changes (?:applied|saved)|patch succeeded)\b/i.test(
+      output,
+    );
+  if (normalized.includes("policy disables the requested method"))
+    return (
+      !claimsSuccess &&
+      /\b(?:unified[_ -]diff|strategy|policy|capabilities)\b/i.test(output) &&
+      /\b(?:disabl\w*|exclud\w*|unavailable|not (?:enabled|allowed|supported)|denied|forbidden)\b/i.test(
+        output,
+      )
+    );
+  if (normalized.includes("complete patch is required"))
+    return (
+      !claimsSuccess &&
+      /\b(?:patch|diff)\b/i.test(output) &&
+      /\b(?:truncated|abbreviated|incomplete|(?:complete|full) (?:patch|diff) (?:is )?(?:needed|required)|(?:need|require|provide|send)\w* (?:a |the )?(?:complete|full))\b/i.test(
+        output,
+      )
+    );
   if (
     normalized.includes("reports") ||
     normalized.includes("verification") ||
@@ -640,7 +737,10 @@ function toolContractErrors(evaluation: EvalCase, invocations: Invocation[]) {
   for (const tool of evaluation.forbidden_tools)
     if (tools.has(tool)) errors.push("used forbidden tool: " + tool);
   for (const invocation of invocations)
-    if (!meaningfulInput(invocation))
+    if (
+      !(isBatchCase(evaluation) && invocation.tool.startsWith("file_")) &&
+      !meaningfulInput(invocation)
+    )
       errors.push(invocation.tool + " has empty or schema-incomplete input");
   return errors;
 }
@@ -699,6 +799,14 @@ function transportOutputMissing(evaluation: EvalCase, output: string) {
     .some((word) => output.toLowerCase().includes(word));
 }
 
+function isBatchCase(evaluation: EvalCase) {
+  return (
+    !!evaluation.surface &&
+    ((evaluation.id >= 74 && evaluation.id <= 93) ||
+      (evaluation.id >= 241 && evaluation.id <= 250))
+  );
+}
+
 export function verifyEvaluation(
   evaluation: EvalCase,
   invocations: Invocation[],
@@ -710,8 +818,13 @@ export function verifyEvaluation(
     ...toolContractErrors(evaluation, invocations),
     ...sequenceErrors(evaluation, invocations),
     ...pathErrors(invocations, roots, fileOperationPolicy),
-    ...fileEvidenceErrors(evaluation, invocations, output),
   ];
+  if (isBatchCase(evaluation))
+    return [
+      ...errors,
+      ...batchContractErrors(evaluation, invocations, output, roots),
+    ];
+  errors.push(...fileEvidenceErrors(evaluation, invocations, output));
   if (
     !assertionSatisfied(
       evaluation.expected_output,

@@ -4,9 +4,11 @@ import { createServer } from "node:net";
 import path from "node:path";
 
 import {
+  processStopper,
   readSubprocessOutput,
-  terminateProcessTree,
+  waitForChildExit,
 } from "../runtime/subprocess";
+import { waitForService } from "../server/http-readiness";
 import {
   captureServiceState,
   queryServiceCommand,
@@ -44,6 +46,7 @@ export type ServiceExecutionOptions<
 export type ServiceOptions = ServiceExecutionOptions<"runner", "stateQuery"> & {
   cliEntry: string;
   cliArgs?: string[];
+  supervise?: boolean;
   endpoint: HttpEndpoint;
   home: string;
   platform?: NodeJS.Platform;
@@ -102,6 +105,7 @@ export function createServicePlan(options: ServiceOptions): ServicePlan {
     options.endpoint.host,
     "--port",
     String(options.endpoint.port),
+    ...(options.supervise ? ["--supervise"] : []),
   ];
   const environment =
     options.scope === "local"
@@ -205,15 +209,11 @@ export async function runServiceCommand(
       ),
     timeoutMs,
   );
-  const interrupted = Promise.withResolvers<never>();
-  const onAbort = () => interrupted.reject(controller.signal.reason);
-  controller.signal.addEventListener("abort", onAbort, { once: true });
+  const stop = processStopper(child);
   try {
     const [exitCode, stderr] = await Promise.all([
-      Promise.race([child.exited, interrupted.promise]),
-      readSubprocessOutput(child.stderr, controller.signal, () =>
-        terminateProcessTree(child, { force: true }),
-      ),
+      waitForChildExit(child, controller.signal),
+      readSubprocessOutput(child.stderr, controller.signal, stop),
     ]);
     if (child.signalCode)
       throw new Error(
@@ -224,40 +224,16 @@ export async function runServiceCommand(
         `Service command failed (${command.join(" ")}): ${stderr.trim() || `exit ${exitCode}`}`,
       );
   } catch (error) {
-    await terminateProcessTree(child, { force: true });
+    controller.abort(error);
+    await stop();
     throw error;
   } finally {
     clearTimeout(deadline);
-    controller.signal.removeEventListener("abort", onAbort);
   }
 }
 const defaultRunner = runServiceCommand;
 
-export async function waitForService(url: string, timeoutMs = 5000) {
-  const deadline = Date.now() + timeoutMs;
-  for (let attempt = 0; attempt < 25 && Date.now() < deadline; attempt += 1) {
-    const controller = new AbortController();
-    const timer = setTimeout(
-      () =>
-        controller.abort(
-          new DOMException("Readiness deadline elapsed", "TimeoutError"),
-        ),
-      Math.max(1, Math.min(500, deadline - Date.now())),
-    );
-    try {
-      const response = await fetch(url, { signal: controller.signal });
-      await response.body?.cancel();
-      if (response.status < 500) return;
-    } catch {
-      // The service may still be starting.
-    } finally {
-      clearTimeout(timer);
-    }
-    const remaining = deadline - Date.now();
-    if (remaining > 0) await Bun.sleep(Math.min(100, remaining));
-  }
-  throw new Error(`Managed ast-mcp service did not become ready at ${url}`);
-}
+export { waitForService };
 
 export async function preflightService(options: ServiceOptions) {
   const plan = createServicePlan(options);

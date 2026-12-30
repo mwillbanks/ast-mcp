@@ -12,6 +12,7 @@ import {
   writeConfigSource,
 } from "../config/edit";
 import { configurationResolutionOptions } from "../config/identity";
+import type { PatchStrategyName } from "../config/patch-strategies";
 import { configRegistry } from "../config/registry";
 import type { CliOutputFormat } from "../config/schema-common";
 import { withFileLocks } from "./locks";
@@ -35,7 +36,7 @@ export interface ConfigCorePatch {
       aider_matchers?: Array<
         "diff-match-patch" | "exact" | "relative-indentation" | "whitespace"
       >;
-      strategies?: Array<"aider_block" | "ast">;
+      strategies?: PatchStrategyName[];
       sql?: SqlAssistanceOptions;
     };
     read?: { modes?: Array<"ast" | "text"> };

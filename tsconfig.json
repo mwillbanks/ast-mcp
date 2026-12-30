@@ -29,6 +29,8 @@
     "scripts/validation/check-tool-reference.ts",
     "scripts/benchmark/benchmark-lean-surface.ts",
     "scripts/benchmark/lean-gate.ts",
+    "scripts/benchmark/shared-runtime-baseline.ts",
+    "scripts/benchmark/shared-runtime.ts",
     "scripts/build/**/*.ts",
     "scripts/release/**/*.ts",
     "scripts/testing/host-smoke.ts",

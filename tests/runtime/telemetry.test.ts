@@ -16,13 +16,20 @@ import {
   type ResolvedConfig,
 } from "../../src/config";
 import { configRegistry } from "../../src/config/registry";
+import { markFailure } from "../../src/runtime/failure-origin";
 import {
   Telemetry,
+  projectRemoteFailure,
   filterTelemetryEvent,
   telemetryFailure,
+  summarizeBatch,
 } from "../../src/runtime/telemetry";
 import { createServer } from "../../src/server";
-import { createMockTime, flushMicrotasks } from "../support/mock-time";
+import {
+  createMockTime,
+  flushMicrotasks,
+  settleWithMockTime,
+} from "../support/mock-time";
 
 let time: ReturnType<typeof createMockTime>;
 beforeEach(() => {
@@ -68,6 +75,50 @@ async function fixture(
 const policy = (enabled = true, globalEnabled = true) =>
   ({ telemetry: { enabled, globalEnabled } }) as ResolvedConfig;
 const tick = flushMicrotasks;
+test("disabled, saturated and failing analytics preserve local timelines without SDK errors", async () => {
+  const rows: unknown[] = [];
+  const debug = {
+    enabled: true,
+    dropped: 0,
+    write(record: unknown) {
+      rows.push(record);
+    },
+    async close() {},
+  };
+  const telemetry = telemetryController({
+    debug,
+    globalEnabled: async () => true,
+    loadSdk: async () => {
+      throw new Error("SECRET_MARKER");
+    },
+    slowToolMs: 5,
+  });
+  const gate = Promise.withResolvers<void>();
+  const delayed = telemetry.run("file_read", async () => {
+    telemetry.select(policy(false, false));
+    await gate.promise;
+  });
+  await time.advanceBy(5);
+  await invoke(telemetry);
+  gate.resolve();
+  await delayed;
+  await telemetry.close();
+  const full = telemetryController({
+    debug,
+    maxPending: 0,
+    globalEnabled: async () => true,
+  });
+  await invoke(full);
+  await full.close();
+  expect(rows).toContainEqual(expect.objectContaining({ event: "stall" }));
+  expect(rows).toContainEqual(
+    expect.objectContaining({ event: "delivery", outcome: "initialization" }),
+  );
+  expect(rows).toContainEqual(
+    expect.objectContaining({ event: "delivery", outcome: "saturated" }),
+  );
+  expect(JSON.stringify(rows)).not.toContain("SECRET_MARKER");
+});
 test("terminal close blocks delayed loader, startup policy, and transport continuations", async () => {
   for (const stage of ["loader", "startup", "global"] as const) {
     const fake = fakeSdk();
@@ -206,6 +257,245 @@ async function invoke(
     return "preserved";
   });
 }
+
+test("classifies only matching guard origins and tracks the first unexpected item", () => {
+  const guarded = (stage: string, reason: string) => ({
+    code: "execution_failed",
+    details: { stage, reason },
+  });
+  for (const error of [
+    guarded("write", "structural_overwrite"),
+    guarded("read", "line_limit"),
+    guarded("read", "line_range_invalid"),
+    guarded("read", "byte_limit"),
+    {
+      code: "EXDEV",
+      details: { stage: "rename", osCode: "EXDEV", reason: "link_probe" },
+    },
+    ...[
+      "patch_strategy_arguments",
+      "unified_diff_no_match",
+      "aider_no_match",
+      "aider_ambiguous",
+      "patch_queue_full",
+      "patch_timeout",
+      "git_output_limit_exceeded",
+    ].map((code) => ({ code })),
+  ])
+    expect(telemetryFailure(error).outcome).toBe("operational_error");
+  for (const error of [
+    guarded("write", "line_limit"),
+    guarded("read", "private"),
+    { code: "EXDEV" },
+    { name: "aider_no_match" },
+    { code: "EIO", details: { stage: "rename", osCode: "EIO" } },
+    { code: "patch_worker_protocol" },
+    { code: "patch_worker_error", details: { stage: "worker" } },
+    new TypeError("stream reader failed: line_limit"),
+  ])
+    expect(telemetryFailure(error).outcome).toBe("unexpected_error");
+  expect(
+    summarizeBatch([
+      { status: "rejected", error: { message: "", code: "file_not_found" } },
+      { status: "rejected", error: { message: "" } },
+      { status: "fulfilled", value: 1 },
+    ]),
+  ).toEqual({ rejected: 2, unexpected: 1, firstUnexpected: 1 });
+});
+
+test("batch precedence uses trusted origins even when wrapper codes disagree", () => {
+  const fault = markFailure(new TypeError("private"), "patch.worker");
+  const wrapper = Object.assign(new Error("wrapper", { cause: fault }), {
+    code: "stale_hash",
+  });
+  expect(summarizeBatch([{ status: "rejected", error: wrapper }])).toEqual({
+    firstUnexpected: 0,
+    rejected: 1,
+    unexpected: 1,
+  });
+  const worker = markFailure(
+    Object.assign(new Error("private"), { code: "patch_worker_exit" }),
+    "patch.worker",
+  );
+  worker.code = "private";
+  expect(projectRemoteFailure(worker, {})).toMatchObject({
+    site_id: "patch.worker",
+    reason: "patch_worker_exit",
+    outcome: "unexpected_error",
+    error_code: "unexpected_error",
+  });
+});
+
+test("trusted origins survive wrappers and cycles without trusting caller metadata", () => {
+  const marker = "private-origin";
+  const project = (site: "patch.read" | "patch.commit") => {
+    const cause = markFailure(new TypeError(marker), site);
+    cause.stack =
+      "TypeError\n at private (" +
+      path.resolve("src/patch/engine.ts") +
+      ":9:4)";
+    const wrapper = Object.assign(new Error(marker, { cause }), {
+      site_id: "patch.worker",
+      details: { stage: "worker", reason: marker },
+    });
+    cause.cause = wrapper;
+    wrapper.stack =
+      "Error\n at configured (" +
+      path.resolve("src/tools/configured.ts") +
+      ":3:2)";
+    return projectRemoteFailure(wrapper, {});
+  };
+  const read = project("patch.read");
+  const commit = project("patch.commit");
+  expect(read.site_id).not.toBe(commit.site_id);
+  expect(read).toMatchObject({
+    site_id: "patch.read",
+    stage: "read",
+    frame_status: "present",
+    $exception_list: [
+      {
+        type: "TypeError",
+        stacktrace: {
+          frames: [
+            { filename: "ast-mcp/src/patch/engine.ts", lineno: 9, colno: 4 },
+          ],
+        },
+      },
+    ],
+  });
+  expect(commit).toMatchObject({ site_id: "patch.commit", stage: "commit" });
+  expect(JSON.stringify(read)).not.toContain(marker);
+  expect(
+    projectRemoteFailure(
+      {
+        site_id: "patch.commit",
+        stage: "commit",
+        details: { stage: "worker" },
+      },
+      {},
+    ),
+  ).toMatchObject({
+    site_id: "unknown",
+    stage: "unknown",
+    frame_status: "absent",
+  });
+  expect(projectRemoteFailure("private", {})).toMatchObject({
+    frame_status: "absent",
+  });
+});
+
+test("only absolute locations owned by this package survive stack parsing", () => {
+  const source = path.resolve("src/runtime/file-read.ts");
+  for (const location of [
+    source,
+    Bun.pathToFileURL(source).href,
+    source.replaceAll("/", "\\"),
+  ]) {
+    const projected = projectRemoteFailure(
+      { stack: "Error\n at private (" + location + ":123:4)" },
+      {},
+    );
+    expect(projected).toMatchObject({
+      frame_status: "present",
+      $exception_list: [
+        {
+          stacktrace: {
+            frames: [
+              {
+                filename: "ast-mcp/src/runtime/file-read.ts",
+                lineno: 123,
+                colno: 4,
+              },
+            ],
+          },
+        },
+      ],
+    });
+  }
+  for (const location of [
+    "src/runtime/file-read.ts",
+    "/private (user)/src/runtime/file-read.ts",
+    "file:///private%20(user)/src/runtime/file-read.ts",
+    "C:\\private\\src\\runtime\\file-read.ts",
+  ]) {
+    expect(
+      projectRemoteFailure(
+        { stack: "Error\n at fn (" + location + ":1:2)" },
+        {},
+      ).frame_status,
+    ).toBe("filtered");
+  }
+});
+
+test("process faults cannot borrow concurrent consent or inflate tool call counts", async () => {
+  const sdk = fakeSdk();
+  const telemetry = telemetryController({
+    startupConfig: async () => policy(),
+    loadSdk: sdk.loadSdk,
+    globalEnabled: async () => true,
+  });
+  await Promise.all(
+    [true, false].map((enabled) =>
+      telemetry.run("file_read", async () => {
+        telemetry.select(policy(enabled));
+        await tick();
+        telemetry.reportException(new Error("private"));
+      }),
+    ),
+  );
+  telemetry.reportException(new Error("unscoped"));
+  await telemetry.run("file_read", async () => {
+    telemetry.reportException(new Error("no request policy"), true);
+  });
+  await telemetry.close();
+  expect(sdk.calls).toHaveLength(1);
+  expect(sdk.events).toHaveLength(1);
+  expect(sdk.events[0]?.properties).toMatchObject({
+    site_id: "process.failure",
+    failure_stage: "process",
+  });
+  expect(telemetry.delivery).toMatchObject({ processFailures: 4, admitted: 2 });
+});
+
+test("missing frames explain absence without leaking private paths through either filter", async () => {
+  const sdk = fakeSdk();
+  const telemetry = telemetryController({
+    loadSdk: sdk.loadSdk,
+    globalEnabled: async () => true,
+    transport: "http",
+  });
+  for (const stack of [
+    undefined,
+    "not a stack",
+    "Error\n at fake (" + path.resolve("src/server/index.ts") + ":0:3)",
+    "Error\n at private (/private/src/server/index.ts:1:2)",
+  ]) {
+    const error = { name: "TypeError", stack, details: { stage: "worker" } };
+    await expect(invoke(telemetry, policy(), error)).rejects.toBe(error);
+  }
+  await telemetry.close();
+  const filter = (event: EventMessage) =>
+    filterTelemetryEvent(event, "session", new Set())!;
+  const sent = sdk.events.map((event) => {
+    const once = filter(event);
+    expect(filter(once)).toEqual(once);
+    return once;
+  });
+  expect(sent.map((event) => event.properties?.frame_status)).toEqual([
+    "absent",
+    "unparseable",
+    "filtered",
+    "filtered",
+  ]);
+  for (const event of sent)
+    expect(event.properties).toMatchObject({
+      failure_stage: "unknown",
+      site_id: "unknown",
+      reason: "unexpected_error",
+      transport: "http",
+    });
+  expect(JSON.stringify(sent)).not.toContain("private");
+});
 
 test("stalled tools emit one sanitized event before completion", async () => {
   const sdk = fakeSdk();
@@ -472,15 +762,20 @@ describe("telemetry isolation and lifecycle", () => {
     await telemetry.close();
     expect(sdk.constructed).toBe(1);
     expect(sdk.shutdown).toBe(1);
-    expect(sdk.calls).toHaveLength(5);
+    expect(sdk.calls).toHaveLength(4);
     expect(sdk.events).toHaveLength(2);
     expect(JSON.stringify(sdk.calls)).not.toContain("secret");
     expect(JSON.stringify(sdk.events)).not.toContain("/outside");
     expect((sdk.calls[1] as { properties: unknown }).properties).toEqual({
       outcome: "operational_error",
       error_code: "stale_hash",
+      reason: "stale_hash",
+      site_id: "unknown",
+      frame_status: "filtered",
+      failure_stage: "unknown",
+      transport: "unknown",
     });
-    expect((sdk.calls[4] as { toolName: string }).toolName).toBe("unknown");
+    expect((sdk.calls[3] as { toolName: string }).toolName).toBe("unknown");
     const stack = (
       sdk.events[0]!.properties!.$exception_list as Array<{
         stacktrace: { frames: unknown[] };
@@ -492,7 +787,7 @@ describe("telemetry isolation and lifecycle", () => {
     expect(sdk.options.captureModel).toBe(false);
     expect(sdk.options.enableConversationId).toBe(false);
     await invoke(telemetry);
-    expect(sdk.calls).toHaveLength(5);
+    expect(sdk.calls).toHaveLength(4);
   });
   test("concurrent project scopes do not leak opt-out or sessions", async () => {
     const sdk = fakeSdk();
@@ -511,25 +806,38 @@ describe("telemetry isolation and lifecycle", () => {
     expect(sdk.calls).toHaveLength(1);
   });
   test("queue saturation and broken loader never affect tool results", async () => {
-    let release!: (
-      value: Awaited<ReturnType<ReturnType<typeof fakeSdk>["loadSdk"]>>,
-    ) => void;
-    const sdk = fakeSdk();
-    const pending = new Promise<Awaited<ReturnType<typeof sdk.loadSdk>>>(
-      (resolve) => {
-        release = resolve;
-      },
-    );
+    const { PostHogMCP } = await import("@posthog/mcp");
+    const release = Promise.withResolvers<void>();
+    const sent: string[] = [];
     const telemetry = telemetryController({
-      maxPending: 1,
       globalEnabled: async () => true,
-      loadSdk: () => pending,
+      loadSdk: async () => {
+        await release.promise;
+        return (token, options) => new PostHogMCP(token, options);
+      },
+      yieldToEventLoop: flushMicrotasks,
+      fetch: async (_, options) => {
+        const { batch } = JSON.parse(options.body as string);
+        const results: Record<string, { result: string }> = {};
+        for (const { uuid, event } of batch) {
+          if (event !== "$mcp_tool_call") continue;
+          sent.push(uuid);
+          results[uuid] = { result: "ok" };
+        }
+        return Response.json({ results });
+      },
     });
-    for (let n = 0; n < 10; n++)
+    for (let n = 0; n < 65; n++)
       expect(await invoke(telemetry)).toBe("preserved");
-    release(await sdk.loadSdk());
+    telemetry.reportException(new Error("dropped"), true);
+    expect(telemetry.droppedCaptures).toBe(2);
+    release.resolve();
     await telemetry.close();
-    expect(sdk.calls).toHaveLength(1);
+    expect(sent).toHaveLength(64);
+    expect(new Set(sent).size).toBe(64);
+    expect(telemetry.delivery.acknowledged).toBe(64);
+    expect(telemetry.delivery.unacknowledged).toBe(0);
+    expect(telemetry.droppedCaptures).toBe(2);
     const broken = telemetryController({
       loadSdk: async () => {
         throw new Error("SDK unavailable");
@@ -538,6 +846,7 @@ describe("telemetry isolation and lifecycle", () => {
     });
     expect(await invoke(broken)).toBe("preserved");
     await broken.close();
+    expect(broken.delivery.initialization).toBe(1);
     const rejecting = telemetryController({
       globalEnabled: async () => {
         throw new Error("config unavailable");
@@ -592,7 +901,14 @@ describe("telemetry isolation and lifecycle", () => {
     });
     await expect(invoke(telemetry, policy(), error)).rejects.toBe(error);
     await telemetry.close();
-    expect(sdk.calls).toHaveLength(0);
+    expect(sdk.calls).toHaveLength(1);
+    expect(sdk.events).toHaveLength(1);
+    expect(sdk.events[0]?.properties).toMatchObject({
+      site_id: "unknown",
+      reason: "unexpected_error",
+      frame_status: "absent",
+    });
+    expect(JSON.stringify(sdk.events)).not.toContain("getter");
     expect(telemetryFailure(null).code).toBe("unexpected_error");
     expect(telemetryFailure({ name: "AbortError" }).outcome).toBe(
       "operational_error",
@@ -626,6 +942,13 @@ describe("transmission allowlist", () => {
     const input = {
       outcome: "unexpected_error",
       error_code: "secret",
+      transport: "secret",
+      failure_stage: "secret",
+      frame_status: "secret",
+      site_id: "secret",
+      reason: "secret",
+      batch_rejected: Infinity,
+      batch_unexpected: "secret",
       $mcp_tool_name: "/private",
       $mcp_duration_ms: Infinity,
       $ip: "1.2.3.4",
@@ -766,6 +1089,7 @@ describe("transmission allowlist", () => {
     expect(transmitted).toHaveLength(0);
     await send(capture, { method: "POST", headers, body });
     expect(transmitted).toHaveLength(1);
+    expect(telemetry.delivery.unsupported).toBeGreaterThan(0);
     expect(transmitted[0]!.get("authorization")).toMatch(/^Bearer phc_/u);
     expect(transmitted[0]!.get("x-private")).toBeNull();
     await telemetry.close();
@@ -790,9 +1114,16 @@ describe("transmission allowlist", () => {
         }>;
       };
     }> = [];
+    let now = 0;
+    let sdk!: InstanceType<typeof PostHogMCP>;
     const telemetry = telemetryController({
+      now: () => now,
+      slowToolMs: 5,
       globalEnabled: async () => true,
-      loadSdk: async () => (token, options) => new PostHogMCP(token, options),
+      loadSdk: async () => (token, options) => {
+        sdk = new PostHogMCP(token, options);
+        return sdk;
+      },
       yieldToEventLoop: flushMicrotasks,
       fetch: async (url, options) => {
         const body = JSON.parse(options.body as string);
@@ -813,7 +1144,21 @@ describe("transmission allowlist", () => {
       },
     });
     telemetry.register("file_read");
-    await invoke(telemetry);
+    const finish = Promise.withResolvers<void>();
+    const operation = telemetry.run("file_read", async () => {
+      telemetry.select(policy());
+      await finish.promise;
+    });
+    try {
+      await time.advanceBy(5);
+      await sdk.flush();
+    } finally {
+      finish.resolve();
+      await operation;
+    }
+    await tick();
+    await sdk.flush();
+    now = 23 * 60 * 60 * 1000;
     await expect(
       invoke(
         telemetry,
@@ -821,6 +1166,13 @@ describe("transmission allowlist", () => {
         Object.assign(new Error("/secret/source.ts"), { code: "stale_hash" }),
       ),
     ).rejects.toThrow();
+    const stale = markFailure(
+      Object.assign(new Error("/secret/target.ts"), {
+        code: "stale_or_missing_hash",
+      }),
+      "patch.commit",
+    );
+    await expect(invoke(telemetry, policy(), stale)).rejects.toBe(stale);
     const error = new TypeError(
       "TOKEN source args response client@example.org",
     );
@@ -831,9 +1183,20 @@ describe("transmission allowlist", () => {
     await expect(invoke(telemetry, policy(), error)).rejects.toThrow();
     await telemetry.close();
     const events = packets.flatMap((packet) => packet.body.batch);
+    expect(events[0]?.event).toBe("$mcp_tool_stalled");
+    expect(events[1]?.distinct_id).toBe(events[0]?.distinct_id);
+    expect(events[2]?.distinct_id).not.toBe(events[0]?.distinct_id);
+    expect(telemetry.delivery.acknowledged).toBe(6);
+    const calls = events.filter((event) => event.event === "$mcp_tool_call");
+    expect(calls).toHaveLength(4);
     expect(
-      events.filter((event) => event.event === "$mcp_tool_call"),
-    ).toHaveLength(3);
+      calls.find((call) => call.properties.site_id === "patch.commit")
+        ?.properties,
+    ).toMatchObject({
+      outcome: "operational_error",
+      error_code: "stale_or_missing_hash",
+      reason: "stale_or_missing_hash",
+    });
     expect(events.filter((event) => event.event === "$exception")).toHaveLength(
       1,
     );
@@ -896,11 +1259,16 @@ describe("transmission allowlist", () => {
             "$mcp_server_name",
             "$mcp_server_version",
             "$mcp_server_build",
+            "transport",
             "$session_id",
             "$process_person_profile",
             "$geoip_disable",
             "outcome",
             "error_code",
+            "site_id",
+            "failure_stage",
+            "reason",
+            "frame_status",
             "$exception_level",
             "$exception_list",
           ].includes(key),
@@ -978,6 +1346,95 @@ describe("transmission allowlist", () => {
     expect(constructed).toBe(0);
     expect(packets).toBe(0);
   });
+  test.each([10, 15, 20])(
+    "SDK request deadline stays independent of a %i ms shutdown budget",
+    async (shutdownMs) => {
+      const { PostHogMCP } = await import("@posthog/mcp");
+      const sent = Promise.withResolvers<AbortSignal>();
+      let requests = 0;
+      let sdk!: InstanceType<typeof PostHogMCP>;
+      const telemetry = telemetryController({
+        globalEnabled: async () => true,
+        loadSdk: async () => (token, options) => {
+          sdk = new PostHogMCP(token, options);
+          return sdk;
+        },
+        yieldToEventLoop: flushMicrotasks,
+        requestTimeoutMs: 15,
+        shutdownMs,
+        fetch: async (_, options) => {
+          requests++;
+          const signal = options.signal!;
+          sent.resolve(signal);
+          return new Promise<Response>((_, reject) => {
+            signal.addEventListener("abort", () => reject(signal.reason), {
+              once: true,
+            });
+          });
+        },
+      });
+      await invoke(telemetry);
+      await tick();
+      const flushing = sdk.flush();
+      const signal = await sent.promise;
+      await time.advanceBy(14);
+      expect(signal.aborted).toBe(false);
+      await time.advanceBy(1);
+      expect(signal.aborted).toBe(true);
+      await settleWithMockTime(time, flushing);
+      await settleWithMockTime(time, telemetry.close());
+      expect(requests).toBe(1);
+      expect(telemetry.delivery.timeout).toBe(1);
+    },
+  );
+  test.each(["malformed", "missing", "timeout", "shutdown"] as const)(
+    "real SDK counts %s delivery without retrying",
+    async (mode) => {
+      const { PostHogMCP } = await import("@posthog/mcp");
+      const sent = Promise.withResolvers<void>();
+      let requests = 0;
+      const telemetry = telemetryController({
+        globalEnabled: async () => true,
+        loadSdk: async () => (token, options) => new PostHogMCP(token, options),
+        yieldToEventLoop: flushMicrotasks,
+        requestTimeoutMs: 15,
+        shutdownMs: mode === "shutdown" ? 10 : undefined,
+        fetch: async (_, options) => {
+          requests++;
+          sent.resolve();
+          if (mode === "timeout" || mode === "shutdown")
+            return new Promise<Response>((_, reject) => {
+              options.signal!.addEventListener(
+                "abort",
+                () => reject(options.signal!.reason),
+                { once: true },
+              );
+            });
+          return mode === "missing"
+            ? Response.json({ results: {} })
+            : new Response("not JSON");
+        },
+      });
+      await invoke(telemetry);
+      const closing = telemetry.close();
+      await sent.promise;
+      if (mode === "shutdown") {
+        await time.advanceBy(10);
+        await closing;
+        await tick();
+      } else if (mode === "timeout") await settleWithMockTime(time, closing);
+      else await closing;
+      expect(requests).toBe(1);
+      expect(telemetry.delivery.acknowledged).toBe(0);
+      expect(
+        telemetry.delivery[
+          mode === "timeout" || mode === "shutdown"
+            ? "timeout"
+            : "unacknowledged"
+        ],
+      ).toBe(1);
+    },
+  );
   test("analytics outages do not fail tools or extend shutdown indefinitely", async () => {
     const { PostHogMCP } = await import("@posthog/mcp");
 

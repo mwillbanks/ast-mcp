@@ -29,7 +29,7 @@ Coding agents need more than a text editor. They need a way to understand code r
 - **Safe commits:** Fresh hashes, deterministic locks, hash rechecks, and atomic replacement.
 - **Agent routing:** Best-effort hooks, MCP-delivered skill instructions, and idempotent host configuration for Codex, Claude, Copilot, and VS Code.
 
-AST-capable files stay on the intelligence path instead of being retrieved as whole-file text. Unsupported formats use bounded reads and exact Aider search/replace blocks.
+AST-capable files stay on the intelligence path instead of being retrieved as whole-file text. Use bounded reads for text formats.
 
 ## Native code and repository intelligence
 
@@ -43,10 +43,12 @@ LanceDB stores metadata, graph records, lexical data, jobs, revisions, and vecto
 2. Use `impact` before changing shared or public behavior.
 3. Preview exact structural matches with `run`.
 4. Hash every target immediately before mutation.
-5. Apply ordered `astRules` or `aiderBlocks` through a keyed `file_patch` batch.
+5. Apply `astRules`, `aiderBlocks`, or an existing `unifiedDiff` through a keyed `file_patch` batch.
 6. Verify the resulting structure and run the repository's own quality gates.
 
-A stale hash, ambiguous match, capped preview, unsupported route, or lost MCP connection stops the write. ast-mcp never chooses a weaker editor path to force an edit through.
+Available since `NEXT_RELEASE`: check `tools/list` for `unifiedDiff` on older hosts and `file_capabilities` for effective strategies. Never assume support from a cached catalog. Choose `ast` for structural rules, `aider_block` for unique text anchors, or `unified_diff` for an existing single-file patch. Bun can relocate a matching hunk to nearby lines even with zero fuzz. Preview repeated context and check the location. `diff: true` requests display only. Never reuse abbreviated output as patch input.
+
+A stale hash, ambiguous match, capped preview, or unsupported route stops the write. A lost MCP connection leaves the write outcome unknown. Reconnect, inspect the affected files, and obtain fresh hashes before retrying. ast-mcp never chooses a weaker editor path to force an edit through.
 
 ## Distribution
 

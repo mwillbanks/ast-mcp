@@ -268,3 +268,23 @@ test("find is pure across calls for every mode", () => {
   expect(insensitive.find("aAaA")).toEqual([0, 2]);
   expect(insensitive.find("aAaA")).toEqual([0, 2]);
 });
+
+test("lazy offsets stop on demand and keep independent UTF-16 cursors", () => {
+  const dense = "x".repeat(4 * 1024 * 1024);
+  for (const regex of [true, false]) {
+    const matcher = compileLineMatcher({ pattern: "x", regex });
+    let visited = 0;
+    for (const offset of matcher.iterateMatches(dense)) {
+      expect(offset).toBe(0);
+      visited++;
+      break;
+    }
+    expect(visited).toBe(1);
+  }
+  const zero = compileLineMatcher({ pattern: "(?=.)|$", regex: true });
+  const iterator = zero.iterateMatches("😀x")[Symbol.iterator]();
+  expect(iterator.next().value).toBe(0);
+  expect([...zero.iterateMatches("a")]).toEqual([0, 1]);
+  expect(iterator.next().value).toBe(1);
+  expect([...zero.iterateMatches("😀x")]).toEqual([0, 1, 2, 3]);
+});

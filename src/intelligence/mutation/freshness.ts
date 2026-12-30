@@ -39,7 +39,6 @@ import {
   type EmbeddingWorkerPool,
   publishChunkEmbeddings,
   type RetrievalChunk,
-  retrievalChunkStorageRow,
   syntheticChunkArtifactId,
 } from "../retrieval/index.ts";
 import type { LanceIntelligenceStore } from "../storage/store.ts";
@@ -47,12 +46,14 @@ import type { WorkspaceHandle } from "../workspace/context.ts";
 import {
   discoverGitWorkspace,
   gitDirtyOverlayId,
+  gitFieldSink,
   readGitRevisionFile,
   resolveRevision,
   runGitRaw,
   withWorkspaceGitContext,
 } from "../workspace/git.ts";
 import { managedStorageFilter } from "../workspace/storage.ts";
+import { createRefreshPages } from "./refresh-pages.ts";
 import type { MutationRefreshResult } from "./types.ts";
 
 const EXTRACTOR_VERSION = "ast-mcp.mutation-refresh.v1";
@@ -194,14 +195,6 @@ export async function nonGitSourceFingerprint(
   return sourceInventoryFingerprint(sources);
 }
 
-function uniqueRows(
-  rows: readonly Record<string, unknown>[],
-): Record<string, unknown>[] {
-  return [
-    ...new Map(rows.map((row) => [String(row.artifact_id), row])).values(),
-  ];
-}
-
 function documentKind(format: DocumentFormat) {
   if (format === "markdown" || format === "mdx") return "markdown";
   if (format === "txt") return "text";
@@ -251,15 +244,55 @@ function normalizeSyntaxHierarchy(facts: SyntaxFacts): SyntaxFacts {
   };
 }
 
+/** The complete parser result belongs only to the staged syntax row. */
+function documentResolutionSource(
+  facts: DocumentFacts,
+  relative: string,
+  sourceArtifactId: string,
+): ResolutionSource {
+  return {
+    facts: {
+      artifactId: sourceArtifactId,
+      nodes: facts.nodes.map((node) => ({
+        id: node.id,
+        name:
+          node.name ?? node.value ?? `${path.basename(relative)}:${node.kind}`,
+        ...(node.kind === "section"
+          ? { nodeKind: "section" as const }
+          : node.parentId === null
+            ? { nodeKind: "document" as const }
+            : {}),
+        parentId: node.parentId,
+        range: node.range,
+      })),
+      relationships: facts.references.map((reference) => ({
+        id: reference.id,
+        kind:
+          reference.kind === "package"
+            ? ("dependency" as const)
+            : reference.kind === "code"
+              ? ("reference" as const)
+              : ("document-link" as const),
+        range: reference.range,
+        sourceNodeId: null,
+        target: reference.target,
+      })),
+      sourceDigest: facts.sourceDigest,
+    },
+    kind: "document",
+    path: relative,
+  };
+}
+
 function appendSyntaxArtifacts(input: {
-  artifactRows: Record<string, unknown>[];
+  artifactRows: ReturnType<typeof createRefreshPages>["artifacts"];
   facts: { sourceDigest: string; syntaxFactsArtifactId: string };
   indexedAt: string;
   languageId: string;
   parserFingerprint: string;
   source: string;
   sourceArtifactId: string;
-  syntaxRows: Record<string, unknown>[];
+  syntaxRows: ReturnType<typeof createRefreshPages>["syntax"];
 }): void {
   input.artifactRows.push({
     artifact_id: input.sourceArtifactId,
@@ -270,37 +303,49 @@ function appendSyntaxArtifacts(input: {
     kind: "source",
     payload_json: JSON.stringify({ contentDigest: input.facts.sourceDigest }),
   });
+  const payload = JSON.stringify(input.facts);
   input.syntaxRows.push({
     artifact_id: input.facts.syntaxFactsArtifactId,
-    byte_length: Buffer.byteLength(JSON.stringify(input.facts)),
+    byte_length: Buffer.byteLength(payload),
     created_at: input.indexedAt,
     language_id: input.languageId,
     parser_fingerprint: input.parserFingerprint,
-    payload_json: JSON.stringify(input.facts),
+    payload_json: payload,
     source_artifact_id: input.sourceArtifactId,
   });
 }
 
 function appendRetrievalChunk(
   chunkInput: Omit<RetrievalChunk, "artifactId">,
-  indexedAt: string,
-  chunkRows: Record<string, unknown>[],
-  retrievalChunks: RetrievalChunk[],
+  pages: ReturnType<typeof createRefreshPages>,
 ): void {
-  const retrievalChunk: RetrievalChunk = {
+  pages.addChunk({
     ...chunkInput,
     artifactId: syntheticChunkArtifactId(chunkInput),
-  };
-  chunkRows.push(retrievalChunkStorageRow(retrievalChunk, indexedAt));
-  retrievalChunks.push(retrievalChunk);
+  });
 }
 
 async function runGitListing(
   root: string,
   args: string[],
-  signal?: AbortSignal,
-): Promise<{ code: number; stderr: string; stdout: Uint8Array }> {
-  return runGitRaw(root, args, signal, throwIfRefreshAborted);
+  signal: AbortSignal | undefined,
+  accept: (record: string) => void,
+): Promise<void> {
+  const sink = gitFieldSink(async (record) => accept(record));
+  const { code, stderr } = await runGitRaw(
+    root,
+    args,
+    signal,
+    throwIfRefreshAborted,
+    undefined,
+    sink.consume,
+  );
+  if (code !== 0)
+    throw Object.assign(
+      new Error(stderr.trim() || `Git failed with exit code ${code}`),
+      { code: "workspace_git_failure", retryable: false },
+    );
+  sink.finish();
 }
 
 async function revisionPaths(
@@ -317,19 +362,9 @@ async function revisionPaths(
         "-z",
         workspace.selectedRevision.resolvedCommitOid as string,
       ];
-  const { code, stderr, stdout } = await runGitListing(
-    workspace.checkoutRoot,
-    args,
-    signal,
-  );
-  if (code !== 0)
-    throw Object.assign(
-      new Error(stderr.trim() || `Git failed with exit code ${code}`),
-      { code: "workspace_git_failure", retryable: false },
-    );
 
-  const paths: string[] = [];
-  const skipped: string[] = [];
+  const paths = new Set<string>();
+  const skipped: [string, string][] = [];
   const isManaged = managedStorageFilter(
     workspace.checkoutRoot,
     workspace.storageDomain.storagePath,
@@ -338,69 +373,52 @@ async function revisionPaths(
   const intentToAdd = new Set<string>();
   if (index) {
     throwIfRefreshAborted(signal);
-    const {
-      code: intentCode,
-      stderr: intentError,
-      stdout: intentOutput,
-    } = await runGitListing(
+    await runGitListing(
       workspace.checkoutRoot,
       ["diff", "--name-only", "--diff-filter=A", "-z"],
       signal,
+      (candidate) => intentToAdd.add(candidate),
     );
-    if (intentCode !== 0)
-      throw Object.assign(
-        new Error(
-          intentError.trim() || `Git failed with exit code ${intentCode}`,
-        ),
-        { code: "workspace_git_failure", retryable: false },
-      );
-    for (const candidate of Buffer.from(intentOutput)
-      .toString("utf8")
-      .split("\0")
-      .filter(Boolean))
-      intentToAdd.add(candidate);
   }
-  for (const record of Buffer.from(stdout)
-    .toString("utf8")
-    .split("\0")
-    .filter(Boolean)
-    .sort()) {
-    throwIfRefreshAborted(signal);
+  await runGitListing(workspace.checkoutRoot, args, signal, (record) => {
+    const skip = (reason: string) => skipped.push([record, reason]);
     const tab = record.indexOf("\t");
     if (tab < 0) {
-      skipped.push(`${record} [git:malformed]`);
-      continue;
+      skip(`${record} [git:malformed]`);
+      return;
     }
     const metadata = record.slice(0, tab).split(" ");
     const relativePath = record.slice(tab + 1);
-    if (isManaged(relativePath)) continue;
+    if (isManaged(relativePath)) return;
     if (index) {
       const [mode, oid, stage] = metadata;
       if (stage !== "0") {
-        skipped.push(
-          `${relativePath} [index:unmerged-stage-${stage ?? "unknown"}]`,
-        );
-        continue;
+        skip(`${relativePath} [index:unmerged-stage-${stage ?? "unknown"}]`);
+        return;
       }
       if (!oid || zeroOid.test(oid) || intentToAdd.has(relativePath)) {
-        skipped.push(`${relativePath} [index:intent-to-add]`);
-        continue;
+        skip(`${relativePath} [index:intent-to-add]`);
+        return;
       }
       if (!mode || (!mode.startsWith("100") && mode !== "120000")) {
-        skipped.push(`${relativePath} [index:non-blob-${mode ?? "unknown"}]`);
-        continue;
+        skip(`${relativePath} [index:non-blob-${mode ?? "unknown"}]`);
+        return;
       }
-      paths.push(relativePath);
-      continue;
+      paths.add(relativePath);
+      return;
     }
     const [, type] = metadata;
     if (type !== "blob") {
-      skipped.push(`${relativePath} [tree:non-blob-${type ?? "unknown"}]`);
-      continue;
+      skip(`${relativePath} [tree:non-blob-${type ?? "unknown"}]`);
+      return;
     }
-    paths.push(relativePath);
-  }
-  return { paths: [...new Set(paths)].sort(), skipped };
+    paths.add(relativePath);
+  });
+  skipped.sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0));
+  return {
+    paths: [...paths].sort(),
+    skipped: skipped.map(([, reason]) => reason),
+  };
 }
 
 async function selectedRevisionSources(
@@ -434,14 +452,21 @@ async function selectedRevisionSources(
     const absolutePath = path.join(workspace.checkoutRoot, relativePath);
     sources.push({
       absolutePath,
-      read: async () =>
-        Buffer.from(
-          await readGitRevisionFile(
-            workspace.git,
-            workspace.selectedRevision,
-            absolutePath,
-          ),
-        ).toString("utf8"),
+      read: async () => {
+        const decoder = new TextDecoder("utf8", { ignoreBOM: true });
+        let text = "";
+        await readGitRevisionFile(
+          workspace.git,
+          workspace.selectedRevision,
+          absolutePath,
+          signal,
+          undefined,
+          async (bytes) => {
+            text += decoder.decode(bytes, { stream: true });
+          },
+        );
+        return text + decoder.decode();
+      },
       relativePath,
     });
   }
@@ -468,6 +493,7 @@ export interface IntelligenceRefreshDependencies {
     request: ParseSourceRequest,
     options?: { signal?: AbortSignal; timeoutMs?: number },
   ) => Promise<SyntaxFacts>;
+  parserSlots?: number;
   readSource?: (filePath: string) => Promise<string>;
   signal?: AbortSignal;
   supports?: (filePath: string) => boolean;
@@ -476,6 +502,15 @@ export interface IntelligenceRefreshDependencies {
 async function publicationWorkspace(
   workspace: WorkspaceHandle,
 ): Promise<WorkspaceHandle> {
+  if (workspace.selectedRevision.selector.kind === "index") {
+    const latest = await resolveRevision(
+      workspace.git,
+      workspace.repositoryId,
+      { kind: "index" },
+    );
+    if (latest.revisionId !== workspace.selectedRevision.revisionId)
+      throw new RefreshContentChanged();
+  }
   if (workspace.selectedRevision.selector.kind !== "working") return workspace;
   const git = await discoverGitWorkspace(workspace.checkoutRoot);
   const selectedRevision = await resolveRevision(git, workspace.repositoryId, {
@@ -545,33 +580,19 @@ export async function refreshMutationIntelligence(
   const indexedAt = (input.now ?? (() => new Date()))().toISOString();
   if (!workspace.writeEligibility.eligible && !input.allowReadOnlySource)
     throw new Error("workspace_read_only");
-  const artifactRows: Record<string, unknown>[] = [];
-  const syntaxRows: Record<string, unknown>[] = [];
-  const chunkRows: Record<string, unknown>[] = [];
-  const relationshipRows: Record<string, unknown>[] = [];
-  const retrievalChunks: RetrievalChunk[] = [];
+  using pages = createRefreshPages(indexedAt);
+  const {
+    artifacts: artifactRows,
+    syntax: syntaxRows,
+    relationships: relationshipRows,
+  } = pages;
   const parsedFiles: string[] = [];
-  const skippedFiles: string[] = [];
-  const units: Array<
-    | {
-        facts: ReturnType<typeof parseSource>;
-        kind: "code";
-        path: string;
-        sourceArtifactId: string;
-      }
-    | {
-        facts: DocumentFacts;
-        kind: "document";
-        path: string;
-        sourceArtifactId: string;
-      }
-    | {
-        facts: Extract<IntelligenceAnalysis, { kind: "project" }>["facts"];
-        kind: "project";
-        path: string;
-        sourceArtifactId: string;
-      }
-  > = [];
+  const sourceSkips: string[] = [];
+  const units: Array<{
+    source: ResolutionSource;
+    syntaxFactsArtifactId: string;
+    sourceArtifactId: string;
+  }> = [];
 
   const supportsSource =
     input.supports ??
@@ -598,43 +619,46 @@ export async function refreshMutationIntelligence(
           : new TextDecoder().decode(content);
       }
     : input.readSource;
+  const stop = new AbortController();
+  const signal = input.signal
+    ? AbortSignal.any([input.signal, stop.signal])
+    : stop.signal;
   const selection = await selectedRevisionSources(
     workspace,
-    input.signal,
+    signal,
     selectedRead,
   );
-  skippedFiles.push(...selection.skipped);
-  for (const revisionSource of selection.sources) {
-    throwIfRefreshAborted(input.signal);
+  const processSource = async (revisionSource: RepositorySource) => {
+    throwIfRefreshAborted(signal);
     const canonicalPath = revisionSource.absolutePath;
     const relative = revisionSource.relativePath;
     const knownLanguageId = languageFor(canonicalPath);
     const knownFormat = documentFormatFor(canonicalPath);
     if (!supportsSource(canonicalPath)) {
-      skippedFiles.push(relative);
-      continue;
+      sourceSkips.push(relative);
+      return;
     }
     const source = await revisionSource.read();
-    throwIfRefreshAborted(input.signal);
+    throwIfRefreshAborted(signal);
     const analysis = input.analyze
       ? await input.analyze({
           filePath: canonicalPath,
-          signal: input.signal,
+          signal,
           source,
         })
       : null;
-    throwIfRefreshAborted(input.signal);
+    throwIfRefreshAborted(signal);
     if (input.analyze && !analysis) {
-      skippedFiles.push(relative);
-      continue;
+      sourceSkips.push(relative);
+      return;
     }
     const languageId =
       analysis?.kind === "code" ? analysis.languageId : knownLanguageId;
     const format =
       analysis?.kind === "document" ? analysis.format : knownFormat;
     if (!analysis && !languageId && !format) {
-      skippedFiles.push(relative);
-      continue;
+      sourceSkips.push(relative);
+      return;
     }
     if (analysis?.kind === "project") {
       const sourceArtifactId = sourceArtifactIdentity({
@@ -677,16 +701,15 @@ export async function refreshMutationIntelligence(
           symbols,
           text,
         };
-        appendRetrievalChunk(chunkInput, indexedAt, chunkRows, retrievalChunks);
+        appendRetrievalChunk(chunkInput, pages);
       }
       parsedFiles.push(relative);
       units.push({
-        facts,
-        kind: "project",
-        path: relative,
+        source: { facts, kind: "project", path: relative },
+        syntaxFactsArtifactId: facts.syntaxFactsArtifactId,
         sourceArtifactId: facts.sourceArtifactId,
       });
-      continue;
+      return;
     }
     if (format) {
       const analyzed =
@@ -734,20 +757,19 @@ export async function refreshMutationIntelligence(
           symbols,
           text,
         };
-        appendRetrievalChunk(chunkInput, indexedAt, chunkRows, retrievalChunks);
+        appendRetrievalChunk(chunkInput, pages);
       }
       parsedFiles.push(relative);
       units.push({
-        facts,
-        kind: "document",
-        path: relative,
+        source: documentResolutionSource(facts, relative, sourceArtifactId),
+        syntaxFactsArtifactId: facts.syntaxFactsArtifactId,
         sourceArtifactId,
       });
-      continue;
+      return;
     }
     if (!languageId) {
-      skippedFiles.push(relative);
-      continue;
+      sourceSkips.push(relative);
+      return;
     }
     const parseRequest = {
       extractorVersion: EXTRACTOR_VERSION,
@@ -770,7 +792,7 @@ export async function refreshMutationIntelligence(
             }),
           }
         : input.parse
-          ? await input.parse(parseRequest, { signal: input.signal })
+          ? await input.parse(parseRequest, { signal })
           : parseSource(parseRequest);
     appendSyntaxArtifacts({
       artifactRows,
@@ -832,16 +854,45 @@ export async function refreshMutationIntelligence(
         symbols,
         text,
       };
-      appendRetrievalChunk(chunkInput, indexedAt, chunkRows, retrievalChunks);
+      appendRetrievalChunk(chunkInput, pages);
     }
     parsedFiles.push(relative);
     units.push({
-      facts,
-      kind: "code",
-      path: relative,
+      source: { facts, kind: "code", path: relative },
+      syntaxFactsArtifactId: facts.syntaxFactsArtifactId,
       sourceArtifactId: facts.sourceArtifactId,
     });
-  }
+  };
+  const parserSlots = input.parserSlots ?? 1;
+  if (!Number.isSafeInteger(parserSlots) || parserSlots < 1)
+    throw new TypeError("Invalid parser capacity");
+  let cursor = 0;
+  const lane = async () => {
+    try {
+      while (!signal.aborted && cursor < selection.sources.length) {
+        await processSource(selection.sources[cursor++]!);
+      }
+    } catch (error) {
+      stop.abort(error);
+    }
+  };
+  await Promise.all(
+    Array.from(
+      { length: Math.min(parserSlots, selection.sources.length) },
+      lane,
+    ),
+  );
+  stop.signal.throwIfAborted();
+  throwIfRefreshAborted(input.signal);
+  // Completion order must not change manifest bytes or reservation keys.
+  const order = new Map(
+    selection.sources.map((source, index) => [source.relativePath, index]),
+  );
+  const bySource = (left: string, right: string) =>
+    order.get(left)! - order.get(right)!;
+  units.sort((left, right) => bySource(left.source.path, right.source.path));
+  parsedFiles.sort(bySource);
+  const skippedFiles = selection.skipped.concat(sourceSkips.sort(bySource));
 
   const nonGitFingerprint = sourceDigests
     ? sourceInventoryFingerprint(sourceDigests)
@@ -869,7 +920,7 @@ export async function refreshMutationIntelligence(
           created_at: indexedAt,
           entry_count: units.length,
           logical_bytes: units.reduce(
-            (total, unit) => total + unit.facts.nodes.length,
+            (total, unit) => total + unit.source.facts.nodes.length,
             0,
           ),
           payload_json: JSON.stringify({
@@ -881,46 +932,7 @@ export async function refreshMutationIntelligence(
       ]
     : [];
 
-  const resolutionSources: ResolutionSource[] = units.map((unit) => {
-    if (unit.kind === "code")
-      return { facts: unit.facts, kind: "code", path: unit.path };
-    if (unit.kind === "project")
-      return { facts: unit.facts, kind: "project", path: unit.path };
-    return {
-      facts: {
-        artifactId: unit.sourceArtifactId,
-        nodes: unit.facts.nodes.map((node) => ({
-          id: node.id,
-          name:
-            node.name ??
-            node.value ??
-            `${path.basename(unit.path)}:${node.kind}`,
-          ...(node.kind === "section"
-            ? { nodeKind: "section" as const }
-            : node.parentId === null
-              ? { nodeKind: "document" as const }
-              : {}),
-          parentId: node.parentId,
-          range: node.range,
-        })),
-        relationships: unit.facts.references.map((reference) => ({
-          id: reference.id,
-          kind:
-            reference.kind === "package"
-              ? ("dependency" as const)
-              : reference.kind === "code"
-                ? ("reference" as const)
-                : ("document-link" as const),
-          range: reference.range,
-          sourceNodeId: null,
-          target: reference.target,
-        })),
-        sourceDigest: unit.facts.sourceDigest,
-      },
-      kind: "document",
-      path: unit.path,
-    };
-  });
+  const resolutionSources = units.map((unit) => unit.source);
   const resolverFingerprint = sha256(
     JSON.stringify({
       extractorVersion: EXTRACTOR_VERSION,
@@ -951,7 +963,8 @@ export async function refreshMutationIntelligence(
     const relationshipIds = resolution.relationships
       .filter((relationship) =>
         relationship.evidenceIds.some(
-          (evidenceId) => evidenceById.get(evidenceId)?.path === unit.path,
+          (evidenceId) =>
+            evidenceById.get(evidenceId)?.path === unit.source.path,
         ),
       )
       .map((relationship) => relationship.id)
@@ -959,29 +972,29 @@ export async function refreshMutationIntelligence(
     const localEnvironmentFingerprint = sha256(
       JSON.stringify({
         environmentFingerprint,
-        path: unit.path,
+        path: unit.source.path,
         relationshipIds,
-        syntaxFactsArtifactId: unit.facts.syntaxFactsArtifactId,
+        syntaxFactsArtifactId: unit.syntaxFactsArtifactId,
       }),
     );
     const artifactId = resolvedRelationshipsArtifactIdentity({
       environmentFingerprint: localEnvironmentFingerprint,
       resolverFingerprint,
-      syntaxFactsArtifactId: unit.facts.syntaxFactsArtifactId,
+      syntaxFactsArtifactId: unit.syntaxFactsArtifactId,
     });
-    resolvedRelationshipIds.set(unit.path, artifactId);
+    resolvedRelationshipIds.set(unit.source.path, artifactId);
     const resolutionId = createIdentity("resolved-relationship-set", {
       environmentFingerprint: localEnvironmentFingerprint,
       relationshipIds,
       resolverFingerprint,
-      syntaxFactsArtifactId: unit.facts.syntaxFactsArtifactId,
+      syntaxFactsArtifactId: unit.syntaxFactsArtifactId,
     });
     const payload = JSON.stringify({
       environmentFingerprint: localEnvironmentFingerprint,
       relationshipIds,
       resolutionId,
       resolverFingerprint,
-      syntaxFactsArtifactId: unit.facts.syntaxFactsArtifactId,
+      syntaxFactsArtifactId: unit.syntaxFactsArtifactId,
     });
     relationshipRows.push({
       artifact_id: artifactId,
@@ -990,17 +1003,17 @@ export async function refreshMutationIntelligence(
       environment_fingerprint: localEnvironmentFingerprint,
       payload_json: payload,
       resolver_fingerprint: resolverFingerprint,
-      syntax_facts_artifact_id: unit.facts.syntaxFactsArtifactId,
+      syntax_facts_artifact_id: unit.syntaxFactsArtifactId,
     });
   }
   const manifestInput = {
     dirtyOverlayId,
     entries: units.map((unit) => ({
-      path: unit.path,
+      path: unit.source.path,
       resolvedRelationshipsArtifactId:
-        resolvedRelationshipIds.get(unit.path) ?? null,
+        resolvedRelationshipIds.get(unit.source.path) ?? null,
       sourceArtifactId: unit.sourceArtifactId,
-      syntaxFactsArtifactId: unit.facts.syntaxFactsArtifactId,
+      syntaxFactsArtifactId: unit.syntaxFactsArtifactId,
     })),
     repositoryId: workspace.repositoryId,
     revisionId: workspace.selectedRevision.revisionId,
@@ -1036,7 +1049,7 @@ export async function refreshMutationIntelligence(
     reservationKey: createIdentity("mutation-refresh", {
       dirtyOverlayId,
       manifestArtifactId,
-      sourceDigests: units.map((unit) => unit.facts.sourceDigest),
+      sourceDigests: units.map((unit) => unit.source.facts.sourceDigest),
       workspaceId: workspace.workspaceId,
     }),
     revisionId: workspace.selectedRevision.revisionId,
@@ -1044,12 +1057,13 @@ export async function refreshMutationIntelligence(
   };
   throwIfRefreshAborted(input.signal);
   // A superseded background attempt must not keep writing the old snapshot.
-  const checkCurrent = input.assertCurrent
-    ? async () => {
-        throwIfRefreshAborted(input.signal);
-        await input.assertCurrent?.();
-      }
-    : undefined;
+  const checkCurrent =
+    input.assertCurrent || input.signal
+      ? async () => {
+          throwIfRefreshAborted(input.signal);
+          await input.assertCurrent?.();
+        }
+      : undefined;
   await checkCurrent?.();
   const reusable = await store.reusablePublication(reservationInput);
   throwIfRefreshAborted(input.signal);
@@ -1069,62 +1083,44 @@ export async function refreshMutationIntelligence(
       skippedFiles,
     };
   }
+  await assertPublicationCurrent();
   await input.assertCurrent?.();
   const reservation = await store.reservePublication(reservationInput);
 
   try {
     throwIfRefreshAborted(input.signal);
     await input.assertCurrent?.();
-    await store.putReservedRows(
-      reservation,
-      "relationships",
-      uniqueRows(relationshipRows),
-      { assertCurrent: checkCurrent },
-    );
-    throwIfRefreshAborted(input.signal);
-    await input.assertCurrent?.();
-    await store.putReservedRowsBatch(
-      reservation,
-      [
-        {
-          rows: uniqueRows(artifactRows),
-          tableName: "artifacts",
-        },
-        {
-          rows: uniqueRows(syntaxRows),
-          tableName: "syntax_facts",
-        },
-        {
-          rows: uniqueRows(chunkRows),
-          tableName: "chunks",
-        },
-        ...(dirtyOverlayRows.length > 0
-          ? ([{ rows: dirtyOverlayRows, tableName: "dirty_overlays" }] as const)
-          : []),
-        {
-          rows: [
-            {
-              artifact_id: manifestArtifactId,
-              created_at: indexedAt,
-              dirty_overlay_id: dirtyOverlayId,
-              entry_count: units.length,
-              logical_bytes: Buffer.byteLength(manifestPayload),
-              payload_json: manifestPayload,
-              repository_id: workspace.repositoryId,
-              revision_id: workspace.selectedRevision.revisionId,
-            },
-          ],
-          tableName: "revision_manifests",
-        },
-      ],
-      { assertCurrent: checkCurrent },
-    );
-    throwIfRefreshAborted(input.signal);
-    await input.assertCurrent?.();
+    const stagedWrites = [
+      { tableName: "relationships", pages: relationshipRows.pages },
+      { tableName: "artifacts", pages: artifactRows.pages },
+      { tableName: "syntax_facts", pages: syntaxRows.pages },
+      { tableName: "chunks", pages: pages.chunkRows },
+      ...(dirtyOverlayRows.length > 0
+        ? ([{ rows: dirtyOverlayRows, tableName: "dirty_overlays" }] as const)
+        : []),
+      {
+        rows: [
+          {
+            artifact_id: manifestArtifactId,
+            created_at: indexedAt,
+            dirty_overlay_id: dirtyOverlayId,
+            entry_count: units.length,
+            logical_bytes: Buffer.byteLength(manifestPayload),
+            payload_json: manifestPayload,
+            repository_id: workspace.repositoryId,
+            revision_id: workspace.selectedRevision.revisionId,
+          },
+        ],
+        tableName: "revision_manifests",
+      },
+    ] as const;
     const snapshot = graphFromResolution(resolution, {
       generationId: reservation.generationId,
       sourceDigests: Object.fromEntries(
-        units.map((unit) => [unit.sourceArtifactId, unit.facts.sourceDigest]),
+        units.map((unit) => [
+          unit.sourceArtifactId,
+          unit.source.facts.sourceDigest,
+        ]),
       ),
       workspaceId: workspace.workspaceId,
     });
@@ -1132,26 +1128,29 @@ export async function refreshMutationIntelligence(
       allowReadOnlySource: input.allowReadOnlySource,
       assertCurrent: checkCurrent,
       reservation,
+      stagedWrites,
     });
     throwIfRefreshAborted(input.signal);
     await input.assertCurrent?.();
     const embedding = input.embedding;
     if (embedding) {
-      const embeddings = await publishChunkEmbeddings(
-        store,
-        snapshot.scope,
-        retrievalChunks,
-        embedding.config,
-        embedding.pool,
-        {
-          allowReadOnlySource: input.allowReadOnlySource,
-          reservation,
-          signal: input.signal,
-          throwOnFailure: false,
-          workspace,
-        },
-      );
-      void embeddings;
+      for (const chunks of pages.chunks()) {
+        await checkCurrent?.();
+        await publishChunkEmbeddings(
+          store,
+          snapshot.scope,
+          chunks,
+          embedding.config,
+          embedding.pool,
+          {
+            allowReadOnlySource: input.allowReadOnlySource,
+            reservation,
+            signal: input.signal,
+            throwOnFailure: false,
+            workspace,
+          },
+        );
+      }
       throwIfRefreshAborted(input.signal);
       await store.recordReservedTableVersion(reservation, "embeddings");
       throwIfRefreshAborted(input.signal);
@@ -1177,7 +1176,9 @@ export async function refreshMutationIntelligence(
         reservation,
         error instanceof Error ? error.name : "mutation_refresh_failed",
       );
-    } catch {}
+    } catch {
+      // Keep the primary failure; expiry recovery handles abandoned reservations.
+    }
     throw error;
   }
 }

@@ -13,6 +13,7 @@ import {
 } from "../cli/output";
 import { clearConfigCache, globalConfigPath, resolveConfig } from "../config";
 import { migrateConfigSource } from "../config/migrate";
+import { supportedPatchStrategies } from "../config/patch-strategies";
 import { configWriteTarget } from "../config/transaction";
 import {
   codexHome,
@@ -1415,7 +1416,7 @@ function installerConfigSeed(local: boolean) {
     'modes = ["ast", "text"]',
     "",
     "[files.patch]",
-    'strategies = ["ast", "aider_block"]',
+    `strategies = ["${supportedPatchStrategies().join('", "')}"]`,
     'aider_matchers = ["exact", "whitespace", "relative-indentation", "diff-match-patch"]',
     "",
     "[safety]",

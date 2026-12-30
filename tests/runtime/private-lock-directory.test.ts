@@ -114,6 +114,65 @@ test("account lookup removes environment home and runtime options with mixed cas
   }
 });
 
+test("account output accepts 4096 bytes and stops once on overflow", async () => {
+  createMockTime();
+  const account = { homedir: process.cwd(), uid: process.geteuid?.() ?? -1 };
+  const json = JSON.stringify(account);
+  let stops = 0;
+  const child = (size: number) => ({
+    stdout: new Response(json + " ".repeat(size - Buffer.byteLength(json)))
+      .body!,
+    exited: Promise.resolve(0),
+    kill() {
+      stops++;
+    },
+  });
+  const spawn = spyOn(Bun, "spawn")
+    .mockReturnValueOnce(child(4096) as never)
+    .mockReturnValueOnce(child(4097) as never);
+  try {
+    expect(await readSystemAccount()).toEqual(account);
+    await expect(readSystemAccount()).rejects.toMatchObject({
+      code: "mutation_lock_account_unavailable",
+    });
+    expect(stops).toBe(1);
+  } finally {
+    spawn.mockRestore();
+  }
+});
+
+test("account deadline also bounds child exit after output EOF", async () => {
+  const time = createMockTime();
+  const exited = Promise.withResolvers<number>();
+  const stdout = new Blob().stream();
+  let kills = 0;
+  const spawn = spyOn(Bun, "spawn").mockReturnValue({
+    stdout,
+    exited: exited.promise,
+    kill() {
+      kills++;
+    },
+  } as never);
+  const outcome = readSystemAccount().catch((error: unknown) => error);
+  try {
+    await time.advanceBy(4999);
+    expect(stdout.locked).toBeFalse();
+    expect(kills).toBe(0);
+    await time.advanceBy(1);
+    expect(
+      await Promise.race([outcome, Promise.resolve("pending")]),
+    ).toMatchObject({
+      code: "mutation_lock_account_unavailable",
+    });
+    expect(kills).toBe(1);
+    expect(time.pending()).toBe(0);
+  } finally {
+    exited.resolve(1);
+    await outcome;
+    spawn.mockRestore();
+  }
+});
+
 test("account lookup deadlines terminate a nonresponsive child", async () => {
   const time = createMockTime();
   const exited = Promise.withResolvers<number>();

@@ -72,7 +72,7 @@ export async function runSharedCli(args: string[]): Promise<boolean> {
   if (args[0] !== "mcp") return false;
   if (args[1] === bridgeOption && args.length === 2) {
     if (process.platform === "win32" || typeof Bun.ModuleGraph !== "function") {
-      await import("../index.ts");
+      await (await import("../index.ts")).startStdio();
       return true;
     }
     const { runStdioBridge } = await import("./shared-broker/bridge.ts");

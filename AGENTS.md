@@ -4,19 +4,15 @@
 
 Load and follow `$ast-mcp` before local repository exploration, reads, or changes.
 Use AST-MCP tools for local files and code intelligence.
-Never use direct editors, `apply_patch`, shell writers, interpreter writes, or Git patches for local file changes.
-Use web or connector tools for remote content without local-file approval.
-Apply local file policy when you save remote content locally.
+Never use direct editors, `apply_patch`, shell writers, interpreter writes, or Git patches for local file changes. Use web or connector tools for remote content without local-file approval. Apply local file policy when you save remote content locally.
 
 ## Load skill references
 
 Load the skill once per session. While this block is visible, do not reload the skill, its references, or tool schemas only because context compaction occurred.
 Read a reference again when its trigger occurs and its content is no longer in context.
 If this block is no longer visible, load the skill again.
-The host selects and activates the skill.
-Resolve these paths from the host-provided active skill directory, whether global, agent-local, or project-local.
-On disk, a reference sits in the `references/` folder beside the active `SKILL.md`.
-For MCP delivery, obtain the skill manifest and read each reference through its exact resource URI.
+The host selects and activates the skill. Resolve these paths from the host-provided active skill directory, whether global, agent-local, or project-local.
+On disk, a reference sits in the `references/` folder beside the active `SKILL.md`. For MCP delivery, obtain the skill manifest and read each reference through its exact resource URI.
 Do not treat `$ast-mcp/references/...` as a filesystem expansion.
 
 Read a reference only when its trigger occurs:
@@ -30,7 +26,7 @@ Read a reference only when its trigger occurs:
 
 Call these tools directly with these arguments. Do not search for their schemas first.
 
-- `workspace_open({ directory })` selects a checkout and returns a `workspaceId`. File tools need no `workspaceId` when every absolute path in a batch shares one innermost advertised root.
+- `workspace_open({ directory })` selects a checkout. Read `structuredContent.data.workspace.workspaceId` or legacy `data.workspace.workspaceId`. File tools need no `workspaceId` when every absolute path in a batch shares one innermost advertised root.
   If the host advertises several roots, send one batch per root and pass `workspaceId` with relative paths.
   Reuse `workspaceId` as the selected checkout changes. Use `generationWorkspaceId` to identify the current content generation.
 - `file_read({ files: [{ filePath, mode: "text", lines: [start, end] }] })` reads a zero-based, end-exclusive slice. The default is the first 100 lines.
@@ -38,19 +34,21 @@ Call these tools directly with these arguments. Do not search for their schemas 
 - `map({ paths, detail: "signatures" })`, `show({ paths, symbols })`, `search({ query, paths })`, and `callers({ target })` explore without whole-file reads.
 - `text_search({ pattern, paths })` finds literal text line by line without AST parsing. Set `regex: true` for a regular expression; pass a returned `cursor` to page truncated results.
 - `run({ pattern, paths, json: true })` previews AST matches.
-- `file_hash({ filePaths })` returns one settled outcome per path. `file_read`, `file_hash`, and `file_capabilities` each return settled outcomes in request order. Read `value` only when `status` is `fulfilled`. If every item rejects, the call itself errors with the first item's error.
+- `file_hash({ filePaths })` returns one settled outcome per path. Check transport and JSON-RPC success first. Stop on `isError` or `structuredContent.ok: false`.
+  Use `structuredContent.data` or legacy `data = JSON.parse(result.content[0].text)`. For reads, hashes and capabilities, check `data.files` is an array.
+  Read `value` only when `status` is `fulfilled`. Keep successes; inspect rejected items' `error` in order. All-rejected batches fail the call.
 - `file_patch({ files: { [path]: { expectedSha256, patchStrategy: "aider_block", aiderBlocks: [{ search, replace }] } } })` edits text.
   Use `patchStrategy: "ast"` with `astRules: [{ pattern, fix, expectedMatches }]` for structural edits.
-  Results report `changedLines`. Add `preview: true` for a dry run and `diff: true` only when you need the unified diff.
-- `file_write({ files: { [path]: { content, expectedSha256 } } })` creates files or replaces a hashed file.
+  Results report `changedLines`. Inside each `files[path]`, add `preview: true` for a dry run and `diff: true` only when you need the unified diff.
+- `file_write({ files: { [path]: { content, expectedSha256 } } })` creates files or replaces a hashed file. For authorized creation under default protection omit the hash, never send `null`. A hash does not authorize structural overwrite.
 
 ## Guard local changes
 
 1. Inspect targets through AST-MCP. Use `file_capabilities` when method support is uncertain.
-2. Select `ast` for structural changes or `aider_block` for small, uniquely anchored text changes.
+2. Select `ast` for structural changes or `aider_block` for unique text anchors. Available since `NEXT_RELEASE`: `unified_diff` for single-file patches. Check `tools/list` and effective capabilities.
 3. Preview AST matches with bounded `run` calls. Patch directly by default; use `file_patch` with `preview: true` only for AST rules or uncertain matches.
 4. Reuse the `sha256` from the preceding `file_read` as `expectedSha256`. Call `file_hash` only when there was no prior read or the read may be stale. Supply each `expectedSha256` in one path-keyed `files` batch.
-5. Send ordered `astRules` or `aiderBlocks` with the selected `patchStrategy` through `file_patch`.
+5. Send only the selected strategy’s `astRules`, `aiderBlocks`, or `unifiedDiff` through `file_patch`. Preview repeated context and verify hunk locations. Never reuse abbreviated output as input.
 6. Use `file_write` for new files and `file_rename` for guarded moves to absent destinations.
    Both create authorized missing parents. Do not create marker files to prepare destination directories.
 7. Use `file_chattr` for metadata and `file_delete` for deletion. Verify results and run repository validation.
@@ -62,6 +60,7 @@ Use shell commands only for Git metadata, repository validation, runtime checks,
 
 ## Stop and recover
 
+Wait for identical in-flight reads. Never replay interrupted mutations automatically. Verify every affected path first.
 Stop on missing tools, disconnections, stale hashes, stale receipts, ambiguous matches, capped results, permission failures.
 Reinspect affected files and rebuild the guarded operation. Never switch to a fallback writer.
 The host controls reconnection and skill activation. A skill cannot reconnect its server.

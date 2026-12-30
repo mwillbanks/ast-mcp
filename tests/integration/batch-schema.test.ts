@@ -49,6 +49,13 @@ test("mutation tools advertise a declared files batch schema", async () => {
       batchSchema("file_patch").properties?.files?.additionalProperties
         ?.properties?.aiderBlocks,
     ).toBeTruthy();
+    const fields =
+      batchSchema("file_patch").properties?.files?.additionalProperties
+        ?.properties;
+    expect(fields?.unifiedDiff).toMatchObject({ type: "string", minLength: 1 });
+    expect(fields?.patchStrategy).toMatchObject({
+      enum: ["ast", "aider_block", "unified_diff"],
+    });
     expect(
       batchSchema("file_write").properties?.files?.additionalProperties
         ?.properties?.content,

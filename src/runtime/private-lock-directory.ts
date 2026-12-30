@@ -10,8 +10,10 @@ import {
 import { lstat, mkdir, open } from "node:fs/promises";
 import path from "node:path";
 
+import { collectBytes } from "./bounded-bytes.ts";
 import { sha256 } from "./hash.ts";
 import { canonicalizePathSync } from "./path-utils.ts";
+import { waitForChildExit } from "./subprocess.ts";
 
 interface SystemAccount {
   homedir: string;
@@ -73,6 +75,14 @@ function unavailable(cause: unknown): Error {
 /** Resolve the native account in a bounded child without modifying the host environment. */
 export async function readSystemAccount(): Promise<SystemAccount> {
   let child: ReturnType<typeof Bun.spawn> | undefined;
+  const controller = new AbortController();
+  let exit: Promise<number> | undefined;
+  let stopped = false;
+  const stop = () => {
+    if (stopped) return;
+    stopped = true;
+    child?.kill("SIGKILL");
+  };
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     const { argv, input } = accountLookupCommand();
@@ -82,31 +92,30 @@ export async function readSystemAccount(): Promise<SystemAccount> {
       stdout: "pipe",
       stderr: "ignore",
     });
-    const running = child;
-    timer = setTimeout(() => running.kill(), 5_000);
+    timer = setTimeout(() => {
+      stop();
+      controller.abort();
+    }, 5_000);
     if (typeof child.stdout === "number" || !child.stdout)
       throw new Error("Account lookup output unavailable");
-    const reader = child.stdout.getReader();
-    const chunks: Uint8Array[] = [];
-    let size = 0;
-    try {
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        size += value.byteLength;
-        if (size > 4096)
-          throw new Error("Account lookup output exceeded its limit");
-        chunks.push(value);
-      }
-    } finally {
-      reader.releaseLock();
-    }
-    if ((await child.exited) !== 0)
-      throw new Error("Account lookup process failed");
-    return parseAccount(Buffer.concat(chunks).toString("utf8"));
+    exit = waitForChildExit(child, controller.signal);
+    const [bytes, status] = await Promise.all([
+      collectBytes(child.stdout, {
+        signal: controller.signal,
+        limit: 4096,
+        overflow: () => new Error("Account lookup output exceeded its limit"),
+        abortProducer: stop,
+      }),
+      exit,
+    ]);
+    if (status !== 0) throw new Error("Account lookup process failed");
+    controller.signal.throwIfAborted();
+    return parseAccount(Buffer.from(bytes).toString("utf8"));
   } catch (cause) {
-    child?.kill();
-    if (child) await child.exited;
+    stop();
+    // Reap early failures without outliving the original account deadline.
+    await exit?.catch(() => {});
+    controller.abort(cause);
     throw unavailable(cause);
   } finally {
     if (timer) clearTimeout(timer);

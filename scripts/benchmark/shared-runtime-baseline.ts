@@ -17,8 +17,21 @@ import {
 } from "@modelcontextprotocol/client/stdio";
 
 import { brokerInstallationKey } from "../../src/server/shared-cli.ts";
+import {
+  assertWorkspace,
+  type BenchmarkWorkspace,
+  cleanEnvironment,
+  fixture,
+  git,
+  type Measurements,
+  positiveInteger,
+  source,
+  sourceRoot,
+  summaries,
+  timed,
+} from "./shared-runtime";
+export { runReliabilityScenario, type Scenario } from "./shared-runtime";
 
-const sourceRoot = path.resolve(import.meta.dir, "../..");
 const layouts = ["same", "mixed"] as const;
 const defaultWorkloads = ["read", "write", "indexed"] as const;
 const workloads = [...defaultWorkloads, "indexed-contention"] as const;
@@ -29,13 +42,6 @@ type FixturePolicy = {
   requireHash?: boolean;
   mutationLock?: boolean;
 };
-type Observation = {
-  code?: string;
-  ok: boolean;
-  milliseconds: number;
-  error?: string;
-};
-type Measurements = Map<string, Observation[]>;
 type Session = {
   client: Client;
   transport: StdioClientTransport;
@@ -50,20 +56,6 @@ type ProcessRow = {
   cpuSeconds: number;
   broker: boolean;
 };
-
-function positiveInteger(value: string, limit: number) {
-  const result = Number(value);
-  if (
-    !/^\d+$/.test(value) ||
-    !Number.isSafeInteger(result) ||
-    result < 1 ||
-    result > limit
-  )
-    throw new Error(
-      "Expected an integer between 1 and " + limit + ": " + value,
-    );
-  return result;
-}
 
 function select<T extends string>(value: string, supported: readonly T[]) {
   const values = value.split(",");
@@ -164,69 +156,6 @@ function options(args: string[]) {
   };
 }
 
-function cleanEnvironment() {
-  return Object.fromEntries(
-    Object.entries(process.env).filter(
-      (entry): entry is [string, string] =>
-        entry[1] !== undefined &&
-        !/^(GIT_|AST_MCP_|BUN_OPTIONS$|BUN_BE_BUN$|NODE_OPTIONS$|CLAUDE_PROJECT_DIR$)/i.test(
-          entry[0],
-        ),
-    ),
-  );
-}
-
-async function git(cwd: string, args: string[]) {
-  const child = Bun.spawn(
-    [
-      "git",
-      "-c",
-      "core.hooksPath=" + path.join(cwd, ".benchmark-no-hooks"),
-      "-c",
-      "core.autocrlf=false",
-      "-c",
-      "commit.gpgsign=false",
-      ...args,
-    ],
-    {
-      cwd,
-      env: {
-        ...cleanEnvironment(),
-        GIT_CONFIG_NOSYSTEM: "1",
-        GIT_CONFIG_GLOBAL: os.devNull,
-        GIT_AUTHOR_EMAIL: "benchmark@example.test",
-        GIT_AUTHOR_NAME: "Benchmark",
-        GIT_COMMITTER_EMAIL: "benchmark@example.test",
-        GIT_COMMITTER_NAME: "Benchmark",
-      },
-      stdout: "pipe",
-      stderr: "pipe",
-    },
-  );
-  const [code, output, errors] = await Promise.all([
-    child.exited,
-    new Response(child.stdout).text(),
-    new Response(child.stderr).text(),
-  ]);
-  if (code !== 0) throw new Error("git " + args[0] + ": " + errors.trim());
-  return output.trim();
-}
-
-function source(client: number, sample: number) {
-  return "export const sample" + client + " = " + sample + ";\n";
-}
-
-const policy = [
-  "version = 2",
-  "[telemetry]",
-  "enabled = false",
-  "[[paths]]",
-  'id = "benchmark"',
-  'path = "."',
-  'policies = { read = "allow", write = "allow", delete = "allow" }',
-  "",
-].join("\n");
-
 async function writeGlobalPolicy(configHome: string, config: FixturePolicy) {
   const { requireHash, mutationLock } = config;
   if (requireHash === undefined && mutationLock === undefined) return;
@@ -239,23 +168,6 @@ async function writeGlobalPolicy(configHome: string, config: FixturePolicy) {
     path.join(directory, "ast-mcp.toml"),
     lines.join("\n") + "\n",
   );
-}
-
-async function fixture(root: string, checkout: string, clients: number) {
-  await mkdir(root);
-  await writeFile(path.join(root, "ast-mcp.toml"), policy);
-  await writeFile(
-    path.join(root, "anchor.ts"),
-    "export const " + checkout + "Anchor = 2026;\n",
-  );
-  await Promise.all(
-    Array.from({ length: clients }, (_, index) =>
-      writeFile(path.join(root, "sample" + index + ".ts"), source(index, 0)),
-    ),
-  );
-  await git(root, ["init", "-b", "main"]);
-  await git(root, ["add", "--all"]);
-  await git(root, ["commit", "-qm", "Create benchmark fixture"]);
 }
 
 async function prepare(sandbox: string, count: number, layout: Layout) {
@@ -276,74 +188,6 @@ async function prepare(sandbox: string, count: number, layout: Layout) {
     { root: linked, symbol: "linkedAnchor" },
     { root: other, symbol: "otherAnchor" },
   ];
-}
-
-async function timed<T>(
-  measurements: Measurements,
-  label: string,
-  work: () => Promise<T>,
-) {
-  const started = performance.now();
-  const entries = measurements.get(label) ?? [];
-  measurements.set(label, entries);
-  try {
-    const result = await work();
-    entries.push({ milliseconds: performance.now() - started, ok: true });
-    return result;
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    entries.push({
-      code:
-        typeof error === "object" &&
-        error &&
-        "code" in error &&
-        typeof error.code === "string"
-          ? error.code
-          : undefined,
-      error: message.slice(0, 1500),
-      milliseconds: performance.now() - started,
-      ok: false,
-    });
-    throw error;
-  }
-}
-
-function summaries(measurements: Measurements) {
-  return Object.fromEntries(
-    [...measurements].map(([label, entries]) => {
-      const durations = entries
-        .map((entry) => entry.milliseconds)
-        .sort((a, b) => a - b);
-      const percentile = (p: number) =>
-        durations[Math.ceil(p * durations.length) - 1];
-      const failures = entries.filter((entry) => !entry.ok);
-      const failureCodes: Record<string, number> = {};
-      for (const { code } of failures) {
-        const key = code ?? "uncoded";
-        failureCodes[key] = (failureCodes[key] ?? 0) + 1;
-      }
-      const slowestFailureMs = failures.reduce(
-        (maximum, entry) => Math.max(maximum, entry.milliseconds),
-        0,
-      );
-      return [
-        label,
-        {
-          attempts: entries.length,
-          correct: entries.length - failures.length,
-          p50Ms: percentile(0.5),
-          p95Ms: percentile(0.95),
-          p99Ms: percentile(0.99),
-          failureCodes,
-          slowestFailureMs: failures.length ? slowestFailureMs : null,
-          failures: [...new Set(failures.map((entry) => entry.error))].slice(
-            0,
-            8,
-          ),
-        },
-      ];
-    }),
-  );
 }
 
 async function tool<T>(
@@ -379,15 +223,13 @@ async function open(
   storage?: { kind: "explicit"; path: string },
 ) {
   const result = await tool<{
-    workspace: { workspaceId: string; checkoutRoot: string };
+    workspace: BenchmarkWorkspace;
   }>(session, measurements, "workspace_open", {
     directory: session.root,
     revision,
     storage,
   });
-  if (result.workspace.checkoutRoot !== session.root)
-    throw new Error("workspace_open selected the wrong checkout");
-  return result.workspace.workspaceId;
+  return assertWorkspace(result.workspace, session.root, revision);
 }
 
 function assertSymbol(data: unknown, symbol: string) {
@@ -417,10 +259,14 @@ async function retrieveEvidence(
       exactSymbols: [symbol],
       semantic: false,
       strictRead,
-      // This is an untimed correctness fence after all timed write waves.
+      // Strict reads are correctness checks outside the timed write waves.
       budget: strictRead ? { timeoutMs: 20_000 } : undefined,
     },
-    strictRead ? "strictWorkingRetrieval" : "committedRetrieval",
+    !strictRead
+      ? "committedRetrieval"
+      : fileName === "anchor.ts"
+        ? "workingAnchor"
+        : "strictWorkingRetrieval",
   );
   if (strictRead && evidence.freshness.stale)
     throw new Error("Strict retrieval returned stale evidence");
@@ -714,7 +560,7 @@ function sharedInstallationKey(
   );
 }
 
-async function measureCell(
+export async function measureCell(
   command: Command,
   clients: number,
   layout: Layout,
@@ -744,7 +590,7 @@ async function measureCell(
   let elapsedMs: number | undefined;
   let verifiedElapsedMs: number | undefined;
   let disconnectMs: number | undefined;
-  let processMetrics: Awaited<ReturnType<typeof sampler.finish>> = null;
+  let processMetrics: Awaited<ReturnType<typeof sampler.finish>>;
   try {
     await writeGlobalPolicy(env.XDG_CONFIG_HOME, fixturePolicy);
     const roots = await prepare(sandbox, clients, layout);
@@ -763,18 +609,23 @@ async function measureCell(
     sampler.captureClients();
     const startup = starts.find((start) => start.status === "rejected");
     if (startup?.status === "rejected") throw startup.reason;
-    const groups = roots.map(({ root }) => ({
+    const groups = roots.map(({ root, symbol }) => ({
       root,
+      symbol,
       peers: sessions
         .entries()
         .filter(([, session]) => session.root === root)
         .toArray(),
     }));
     if (indexed(workload)) {
-      for (const { root, peers } of groups) {
+      for (const { root, symbol, peers } of groups) {
         const first = peers[0]?.[1];
         if (!first) continue;
 
+        await writeFile(
+          path.join(root, "anchor.ts"),
+          "export const " + symbol + " = 2027;\n",
+        );
         const working = await open(first, measurements);
         first.workingWorkspace = working;
         await tool(first, measurements, "index", {
@@ -782,6 +633,15 @@ async function measureCell(
           workspaceId: working,
         });
 
+        await retrieveEvidence(
+          first,
+          measurements,
+          working,
+          symbol,
+          "anchor.ts",
+          2027,
+          true,
+        );
         const oid = await git(root, ["rev-parse", "HEAD"]);
         const revision = { kind: "commit", oid } as const;
         for (const [index, session] of peers) {
@@ -923,21 +783,35 @@ async function measureCell(
   };
 }
 
-function variant(name: string, command: Command) {
-  let runtimeVersion: string = Bun.version;
-  if (command.at(-1) === "--shared-stdio" && command.at(-2) === "mcp") {
-    // The previous release can embed a different Bun than the current runner.
-    const probe = Bun.spawnSync([command[0], "--version"], {
-      env: { ...cleanEnvironment(), BUN_BE_BUN: "1" },
-      timeout: 10000,
-    });
-    runtimeVersion = probe.stdout.toString().trim();
-    if (
-      probe.exitCode !== 0 ||
-      !/^\d+\.\d+\.\d+(?:[-+][\w.-]+)?$/.test(runtimeVersion)
-    )
-      throw new Error("Cannot identify shared runtime for " + name);
+function runtimeIdentity(executable: string): string {
+  if (executable === process.execPath) return Bun.version;
+  // A launcher's own --version is not evidence of its underlying runtime.
+  try {
+    const probe = Bun.spawnSync(
+      [executable, "-e", 'console.log("Bun:" + Bun.version)'],
+      {
+        env: { ...cleanEnvironment(), BUN_BE_BUN: "1" },
+        timeout: 10000,
+      },
+    );
+    const version = /^Bun:(\d+\.\d+\.\d+(?:[-+][\w.-]+)?)$/u.exec(
+      probe.stdout.toString().trim(),
+    );
+    if (probe.exitCode === 0 && version) return version[1]!;
+  } catch {
+    // The actual launch still reports missing commands and permission errors.
   }
+  return "unknown";
+}
+
+export function variant(name: string, command: Command) {
+  const runtimeVersion = runtimeIdentity(command[0]);
+  if (
+    runtimeVersion === "unknown" &&
+    command.at(-1) === "--shared-stdio" &&
+    command.at(-2) === "mcp"
+  )
+    throw new Error("Cannot identify shared runtime for " + name);
   return { variant: name, command, runtimeVersion };
 }
 
@@ -1019,5 +893,4 @@ async function main() {
   )
     process.exitCode = 1;
 }
-
 if (import.meta.main) await main();

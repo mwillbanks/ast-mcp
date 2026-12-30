@@ -370,6 +370,14 @@ function referenceRole(node: SgNode): SyntaxReference["role"] {
   return left?.id() === node.id() ? "write" : "read";
 }
 
+const DEFAULT_MAX_NODES = 250_000;
+function syntaxProblem(node: SgNode) {
+  const kind = kindOf(node);
+  if (kind === "ERROR" || kind === "error") return "parse-error";
+  if (kind.startsWith("MISSING")) return "missing-node";
+  return undefined;
+}
+
 function visit(
   state: ExtractorState,
   node: SgNode,
@@ -406,21 +414,17 @@ function visit(
   };
   state.nodes.push(normalized);
 
-  if (node.kind() === "ERROR" || node.kind() === "error") {
+  const problem = syntaxProblem(node);
+  if (problem)
     state.diagnostics.push({
-      code: "parse-error",
-      message: "Parser recovered from malformed source",
+      code: problem,
+      message:
+        problem === "parse-error"
+          ? "Parser recovered from malformed source"
+          : "Parser inserted a missing syntax node",
       range,
       severity: "error",
     });
-  } else if (kindOf(node).startsWith("MISSING")) {
-    state.diagnostics.push({
-      code: "missing-node",
-      message: "Parser inserted a missing syntax node",
-      range,
-      severity: "error",
-    });
-  }
 
   const symbols = symbolsFromNode(state, node, enclosingSymbol);
   state.symbols.push(...symbols);
@@ -481,10 +485,7 @@ function sortedByRange<T extends { range: ExactSourceRange }>(
   );
 }
 
-export function parseSource(
-  request: ParseSourceRequest,
-  registry: LanguageRegistry = defaultLanguageRegistry,
-): SyntaxFacts {
+function parseRoot(request: ParseSourceRequest, registry: LanguageRegistry) {
   if (
     request.maxNodes !== undefined &&
     (!Number.isFinite(request.maxNodes) ||
@@ -497,7 +498,6 @@ export function parseSource(
       retryable: false,
     });
   }
-  const sourceDigest = sha256(request.source);
   let grammar: GrammarDescriptor;
   try {
     grammar = registry.get(request.languageId);
@@ -513,6 +513,40 @@ export function parseSource(
       retryable: false,
     });
   }
+  registry.registerDynamicGrammars();
+  return {
+    grammar,
+    root: parse(grammar.astGrepLanguage, request.source).root(),
+  };
+}
+
+/** Mutation guards need no symbol tables, artifact IDs or second source hash. */
+export function countSyntaxErrors(
+  request: ParseSourceRequest,
+  registry: LanguageRegistry = defaultLanguageRegistry,
+): number {
+  const { root } = parseRoot(request, registry);
+  let remaining = request.maxNodes ?? DEFAULT_MAX_NODES;
+  let errors = 0;
+  function inspect(node: SgNode) {
+    remaining--;
+    if (syntaxProblem(node)) errors++;
+    if (!remaining) return;
+    for (const child of node.namedChildren()) {
+      inspect(child);
+      if (!remaining) break;
+    }
+  }
+  inspect(root);
+  return errors;
+}
+
+export function parseSource(
+  request: ParseSourceRequest,
+  registry: LanguageRegistry = defaultLanguageRegistry,
+): SyntaxFacts {
+  const { grammar, root } = parseRoot(request, registry);
+  const sourceDigest = sha256(request.source);
   const grammarFingerprint = request.grammarVersion
     ? sha256(
         JSON.stringify([grammar.grammarFingerprint, request.grammarVersion]),
@@ -536,8 +570,6 @@ export function parseSource(
     sourceArtifactId,
   });
 
-  registry.registerDynamicGrammars();
-  const root = parse(grammar.astGrepLanguage, request.source).root();
   const state: ExtractorState = {
     calls: [],
     coordinates: new SourceCoordinateIndex(request.source),
@@ -546,7 +578,7 @@ export function parseSource(
     implementations: [],
     imports: [],
     inheritance: [],
-    maxNodes: request.maxNodes ?? 250_000,
+    maxNodes: request.maxNodes ?? DEFAULT_MAX_NODES,
     nodes: [],
     references: [],
     sourceDigest,

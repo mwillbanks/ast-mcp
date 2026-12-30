@@ -311,34 +311,46 @@ async function exercisePackage(
   const hashedSha256 = hashed.files[0]?.value?.sha256;
   const patch = {
     [writable]: {
-      aiderBlocks: [{ replace: "updated\n", search: "original\n" }],
       expectedSha256: hashedSha256,
-      patchStrategy: "aider_block",
+      patchStrategy: "unified_diff",
+      unifiedDiff: "@@ -1,2 +1,2 @@\n a\n-b\n+B\n",
     },
   };
-  toolData(
+  const listed = (await client.listTools()).tools.find(
+    (tool) => tool.name === "file_patch",
+  );
+  expect(JSON.stringify(listed?.inputSchema)).toContain("unified_diff");
+  expect(JSON.stringify(listed?.inputSchema)).toContain("unifiedDiff");
+  const original = await readFile(path.join(fixture, writable));
+  for (const invalid of [
+    { ...patch[writable], unifiedDiff: "@@ -1 +1 @@\n-a\n" },
+    { ...patch[writable], aiderBlocks: [] },
+  ]) {
+    const rejected = await callPackageTool(client, "file_patch", {
+      files: { [writable]: invalid },
+      workspaceId: id,
+    });
+    expect(rejected.isError).toBeTrue();
+  }
+  const preview = toolData<{
+    files: Record<string, { previewReceipt: string }>;
+  }>(
     await callPackageTool(client, "file_patch", {
-      files: { [writable]: { ...patch[writable], preview: true } },
+      files: { [writable]: { ...patch[writable], preview: true, diff: true } },
       workspaceId: id,
     }),
   );
-  expect(await readFile(path.join(fixture, writable), "utf8")).toBe(
-    "original\n",
-  );
+  expect(await readFile(path.join(fixture, writable))).toEqual(original);
+  const previewReceipt = Object.values(preview.files)[0]!.previewReceipt;
+  expect(previewReceipt).toBeString();
   toolData(
     await callPackageTool(client, "file_patch", {
-      files: {
-        [writable]: {
-          aiderBlocks: [{ replace: "updated\n", search: "original\n" }],
-          expectedSha256: hashedSha256,
-          patchStrategy: "aider_block",
-        },
-      },
+      files: { [writable]: { expectedSha256: hashedSha256, previewReceipt } },
       workspaceId: id,
     }),
   );
-  expect(await readFile(path.join(fixture, writable), "utf8")).toBe(
-    "updated\n",
+  expect(await readFile(path.join(fixture, writable))).toEqual(
+    Buffer.from("prefix\na\nB\n"),
   );
   // Reuse the selection so opening the workspace cannot start a second refresh.
   await verifyIndexedHandoff(id, (name, args) =>
@@ -354,7 +366,7 @@ async function exercisePackage(
     error: { code: "stale_hash" },
   });
   expect(await readFile(path.join(fixture, writable), "utf8")).toBe(
-    "updated\n",
+    "prefix\na\nB\n",
   );
 }
 
@@ -532,9 +544,9 @@ async function exerciseConsumer(installer: string) {
       ...["stdio.txt", "http.txt", "modern.txt"].map((name) =>
         writeFile(path.join(fixture, `${name}.sql`), "SELECT 1;\n"),
       ),
-      writeFile(path.join(fixture, "stdio.txt"), "original\n"),
-      writeFile(path.join(fixture, "http.txt"), "original\n"),
-      writeFile(path.join(fixture, "modern.txt"), "original\n"),
+      writeFile(path.join(fixture, "stdio.txt"), "prefix\na\nb\n"),
+      writeFile(path.join(fixture, "http.txt"), "prefix\na\nb\n"),
+      writeFile(path.join(fixture, "modern.txt"), "prefix\na\nb\n"),
     ]);
     await command(["git", "add", "."], fixture);
     await command(
@@ -960,6 +972,52 @@ async function exerciseConsumer(installer: string) {
     await removeTempDirectory(owned);
   }
 }
+
+test("standalone telemetry flushes anonymous events without installed SDKs", async () => {
+  const owned = await mkdtemp(path.join(os.tmpdir(), "ast-mcp-sdk-"));
+  try {
+    const entry = path.join(owned, "entry.ts");
+    const binary = path.join(
+      owned,
+      process.platform === "win32" ? "probe.exe" : "probe",
+    );
+    await writeFile(
+      entry,
+      `
+import { Telemetry } from ${JSON.stringify(path.resolve(import.meta.dir, "../../src/runtime/telemetry.ts"))};
+const events = [];
+const telemetry = new Telemetry({
+  globalEnabled: async () => true,
+  fetch: async (_, options) => {
+    const { batch } = JSON.parse(options.body);
+    events.push(...batch);
+    return Response.json({ results: Object.fromEntries(batch.map(({ uuid }) => [uuid, { result: "ok" }])) });
+  },
+});
+await telemetry.run("file_read", async () => {
+  telemetry.select({ telemetry: { enabled: true, globalEnabled: true } });
+  throw new Error("private standalone failure");
+}).catch(() => {});
+await telemetry.close();
+console.log(JSON.stringify({ events, acknowledged: telemetry.delivery.acknowledged }));
+`,
+    );
+    await command(
+      [process.execPath, "build", "--compile", entry, "--outfile", binary],
+      owned,
+    );
+    const output = await command([binary], owned);
+    expect(output).not.toContain("private standalone failure");
+    const { events, acknowledged } = JSON.parse(output);
+    expect(events.map((item: { event: string }) => item.event).sort()).toEqual([
+      "$exception",
+      "$mcp_tool_call",
+    ]);
+    expect(acknowledged).toBe(2);
+  } finally {
+    await removeTempDirectory(owned);
+  }
+});
 
 test.each(selectedInstaller ? [selectedInstaller] : ["bun", "npm"])(
   "%s production package supports stdio and HTTP lifecycle operations",

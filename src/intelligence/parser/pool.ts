@@ -194,6 +194,14 @@ export class ParserWorkerPool {
     }
   }
 
+  get parserSlots(): number {
+    return Math.min(
+      this.#maxWorkers,
+      this.#queueLimit,
+      Math.floor(this.#maxOutstandingBytes / this.#maxSourceBytes),
+    );
+  }
+
   get stats(): ParserPoolStats {
     return {
       active: this.#workers.filter((slot) => slot.jobId !== null).length,
@@ -239,7 +247,7 @@ export class ParserWorkerPool {
         ),
       );
     }
-    const bytes = new TextEncoder().encode(request.source).byteLength;
+    const bytes = Buffer.byteLength(request.source);
     if (bytes > this.#maxSourceBytes) {
       return Promise.reject(
         parserError(
@@ -536,8 +544,7 @@ export class ParserWorkerPool {
     }
     this.#forget(job);
     if (response.ok && response.facts) {
-      this.#cacheResult(job.cacheKey!, response.facts);
-      job.resolve(structuredClone(response.facts));
+      job.resolve(this.#cacheResult(job.cacheKey!, response.facts));
     } else {
       job.reject(
         new ParserError(
@@ -658,18 +665,17 @@ export class ParserWorkerPool {
     );
   }
 
-  #cacheResult(key: string, facts: SyntaxFacts): void {
+  #cacheResult(key: string, facts: SyntaxFacts): SyntaxFacts {
     if (this.#maxParseCacheEntries === 0 || this.#maxParseCacheBytes === 0)
-      return;
-    const snapshot = structuredClone(facts);
-    const bytes = new TextEncoder().encode(JSON.stringify(snapshot)).byteLength;
-    if (bytes > this.#maxParseCacheBytes) return;
+      return facts;
+    const bytes = Buffer.byteLength(JSON.stringify(facts));
+    if (bytes > this.#maxParseCacheBytes) return facts;
     const existing = this.#parseCache.get(key);
     if (existing) {
       this.#cacheBytes -= existing.bytes;
       this.#parseCache.delete(key);
     }
-    this.#parseCache.set(key, { bytes, facts: snapshot });
+    this.#parseCache.set(key, { bytes, facts });
     this.#cacheBytes += bytes;
     while (
       this.#parseCache.size > this.#maxParseCacheEntries ||
@@ -682,6 +688,8 @@ export class ParserWorkerPool {
       this.#cacheBytes -= evicted?.bytes ?? 0;
       this.#cacheEvictions += 1;
     }
+    // The worker transferred ownership. Copy only for the mutable caller.
+    return structuredClone(facts);
   }
 
   #clearCache(): void {

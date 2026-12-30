@@ -12,6 +12,7 @@ import path from "node:path";
 
 import { withConfig } from "../../src/config";
 import { configRegistry } from "../../src/config/registry";
+import { readFileSafely } from "../../src/runtime/file-read";
 import { sha256 } from "../../src/runtime/hash";
 import registerConfigurationTools from "../../src/tools/configuration";
 import { createMockTime } from "../support/mock-time";
@@ -29,6 +30,22 @@ type ToolHandler = (
   args: Record<string, unknown>,
   context?: unknown,
 ) => Promise<ToolResult>;
+
+test("config_core accepts three strategies but still limits read modes", () => {
+  let schema!: { safeParse(input: unknown): { success: boolean } };
+  registerConfigurationTools({
+    registerTool(name: string, definition: { inputSchema: typeof schema }) {
+      if (name === "config_core") schema = definition.inputSchema;
+    },
+  } as never);
+  const patch = { strategies: ["ast", "aider_block", "unified_diff"] };
+  expect(schema.safeParse({ files: { patch } }).success).toBeTrue();
+  expect(
+    schema.safeParse({
+      files: { patch, read: { modes: ["ast", "text", "ast"] } },
+    }).success,
+  ).toBeFalse();
+});
 
 test("configuration tools expose health, policy, and bounded document selectors", async () => {
   const root = await mkdtemp(
@@ -210,6 +227,55 @@ test("configuration tools expose health, policy, and bounded document selectors"
       }
     }
 
+    const query = registered.get("document_query")!;
+    const pointers = path.join(root, "data.json");
+    const selectorsToCheck = ["/items/01", "/__proto__", "/items/0/name"];
+    const read = await execute({}, () =>
+      readFileSafely({
+        filePath: pointers,
+        mode: "ast",
+        selectors: selectorsToCheck,
+      }),
+    );
+    const expected = [
+      { selector: "/items/01" },
+      { selector: "/__proto__" },
+      { selector: "/items/0/name", value: "zero" },
+    ];
+    expect(JSON.parse(read.content).values).toEqual(expected);
+    expect(
+      (await query({ filePath: pointers, selectors: selectorsToCheck }))
+        .structuredContent,
+    ).toMatchObject({
+      data: {
+        values: expected.map((entry) => ({ ...entry, value: entry.value })),
+      },
+    });
+    const malformed = { filePath: pointers, selectors: ["/bad~2"] };
+    await expect(
+      execute({}, () => readFileSafely({ ...malformed, mode: "ast" })),
+    ).rejects.toMatchObject({ code: "invalid_document_selector" });
+    expect((await query(malformed)).isError).toBeTrue();
+
+    const cases: Array<
+      [string, string, string, unknown, { line: number; column: number }?]
+    > = [
+      ["jsonc", "[1/*,2*/,3]", "/1", 3, { line: 1, column: 10 }],
+      ["jsonc", "[true//,2\r,3]", "/1", 3, { line: 2, column: 2 }],
+      ["json", '{"a":{"x":1},"a":{}}', "/a/x", undefined],
+      ["toml", '[other]\nname = "unrelated"\n', "/missing/name", undefined],
+      ["yaml", 'other: "name"\ngroup: {name : yes}\n', "/group/name", "yes"],
+    ];
+    for (const [extension, source, selector, value, position] of cases) {
+      const filePath = path.join(root, `location.${extension}`);
+      await writeFile(filePath, source);
+      const result = await query({ filePath, selectors: [selector] });
+      const data = result.structuredContent?.data as { values: unknown[] };
+      expect(data.values).toEqual([
+        { selector, value, location: { selector, ...position } },
+      ]);
+    }
+
     const invalidSelector = await (
       registered.get("document_query") as ToolHandler
     )({
@@ -223,6 +289,74 @@ test("configuration tools expose health, policy, and bounded document selectors"
       registered.get("document_query") as ToolHandler
     )({ filePath: unsupported, selectors: [""] });
     expect(invalidFormat.isError).toBeTrue();
+    const boundary = path.join(root, "projection.json");
+    const selectors = ["", "", "/a~1b", "/missing"];
+    for (const located of [true, false]) {
+      const build = (padding: number, extra: number) => ({
+        "a/b": '😀"\\' + "x".repeat(extra),
+        padding: "p".repeat(padding),
+      });
+      const projectedBytes = (padding: number, extra: number) => {
+        const doc = build(padding, extra);
+        return Buffer.byteLength(
+          JSON.stringify(
+            selectors.map((selector) => ({
+              selector,
+              value:
+                selector === ""
+                  ? doc
+                  : selector === "/a~1b"
+                    ? doc["a/b"]
+                    : undefined,
+              ...(located
+                ? {
+                    location:
+                      selector === "/missing"
+                        ? { selector }
+                        : {
+                            selector,
+                            line: 1,
+                            column: selector === "" ? 1 : 2,
+                          },
+                  }
+                : {}),
+            })),
+          ),
+        );
+      };
+      for (const plus of [0, 1]) {
+        const target = 256 * 1024 + plus;
+        const extra = (target - projectedBytes(0, 0)) % 2;
+        const padding = (target - projectedBytes(0, extra)) / 2;
+        expect(projectedBytes(padding, extra)).toBe(target);
+        await writeFile(boundary, JSON.stringify(build(padding, extra)));
+        if (located) {
+          const result = await registered.get("document_query")!({
+            filePath: boundary,
+            selectors,
+          });
+          expect(result.structuredContent).toMatchObject(
+            plus
+              ? {
+                  ok: false,
+                  error: { code: "document_result_too_large" },
+                }
+              : { ok: true },
+          );
+        } else {
+          const read = execute({}, () =>
+            readFileSafely({ filePath: boundary, mode: "ast", selectors }),
+          );
+          if (plus)
+            await expect(read).rejects.toMatchObject({
+              code: "document_result_too_large",
+            });
+          else
+            await expect(read).resolves.toMatchObject({ resolvedMode: "ast" });
+        }
+      }
+    }
+
     const largeResult = path.join(root, "large-result.json");
     await writeFile(
       largeResult,

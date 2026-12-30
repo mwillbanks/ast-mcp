@@ -14,6 +14,7 @@ import type { PublicationReservation } from "../contracts/storage.ts";
 import type {
   LanceIntelligenceStore,
   PinnedGenerationReader,
+  ReservedTableWrite,
 } from "../storage/store.ts";
 import type { WorkspaceHandle } from "../workspace/context.ts";
 import {
@@ -410,6 +411,7 @@ export class LanceGraphRepository {
       allowReadOnlySource?: boolean;
       assertCurrent?: () => Promise<void>;
       reservation?: PublicationReservation;
+      stagedWrites?: readonly ReservedTableWrite[];
     } = {},
   ): Promise<void> {
     const snapshot = GraphSnapshotSchema.parse(snapshotInput);
@@ -495,10 +497,17 @@ export class LanceGraphRepository {
           }),
       },
     ] as const;
-    if (options.reservation && options.assertCurrent) {
-      await this.store.putReservedRowsBatch(options.reservation, writes, {
-        assertCurrent: options.assertCurrent,
-      });
+    if (
+      options.reservation &&
+      (options.assertCurrent || options.stagedWrites)
+    ) {
+      await this.store.putReservedRowsBatch(
+        options.reservation,
+        [...(options.stagedWrites ?? []), ...writes],
+        {
+          assertCurrent: options.assertCurrent,
+        },
+      );
       return;
     }
     for (const { tableName, rows } of writes) {

@@ -1,5 +1,8 @@
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 
+import { parse as parseNative } from "@ast-grep/napi";
+
+import * as coordinates from "../../src/intelligence/parser/coordinates.ts";
 import { parseSource } from "../../src/intelligence/parser/index.ts";
 import {
   type CompilerAlias,
@@ -66,6 +69,70 @@ const aliases: CompilerAlias[] = [
 
 const compute = (name: ToolName, input: ToolInput) =>
   computeNative(name, input, files, root, aliases);
+
+test("run rewrite scans and hashes each source once without committing a discarded candidate", async () => {
+  const source = "target();\n".repeat(128);
+  const file = parse("fixture.ts", source);
+  const proto = Object.getPrototypeOf(parseNative("typescript", "").root());
+  const find = spyOn(proto, "findAll");
+  const commit = spyOn(proto, "commitEdits");
+  const captures = spyOn(proto, "getMultipleMatches");
+  const hash = spyOn(coordinates, "sha256");
+  try {
+    const result = await computeNative(
+      "run",
+      { pattern: "target($$$ARGS)", rewrite: "other($$$ARGS)", limit: 1 },
+      [file],
+      root,
+      aliases,
+    );
+    expect(result).toMatchObject({
+      total: 128,
+      truncated: true,
+      items: [{ replacement: "other()" }],
+    });
+    expect(find).toHaveBeenCalledTimes(1);
+    expect(commit).not.toHaveBeenCalled();
+    expect(captures).toHaveBeenCalledTimes(1);
+    expect(hash.mock.calls.filter(([value]) => value === source)).toHaveLength(
+      1,
+    );
+  } finally {
+    find.mockRestore();
+    commit.mockRestore();
+    captures.mockRestore();
+    hash.mockRestore();
+  }
+});
+
+test("run does not expand hidden matches past its cross-file limit or byte budget", async () => {
+  const source = "target();\n".repeat(20_000);
+  const fixture = {
+    source,
+    path: root + "/large.ts",
+    facts: parseSource({ source, languageId: "typescript", maxNodes: 1 }),
+  };
+  const first = parse("first.ts", "target();");
+  const rewrite = "x".repeat(1024);
+  const run = (input: ToolInput) =>
+    computeNative(
+      "run",
+      { pattern: "target()", rewrite, ...input },
+      [first, fixture],
+      root,
+      aliases,
+    );
+  expect(await run({ limit: 1 })).toMatchObject({
+    items: [{ replacement: rewrite }],
+    total: 20001,
+    truncated: true,
+  });
+  expect(await run({ budget: 2 })).toMatchObject({
+    items: [],
+    total: 20001,
+    truncated: true,
+  });
+});
 
 test("maps bounded members and keeps only exported surface symbols", async () => {
   for (const name of ["map", "digest"] as const) {

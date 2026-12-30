@@ -14,8 +14,18 @@ import {
 
 async function listeningServer() {
   const server = createHttpServer((_request, response) => {
-    response.statusCode = 400;
-    response.end("ready");
+    response.setHeader("content-type", "application/json");
+    response.end(
+      JSON.stringify({
+        id: 1,
+        jsonrpc: "2.0",
+        result: {
+          capabilities: {},
+          protocolVersion: "2025-06-18",
+          serverInfo: { name: "ast-mcp", version: "1" },
+        },
+      }),
+    );
   });
   await new Promise<void>((resolve, reject) => {
     server.once("error", reject);
@@ -68,6 +78,7 @@ test("covers MCP parser missing, equals, hostname, and unknown-option branches",
     },
   );
   expect(received).toEqual({ host: "127.0.0.1", port: 4555 });
+  if (typeof server === "number") throw new Error("Expected direct HTTP");
   expect(server?.url.toString()).toBe("http://127.0.0.1:4555/");
   let stdioStarted = false;
   await expect(

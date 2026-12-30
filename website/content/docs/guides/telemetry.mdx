@@ -6,6 +6,28 @@ icon: Activity
 
 ast-mcp sends privacy-filtered tool analytics and sanitized unexpected errors to PostHog's US ingestion endpoint. Telemetry is enabled by default. It helps us identify failing tools, regressions, and reliability problems before users need to report them.
 
+## Keep diagnostics on this computer
+
+Available since NEXT_RELEASE.
+
+Add `--debug` to the serving process. The default is off. Neither workspace configuration nor an MCP request can activate it.
+
+```sh
+ast-mcp mcp --debug
+ast-mcp mcp --transport http --debug
+```
+
+Local logging does not change remote consent or enable SDK debug mode. You can keep telemetry disabled. The server never uploads these files or attaches them to support requests. The logs are **sensitive, not anonymous**. They can include working directories, real file paths, stack locations, process IDs, operation and worker IDs, memory use, error codes and policy decisions. Inspect and redact them before sharing.
+
+Run `ast-mcp doctor --output json` locally. The `debug` section shows the log directory, detected active files, enabled state and last recorded drop counts. The MCP diagnostics tool cannot read these logs.
+
+- Unix: `$XDG_STATE_HOME/ast-mcp/logs` or `~/.local/state/ast-mcp/logs`.
+- Windows: `%LOCALAPPDATA%\ast-mcp\logs`.
+
+Choose an absolute state location outside repositories. The server refuses unsafe locations instead of falling back to the working directory. It writes private NDJSON segments of up to 10 MiB. Each process queues up to 1 MiB. At most five segments can be active at once. On open, rotation and close, cleanup removes closed segments older than seven days or beyond the 50 MiB retention budget. Disk pressure can drop records. A crash can leave a partial final line.
+
+Remove `--debug` and restart the intended server to stop logging. For immediate removal, stop the logging processes and delete only their `ast-mcp-*.ndjson` files in the indicated directory.
+
 ## Turn telemetry off
 
 Set `enabled = false` in the global configuration to disable telemetry for every project:
@@ -45,6 +67,12 @@ An enabled operation still running after 15 seconds emits one `$mcp_tool_stalled
 
 Expected operational conflicts, such as denied paths or stale hashes, are recorded as tool outcomes. They are not sent as exception reports. Unexpected exceptions omit the original error message and retain only the sanitized fields above.
 
+**Available since NEXT_RELEASE:** Tool events identify the transport (`stdio`, `http`, or `unknown`). Failures include a fixed site ID, stage, reason, and frame status (`present`, `absent`, `unparseable`, or `filtered`). Unknown origins use `unknown`. The release and build identify package locations without uploading source maps. Source runs use `source` as the build.
+
+Compare unexpected exceptions with matching tool calls by release, transport, and site. Check frame coverage, unknown sites, and missing acknowledgments separately. Local counters track captures admitted, events accepted by the filter, send attempts, and acknowledgments. Do not count drops as remote calls. An HTTP process failure uses only its active request policy and never counts as a tool call.
+
+For `file_read`, `file_hash`, and `file_capabilities`, telemetry counts rejected and unexpected items. One completed tool event describes the batch. Any unexpected failure takes precedence and produces at most one sanitized exception, even when the public error describes an earlier operational rejection. Otherwise a rejected item produces an operational outcome. Read and write limits, structural overwrite guards, known link conflicts, and expected matcher failures do not produce exceptions.
+
 ## What telemetry excludes
 
 Event payloads exclude source code, file contents, filesystem paths, tool arguments, tool responses, agent intent, raw error messages, and identifying client metadata. Stack frames are limited to package files and use package-relative names; local absolute paths and other stack text are removed.
@@ -53,7 +81,7 @@ ast-mcp disables PostHog person profiles and GeoIP enrichment. It does not send 
 
 ## Failure handling
 
-Telemetry uses a bounded in-memory queue. It drops events when the queue is full. Network requests have a one-second timeout, and shutdown gives pending telemetry up to 1.5 seconds to flush. SDK, network, and PostHog failures are isolated from MCP tool calls and do not take the server offline.
+Telemetry uses a bounded in-memory queue. It counts dropped captures locally when 64 captures are pending. Drops do not generate more events. Process exit codes are not exception reports. Network requests have a one-second timeout, and shutdown gives pending telemetry up to 1.5 seconds to flush. SDK, network, and PostHog failures are isolated from MCP tool calls and do not take the server offline.
 
 The analytics SDK is loaded only when an enabled tool call or an authorized sanitized fatal-error report needs it. Disabling global telemetry prevents SDK initialization and analytics network activity.
 
