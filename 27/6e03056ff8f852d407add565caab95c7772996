@@ -1,0 +1,19 @@
+tests/runtime/debug-log.test.ts
+  s_840bdcc35b2ac6::t_6f7af84949177b 83
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "276e03056ff8f852d407add565caab95c7772996",
+  "prompts": {},
+  "sessions": {
+    "s_840bdcc35b2ac6": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2c7e1-9b10-75b2-8467-b0b7f898a60f",
+        "model": "unknown"
+      },
+      "human_author": "Mike Willbanks <me@mike.engineer>"
+    }
+  }
+}
