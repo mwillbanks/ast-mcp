@@ -1,0 +1,19 @@
+.changeset/bright-scanners-refresh.md
+  s_39b0748257012e::t_c0c6038e9506cf 5
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "198b1b9383c9d28f9e05e6db66e50da3472f8069",
+  "prompts": {},
+  "sessions": {
+    "s_39b0748257012e": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "368af99f-9a49-4459-9a23-bc819531c2a8",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Mike Willbanks <me@mike.engineer>"
+    }
+  }
+}
