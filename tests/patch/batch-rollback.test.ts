@@ -406,12 +406,13 @@ test("patch preflight does not rehash the captured source or candidate for synta
   const original = "const number = 1;\n";
   const candidate = "const number = 2;\n";
   await writeFile(file, original);
+  const expectedSha256 = sha256(original);
   const hash = spyOn(coordinates, "sha256");
   try {
     await withConfig(hermeticConfig(root), () =>
       patchFiles({
         [file]: {
-          expectedSha256: sha256(original),
+          expectedSha256,
           patchStrategy: "aider_block",
           aiderBlocks: [{ search: "1", replace: "2" }],
         },

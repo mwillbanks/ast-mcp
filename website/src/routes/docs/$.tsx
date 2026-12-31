@@ -8,6 +8,10 @@ import {
   DocsPage,
   DocsTitle,
 } from "fumadocs-ui/layouts/docs/page";
+import {
+  TOCPopover,
+  TOCProvider,
+} from "fumadocs-ui/layouts/docs/page/slots/toc";
 import { Suspense, use } from "react";
 
 import { getMDXComponents } from "@/components/mdx";
@@ -39,6 +43,17 @@ export const Route = createRoute({
   }),
 });
 
+function ToolSidebar() {
+  return (
+    <aside
+      id="nd-toc"
+      className="sticky top-(--fd-docs-row-1) h-[calc(var(--fd-docs-height)-var(--fd-docs-row-1))] overflow-auto [grid-area:toc] w-(--fd-toc-width) pt-12 pe-4 pb-2 xl:layout:[--fd-toc-width:268px] max-xl:hidden"
+    >
+      <ToolTOC />
+    </aside>
+  );
+}
+
 function Page() {
   const { path, title, description } = Route.useLoaderData();
   const { pageTree } = useFumadocsLoader({
@@ -53,17 +68,14 @@ function Page() {
       <Suspense>
         <DocsPage
           toc={toc}
-          tableOfContent={
+          slots={
             isToolReference(toc)
               ? {
-                  component: (
-                    <aside
-                      id="nd-toc"
-                      className="sticky top-(--fd-docs-row-1) h-[calc(var(--fd-docs-height)-var(--fd-docs-row-1))] overflow-auto [grid-area:toc] w-(--fd-toc-width) pt-12 pe-4 pb-2 xl:layout:[--fd-toc-width:268px] max-xl:hidden"
-                    >
-                      <ToolTOC />
-                    </aside>
-                  ),
+                  toc: {
+                    provider: TOCProvider,
+                    main: ToolSidebar,
+                    popover: TOCPopover,
+                  },
                 }
               : undefined
           }

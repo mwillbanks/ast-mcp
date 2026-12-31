@@ -8,8 +8,10 @@ import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { analyzeGraph } from "../../../src/intelligence/analytics/analytics.ts";
-import { LanceAnalyticsRepository } from "../../../src/intelligence/analytics/repository.ts";
+import {
+  analyzeGraph,
+  LanceAnalyticsRepository,
+} from "../../../src/intelligence/analytics/index.ts";
 import {
   createIdentity,
   INTELLIGENCE_SCHEMA_VERSION,

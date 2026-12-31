@@ -456,7 +456,9 @@ describe("release workflow contracts", () => {
     expect(hooks).toContain('when (event == "pull_request")');
     expect(hooks).toContain('intent.ts --range "$HK_FROM_REF" HEAD');
     expect(hooks).toContain("bun test --changed=");
-    expect(hooks).toContain("fallow audit --skip health --changed-since=");
+    expect(hooks).toContain(
+      "fallow audit --skip-analyses health --changed-since=",
+    );
     expect(hooks).toContain("bun run test:coverage");
   });
   test("hk receives the exact PR or merge group base and checks all files otherwise", () => {

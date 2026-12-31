@@ -1,7 +1,6 @@
-import { createHash } from "node:crypto";
-
 import type { Range as AstGrepRange } from "@ast-grep/napi";
 
+import { sha256 } from "../../runtime/hash.ts";
 import type { ExactSourceRange, SourceCoordinate } from "./types.ts";
 
 const utf8Length = (value: string): number =>
@@ -86,9 +85,7 @@ export class SourceCoordinateIndex {
   }
 }
 
-export function sha256(value: string): string {
-  return createHash("sha256").update(value).digest("hex");
-}
+export { sha256 };
 
 export function stableNodeId(
   sourceDigest: string,
