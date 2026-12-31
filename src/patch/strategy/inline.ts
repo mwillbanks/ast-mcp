@@ -2,16 +2,57 @@ import {
   type ParserLanguageId,
   rewriteStructuralMatches,
 } from "../../intelligence/parser/index.ts";
-import { applyAiderBlock } from "../aider";
+import type { PatchStrategyName } from "../../runtime/file-capabilities";
+import { FILE_SNAPSHOT_MAX_BYTES } from "../../runtime/file-snapshot.ts";
+import {
+  applyAiderBlock,
+  createMatcherContext,
+  type MatcherContext,
+} from "../aider";
 import type {
   AstRule,
-  PatchStrategyAdapter,
-  PatchStrategyContext,
+  PreparedStrategyPatch,
+  InlineContext,
 } from "../strategy";
+import { prepareUnifiedDiff } from "./unifiedDiff";
+
+interface InlineAdapter {
+  name: PatchStrategyName;
+  prepare(context: InlineContext): Promise<PreparedStrategyPatch>;
+}
+
+export const inlineUnifiedDiffStrategy: InlineAdapter = {
+  name: "unified_diff",
+  async prepare(context) {
+    if (!context.capabilities.effective.patch.includes("unified_diff"))
+      throw Object.assign(
+        new Error(
+          "patchStrategy 'unified_diff' is not available for this file",
+        ),
+        { code: "patch_strategy_unavailable", retryable: true },
+      );
+    if (
+      !context.filePath ||
+      !context.unifiedDiff ||
+      context.astRules.length ||
+      context.aiderBlocks.length
+    )
+      throw Object.assign(
+        new Error("patchStrategy 'unified_diff' requires only unifiedDiff"),
+        { code: "patch_strategy_arguments", retryable: true },
+      );
+    return prepareUnifiedDiff(
+      context.original,
+      context.target ?? context.filePath,
+      context.unifiedDiff,
+      context.filePath,
+    );
+  },
+};
 
 function validateAst(
-  context: PatchStrategyContext,
-): asserts context is PatchStrategyContext & { language: string } {
+  context: InlineContext,
+): asserts context is InlineContext & { language: string } {
   if (
     !context.language ||
     !context.capabilities.effective.patch.includes("ast")
@@ -26,7 +67,11 @@ function validateAst(
         retryable: true,
       },
     );
-  if (context.astRules.length === 0 || context.aiderBlocks.length > 0)
+  if (
+    context.astRules.length === 0 ||
+    context.aiderBlocks.length > 0 ||
+    context.unifiedDiff !== undefined
+  )
     throw Object.assign(
       new Error("patchStrategy 'ast' requires astRules and no aiderBlocks"),
       { code: "patch_strategy_arguments", retryable: true },
@@ -64,11 +109,14 @@ function structuralFailure(error: unknown, rule: AstRule): Error {
   });
 }
 
-export const inlineAstStrategy: PatchStrategyAdapter = {
+export const inlineAstStrategy: InlineAdapter = {
   name: "ast",
   async prepare(context) {
     validateAst(context);
     let candidate = context.original;
+    const budget = {
+      remaining: FILE_SNAPSHOT_MAX_BYTES - Buffer.byteLength(candidate),
+    };
     let matches = 0;
     for (const rule of context.astRules) {
       try {
@@ -82,9 +130,11 @@ export const inlineAstStrategy: PatchStrategyAdapter = {
               replacement: rule.fix,
             },
           ],
+          undefined,
+          { output: "candidate", budget },
         );
         candidate = rewritten.source;
-        matches += rewritten.matches.length;
+        matches += rewritten.matchCount;
       } catch (error) {
         throw structuralFailure(error, rule);
       }
@@ -101,7 +151,7 @@ export const inlineAstStrategy: PatchStrategyAdapter = {
   },
 };
 
-function validateAider(context: PatchStrategyContext): void {
+function validateAider(context: InlineContext): void {
   if (!context.capabilities.effective.patch.includes("aider_block"))
     throw Object.assign(
       new Error(
@@ -113,7 +163,11 @@ function validateAider(context: PatchStrategyContext): void {
         retryable: true,
       },
     );
-  if (context.aiderBlocks.length === 0 || context.astRules.length > 0)
+  if (
+    context.aiderBlocks.length === 0 ||
+    context.astRules.length > 0 ||
+    context.unifiedDiff !== undefined
+  )
     throw Object.assign(
       new Error(
         "patchStrategy 'aider_block' requires aiderBlocks and no astRules",
@@ -123,7 +177,7 @@ function validateAider(context: PatchStrategyContext): void {
 }
 
 function assertAiderMatcher(
-  context: PatchStrategyContext,
+  context: InlineContext,
   method: string,
   operation: number,
 ): void {
@@ -144,40 +198,22 @@ function assertAiderMatcher(
   );
 }
 
-function throwAiderFailure(
-  error: unknown,
-  operation: number,
-  search: string,
-): never {
-  if (typeof error === "object" && error && "code" in error) throw error;
-  const message = error instanceof Error ? error.message : String(error);
-  const code = /ambiguous|multiple/i.test(message)
-    ? "aider_ambiguous"
-    : "aider_no_match";
-  throw Object.assign(error instanceof Error ? error : new Error(message), {
-    code,
-    details: { operation, searchPreview: search.slice(0, 200) },
-    retryable: true,
-    suggestedNextCall: "file_read",
-  });
-}
-
 function applyConfiguredAiderBlock(
-  context: PatchStrategyContext,
+  context: InlineContext,
   content: string,
-  block: PatchStrategyContext["aiderBlocks"][number],
+  block: InlineContext["aiderBlocks"][number],
   operation: number,
+  matcher: MatcherContext,
 ) {
-  try {
-    const result = applyAiderBlock(content, block.search, block.replace);
-    assertAiderMatcher(context, result.method, operation);
-    return result;
-  } catch (error) {
-    return throwAiderFailure(error, operation, block.search);
-  }
+  matcher.operation = operation;
+  const result = applyAiderBlock(content, block.search, block.replace, matcher);
+  matcher.checkpoint();
+  assertAiderMatcher(context, result.method, operation);
+  return result;
 }
 
-function prepareAiderBlocks(context: PatchStrategyContext) {
+function prepareAiderBlocks(context: InlineContext) {
+  const matcher = createMatcherContext(context.signal);
   let content = context.original;
   const methods: string[] = [];
   for (const [index, block] of context.aiderBlocks.entries()) {
@@ -186,6 +222,7 @@ function prepareAiderBlocks(context: PatchStrategyContext) {
       content,
       block,
       index + 1,
+      matcher,
     );
     content = result.content;
     methods.push(result.method);
@@ -193,7 +230,7 @@ function prepareAiderBlocks(context: PatchStrategyContext) {
   return { content, methods };
 }
 
-export const inlineAiderBlockStrategy: PatchStrategyAdapter = {
+export const inlineAiderBlockStrategy: InlineAdapter = {
   name: "aider_block",
   async prepare(context) {
     validateAider(context);

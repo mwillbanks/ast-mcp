@@ -13,7 +13,11 @@ import path from "node:path";
 import { withConfig } from "../../src/config";
 import { withMutationLifecycle } from "../../src/intelligence/mutation/lifecycle";
 import type { MutationLifecycle } from "../../src/intelligence/mutation/types";
-import { type PatchBatch, patchFiles } from "../../src/patch/engine";
+import {
+  clearPreviewReceipts,
+  type PatchBatch,
+  patchFiles,
+} from "../../src/patch/engine";
 import { sha256 } from "../../src/runtime/hash";
 import { hermeticConfig } from "../support/hermetic-config";
 import { createMockTime } from "../support/mock-time";
@@ -168,6 +172,27 @@ test("all batch receipts remain reserved through mutation completion", async () 
       release.resolve();
       await pending;
     }
+  });
+});
+
+test("closing a receipt owner cannot revive a reserved token after rollback", async () => {
+  await fixture(async ([first]) => {
+    const { requests } = await previews([first!]);
+    await expect(
+      withMutationLifecycle(
+        lifecycle({
+          complete: async () => {
+            clearPreviewReceipts("local");
+            throw new Error("publication failed");
+          },
+        }),
+        () => patchFiles(requests),
+      ),
+    ).rejects.toThrow("publication failed");
+    expect(await readFile(first!, "utf8")).toBe(source);
+    await expect(patchFiles(requests)).rejects.toMatchObject({
+      code: "preview_receipt_unknown",
+    });
   });
 });
 

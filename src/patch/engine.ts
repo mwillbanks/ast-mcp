@@ -7,7 +7,6 @@ import {
   type FileHandle,
   rename,
   unlink,
-  writeFile,
 } from "node:fs/promises";
 import path from "node:path";
 
@@ -33,16 +32,19 @@ import {
   resultingFileChattr,
   validateFileChattr,
 } from "../runtime/attributes";
-import { resultPathFor } from "../runtime/display-path";
+import { displayPath, resultPathFor } from "../runtime/display-path";
+import { markFailure } from "../runtime/failure-origin";
 import {
   type FileCapabilities,
-  inspectFileCapabilities,
+  type PatchStrategyName,
+  inspectPatchCapabilities,
   sourceParserPackOmitted,
   validateStructuredCandidate,
 } from "../runtime/file-capabilities";
 import { FILE_READ_MAX_BATCH } from "../runtime/file-read";
 import {
   FILE_SNAPSHOT_MAX_BYTES,
+  inspectFileSnapshot,
   readFileSnapshot,
 } from "../runtime/file-snapshot";
 import { sha256 } from "../runtime/hash";
@@ -58,12 +60,19 @@ import {
   removeCreatedDirectories,
   revalidateWritePath,
 } from "../runtime/parent-directories";
-import { resolveWritablePath } from "../runtime/paths";
+import {
+  resolveWritablePath,
+  fileOperationRootForPath,
+} from "../runtime/paths";
 import { requireExpectedHash, verifyExpectedHash } from "../runtime/policy";
+import { beginPressurePhase, withPressurePhase } from "../runtime/pressure";
 import {
   FileSnapshotCollection,
   ignoreFailure,
   stageFileSnapshot,
+  stageCandidateBlob,
+  type StagedBlob,
+  writeSnapshotBlob,
   syncDirectory,
 } from "../runtime/snapshot-blob";
 import {
@@ -80,6 +89,7 @@ import {
   type PatchStrategyMetadata,
   patchStrategyAdapter,
 } from "./strategy";
+import { patchPreparationPool } from "./strategy/worker-client";
 
 const patchSignals = new AsyncLocalStorage<AbortSignal | undefined>();
 
@@ -99,18 +109,63 @@ function displayResult(
     : result;
 }
 
-async function readText(filePath: string): Promise<string> {
-  const { content: bytes } = await readFileSnapshot(
-    filePath,
-    patchSignals.getStore(),
-  );
-  const text = bytes.toString("utf8");
-  if (!Buffer.from(text, "utf8").equals(bytes))
-    throw Object.assign(new Error("File patches require lossless UTF-8 text"), {
-      code: "invalid_text_encoding",
-      retryable: false,
-    });
-  return text;
+interface BatchStorage {
+  originals: FileSnapshotCollection;
+  candidates: FileSnapshotCollection<StagedBlob>;
+}
+interface SourceIdentity {
+  dev: number;
+  ino: number;
+}
+interface PatchSource extends SourceIdentity {
+  original: string;
+  sha256: string;
+  mode: number;
+}
+
+async function readText(
+  filePath: string,
+  tool: "file_patch" | "file_write",
+  storage?: BatchStorage,
+  strategy?: PatchStrategyName,
+): Promise<PatchSource> {
+  const signal = patchSignals.getStore();
+  return withPressurePhase(tool, "read", async () => {
+    const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+    let original = "";
+    const decode = (bytes?: Buffer) => {
+      try {
+        original += decoder.decode(bytes, { stream: bytes !== undefined });
+      } catch {
+        throw Object.assign(
+          new Error("File patches require lossless UTF-8 text"),
+          {
+            code:
+              strategy === "unified_diff"
+                ? "patch_strategy_unavailable"
+                : "invalid_text_encoding",
+            retryable: false,
+          },
+        );
+      }
+    };
+    const snapshot = storage
+      ? await stageFileSnapshot(
+          filePath,
+          signal,
+          FILE_SNAPSHOT_MAX_BYTES,
+          decode,
+        )
+      : await readFileSnapshot(filePath, signal);
+    if ("sourceBlob" in snapshot) storage!.originals.set(filePath, snapshot);
+    else decode(snapshot.content);
+    decode();
+    const { dev, ino, mode, sha256 } = snapshot;
+    return { original, sha256, dev, ino, mode };
+  }).catch((error: unknown) => {
+    if (tool === "file_patch") markFailure(error, "patch.read");
+    throw error;
+  });
 }
 
 export interface PatchRequest {
@@ -119,7 +174,8 @@ export interface PatchRequest {
   diff?: boolean;
   expectedSha256?: string;
   filePath: string;
-  patchStrategy: "ast" | "aider_block";
+  patchStrategy: PatchStrategyName;
+  unifiedDiff?: string;
   preview?: boolean;
   sql?: SqlAssistanceOptions;
 }
@@ -130,7 +186,8 @@ export interface PatchBatchRequest {
   chattr?: FileChattr;
   diff?: boolean;
   expectedSha256?: string;
-  patchStrategy?: "ast" | "aider_block";
+  patchStrategy?: PatchStrategyName;
+  unifiedDiff?: string;
   preview?: boolean;
   previewReceipt?: string;
   sql?: SqlAssistanceOptions;
@@ -164,11 +221,14 @@ async function removeTemporary(filePath: string) {
 
 async function commit(
   filePath: string,
-  content: string,
+  content: string | StagedBlob,
   mode?: number,
-  expectedSha256?: string,
+  expectedSha256?: string | { sha256: string; size: number },
   chattr?: FileChattr,
   beforeReplace?: () => Promise<void>,
+  onReplace?: () => void,
+  identity?: SourceIdentity | null,
+  digest?: string,
 ): Promise<{
   chattr: Awaited<ReturnType<typeof resultingFileChattr>>;
   createdDirectories: string[];
@@ -188,7 +248,9 @@ async function commit(
     output = await open(next, "wx", mode);
     temporaryCreated = true;
     const handle = output;
-    await handle.writeFile(content, { encoding: "utf8" });
+    if (typeof content === "string")
+      await handle.writeFile(content, { encoding: "utf8" });
+    else await writeSnapshotBlob(content, handle, patchSignals.getStore());
     if (mode !== undefined) {
       await beforeReplace?.();
       await chmod(next, mode);
@@ -198,14 +260,55 @@ async function commit(
     await output.close();
     output = undefined;
     const committedChattr = await resultingFileChattr(next);
-    const committedSha256 = sha256(content);
+    const committedSha256 =
+      typeof content === "string"
+        ? (digest ?? sha256(content))
+        : content.sha256;
     if (expectedSha256) {
-      const actual = (await readFileSnapshot(filePath, patchSignals.getStore()))
-        .sha256;
-      verifyExpectedHash(expectedSha256, actual);
+      // A candidate may grow beyond the authorized source input limit.
+      // Rollback remains bounded by its known staged length and digest.
+      const actual = await inspectFileSnapshot(
+        filePath,
+        patchSignals.getStore(),
+        typeof expectedSha256 === "string" ? undefined : expectedSha256.size,
+      );
+      verifyExpectedHash(
+        typeof expectedSha256 === "string"
+          ? expectedSha256
+          : expectedSha256.sha256,
+        actual.sha256,
+      );
+      if (
+        identity &&
+        (identity.dev !== actual.dev || identity.ino !== actual.ino)
+      )
+        throw Object.assign(
+          new Error("Stale file context: source identity changed"),
+          { code: "stale_or_missing_hash", retryable: true },
+        );
     }
     await beforeReplace?.();
     await revalidateWritePath(filePath);
+    if (identity !== undefined) {
+      const current = await lstat(filePath).catch(
+        (error: NodeJS.ErrnoException) => {
+          if (error.code === "ENOENT") return null;
+          throw error;
+        },
+      );
+      if (
+        identity === null
+          ? current !== null
+          : !current ||
+            current.dev !== identity.dev ||
+            current.ino !== identity.ino
+      )
+        throw Object.assign(
+          new Error("Stale file context: source identity changed"),
+          { code: "stale_or_missing_hash", retryable: true },
+        );
+    }
+    onReplace?.();
     await rename(next, filePath);
     temporaryCreated = false;
     committed = true;
@@ -266,26 +369,36 @@ async function commit(
 const lineTokens = (text: string) => text.match(/[^\n]*\n|[^\n]+$/g) ?? [];
 
 function changedRange(before: string, after: string) {
-  const beforeLines = lineTokens(before);
-  const afterLines = lineTokens(after);
-  let start = 0;
-  while (
-    start < beforeLines.length &&
-    start < afterLines.length &&
-    beforeLines[start] === afterLines[start]
-  )
-    start += 1;
-  let beforeEnd = beforeLines.length;
-  let afterEnd = afterLines.length;
-  while (
-    beforeEnd > start &&
-    afterEnd > start &&
-    beforeLines[beforeEnd - 1] === afterLines[afterEnd - 1]
-  ) {
-    beforeEnd -= 1;
-    afterEnd -= 1;
+  let start = 0,
+    offset = 0;
+  while (offset < before.length && offset < after.length) {
+    const newline = before.indexOf("\n", offset);
+    if (
+      newline === -1 ||
+      !after.startsWith(before.slice(offset, newline + 1), offset)
+    )
+      break;
+    start++;
+    offset = newline + 1;
   }
-  return { afterEnd, afterLines, beforeEnd, beforeLines, start };
+  let beforeEnd = before.length,
+    afterEnd = after.length;
+  const lastLine = (text: string, end: number) =>
+    end <= 1
+      ? 0
+      : text.lastIndexOf("\n", end - 1 - (text[end - 1] === "\n" ? 1 : 0)) + 1;
+  while (beforeEnd > offset && afterEnd > offset) {
+    const left = lastLine(before, beforeEnd),
+      right = lastLine(after, afterEnd);
+    if (before.slice(left, beforeEnd) !== after.slice(right, afterEnd)) break;
+    beforeEnd = left;
+    afterEnd = right;
+  }
+  return {
+    start,
+    removedSpan: lineTokens(before.slice(offset, beforeEnd)),
+    addedSpan: lineTokens(after.slice(offset, afterEnd)),
+  };
 }
 
 interface LineHunk {
@@ -300,18 +413,24 @@ const MAX_ENCODED_LINES = 0x10000;
 // diff_main blocks the event loop, so a slow span stops early and is reported as approximate.
 const DIFF_BUDGET_MS = 200;
 
-export function lineHunks(
+interface LineSpan {
+  beforeStart: number;
+  afterStart: number;
+  removed: number;
+  added: number;
+  before: string[];
+  after: string[];
+  offset: number;
+}
+
+function visitLineHunks(
   before: string,
   after: string,
+  visit: (span: LineSpan) => void,
   budgetMs = DIFF_BUDGET_MS,
-): { approximate: boolean; hunks: LineHunk[] } {
-  if (before === after) return { approximate: false, hunks: [] };
-  const { afterEnd, afterLines, beforeEnd, beforeLines, start } = changedRange(
-    before,
-    after,
-  );
-  const removedSpan = beforeLines.slice(start, beforeEnd);
-  const addedSpan = afterLines.slice(start, afterEnd);
+): boolean {
+  if (before === after) return false;
+  const { start, removedSpan, addedSpan } = changedRange(before, after);
   const beforeSet = new Set(removedSpan);
   const afterSet = new Set(addedSpan);
   const codes = new Map<string, string>();
@@ -334,79 +453,90 @@ export function lineHunks(
   const encodedBefore = encode(removedSpan, afterSet, "\u0000");
   const encodedAfter = encode(addedSpan, beforeSet, "\u0001");
   const encodingLimit = codes.size + 2 > MAX_ENCODED_LINES;
-  if (encodingLimit || codes.size === 0)
-    return {
-      approximate: encodingLimit,
-      hunks: [
-        {
-          added: addedSpan,
-          afterStart: start,
-          beforeStart: start,
-          removed: removedSpan,
-        },
-      ],
-    };
-  const hunks: LineHunk[] = [];
-  let beforeLine = start;
-  let afterLine = start;
-  let hunk: LineHunk | undefined;
+  const span: LineSpan = {
+    beforeStart: start,
+    afterStart: start,
+    removed: 0,
+    added: 0,
+    before: removedSpan,
+    after: addedSpan,
+    offset: start,
+  };
+  if (encodingLimit || codes.size === 0) {
+    span.removed = removedSpan.length;
+    span.added = addedSpan.length;
+    visit(span);
+    return encodingLimit;
+  }
   const deadline = Date.now() + budgetMs;
   // A positive Diff_Timeout enables the half-match shortcut, which can return a non-minimal diff.
   const operations = Object.assign(new DiffMatchPatch(), {
     Diff_Timeout: 0,
   }).diff_main(encodedBefore, encodedAfter, false, deadline);
   const approximate = Date.now() > deadline;
+  // Encoded lines are UTF-16 units, even when adjacent codes form surrogate pairs.
   for (const [operation, text] of operations) {
-    if (operation === DiffOp.Equal) {
-      hunk = undefined;
-      beforeLine += text.length;
-      afterLine += text.length;
-      continue;
+    if (operation === DiffOp.Delete) span.removed += text.length;
+    else if (operation === DiffOp.Insert) span.added += text.length;
+    else {
+      if (span.removed || span.added) visit(span);
+      span.beforeStart += span.removed + text.length;
+      span.afterStart += span.added + text.length;
+      span.removed = span.added = 0;
     }
-    if (!hunk) {
-      hunk = {
-        added: [],
-        afterStart: afterLine,
-        beforeStart: beforeLine,
-        removed: [],
-      };
-      hunks.push(hunk);
-    }
-    // Codes can form surrogate pairs, so count UTF-16 units rather than iterating code points.
-    for (let index = 0; index < text.length; index += 1)
-      if (operation === DiffOp.Delete)
-        hunk.removed.push(beforeLines[beforeLine++]!);
-      else hunk.added.push(afterLines[afterLine++]!);
   }
+  if (span.removed || span.added) visit(span);
+  return approximate;
+}
+
+export function lineHunks(
+  before: string,
+  after: string,
+  budgetMs = DIFF_BUDGET_MS,
+): { approximate: boolean; hunks: LineHunk[] } {
+  const hunks: LineHunk[] = [];
+  const approximate = visitLineHunks(
+    before,
+    after,
+    ({ beforeStart, afterStart, removed, added, before, after, offset }) => {
+      hunks.push({
+        beforeStart,
+        afterStart,
+        removed: before.slice(
+          beforeStart - offset,
+          beforeStart - offset + removed,
+        ),
+        added: after.slice(afterStart - offset, afterStart - offset + added),
+      });
+    },
+    budgetMs,
+  );
   return { approximate, hunks };
 }
 
 const DIFF_LINE_LIMIT = 200;
 
-function unifiedDiff(filePath: string, hunks: LineHunk[]): string {
-  if (hunks.length === 0) return "";
-  // An empty side names the line it follows, as unified diff headers do.
+function renderHunk(lines: string[], span: LineSpan) {
   const range = (start: number, count: number) =>
     `${count === 0 ? start : start + 1},${count}`;
-  const lines = [`--- ${filePath}`, `+++ ${filePath}`];
-  const emit = (prefix: string, line: string) => {
-    if (lines.length > DIFF_LINE_LIMIT) return;
-    const text = line.replace(/\r?\n$/, "");
-    if (text === line)
-      lines.push(`${prefix}${text}`, "\\ No newline at end of file");
-    else lines.push(`${prefix}${text}`);
+  lines.push(
+    `@@ -${range(span.beforeStart, span.removed)} +${range(span.afterStart, span.added)} @@`,
+  );
+  const emit = (
+    prefix: string,
+    source: string[],
+    start: number,
+    count: number,
+  ) => {
+    for (let i = 0; i < count && lines.length <= DIFF_LINE_LIMIT; i++) {
+      const line = source[start - span.offset + i]!;
+      const text = line.replace(/\r?\n$/, "");
+      lines.push(prefix + text);
+      if (text === line) lines.push("\\ No newline at end of file");
+    }
   };
-  for (const hunk of hunks) {
-    if (lines.length > DIFF_LINE_LIMIT) break;
-    lines.push(
-      `@@ -${range(hunk.beforeStart, hunk.removed.length)} +${range(hunk.afterStart, hunk.added.length)} @@`,
-    );
-    for (const line of hunk.removed) emit("-", line);
-    for (const line of hunk.added) emit("+", line);
-  }
-  return lines.length > DIFF_LINE_LIMIT
-    ? [...lines.slice(0, DIFF_LINE_LIMIT - 1), "... diff truncated"].join("\n")
-    : lines.join("\n");
+  emit("-", span.before, span.beforeStart, span.removed);
+  emit("+", span.after, span.afterStart, span.added);
 }
 
 function patchChanges(
@@ -415,21 +545,29 @@ function patchChanges(
   after: string,
   diff: boolean | undefined,
 ) {
-  const { approximate, hunks } = lineHunks(before, after);
-  let added = 0;
-  let removed = 0;
-  for (const hunk of hunks) {
-    added += hunk.added.length;
-    removed += hunk.removed.length;
-  }
+  const lines =
+    diff && before !== after
+      ? [`--- ${filePath}`, `+++ ${filePath}`]
+      : undefined;
+  let added = 0,
+    removed = 0,
+    startLine: number | null = null;
+  const approximate = visitLineHunks(before, after, (span) => {
+    startLine ??= span.beforeStart + 1;
+    added += span.added;
+    removed += span.removed;
+    if (lines && lines.length <= DIFF_LINE_LIMIT) renderHunk(lines, span);
+  });
+  if (lines && lines.length > DIFF_LINE_LIMIT)
+    lines.splice(DIFF_LINE_LIMIT - 1, lines.length, "... diff truncated");
   return {
     changedLines: {
       added,
       removed,
-      startLine: hunks[0] ? hunks[0].beforeStart + 1 : null,
+      startLine,
       ...(approximate ? { approximate } : {}),
     },
-    ...(diff ? { diff: unifiedDiff(filePath, hunks) } : {}),
+    ...(diff ? { diff: lines?.join("\n") ?? "" } : {}),
   };
 }
 
@@ -449,6 +587,7 @@ interface PatchContext extends PatchStrategyContext {
 type PreviewMetadata = PatchStrategyMetadata;
 
 interface PreviewReceipt {
+  ownerClosed?: boolean;
   candidate: string;
   candidateSha256: string;
   chattr?: FileChattr;
@@ -460,7 +599,12 @@ interface PreviewReceipt {
   metadata: PreviewMetadata;
   normalizedOperations: Pick<
     PatchBatchRequest,
-    "aiderBlocks" | "astRules" | "chattr" | "patchStrategy" | "sql"
+    | "aiderBlocks"
+    | "astRules"
+    | "unifiedDiff"
+    | "chattr"
+    | "patchStrategy"
+    | "sql"
   >;
   sqlBinding?: PatchSqlBinding;
   sqlDecision?: SqlPatchDecision;
@@ -500,12 +644,17 @@ const reservedPreviewReceipts = new Map<string, symbol>();
 const previewReservation = new AsyncLocalStorage<symbol>();
 
 /** Closed MCP connections cannot reuse or retain uncommitted preview payloads. */
-export function clearPreviewReceipts(connection: McpServer): void {
-  const prefix = JSON.stringify(receiptServerId(connection));
+export function clearPreviewReceipts(connection: McpServer | string): void {
+  const prefix = JSON.stringify(
+    typeof connection === "string" ? connection : receiptServerId(connection),
+  );
   for (const [token, receipt] of previewReceipts) {
     if (!receipt.sessionId.startsWith("[" + prefix + ",")) continue;
     // In-flight mutations still own their receipts until their outcome settles.
-    if (reservedPreviewReceipts.has(token)) continue;
+    if (reservedPreviewReceipts.has(token)) {
+      receipt.ownerClosed = true;
+      continue;
+    }
     clearTimeout(receipt.expiryTimer);
     previewReceipts.delete(token);
   }
@@ -556,14 +705,14 @@ async function withReservedPreviewReceipts<T>(
           reusable = await patchSignals.run(
             undefined,
             async () =>
-              (await readFileSnapshot(receipt.filePath)).sha256 ===
+              (await inspectFileSnapshot(receipt.filePath)).sha256 ===
               receipt.sourceSha256,
           );
         } catch {
           reusable = false;
         }
       }
-      if (!reusable && receipt) {
+      if (receipt && (!reusable || receipt.ownerClosed)) {
         clearTimeout(receipt.expiryTimer);
         previewReceipts.delete(token);
       }
@@ -618,7 +767,11 @@ function previewPayloadBytes(
   return payloadBytes;
 }
 
-async function validatePreviewReceipt(filePath: string, token: string) {
+async function validatePreviewReceipt(
+  filePath: string,
+  token: string,
+  sourceSha256?: string,
+) {
   if (
     reservedPreviewReceipts.has(token) &&
     reservedPreviewReceipts.get(token) !== previewReservation.getStore()
@@ -682,8 +835,9 @@ async function validatePreviewReceipt(filePath: string, token: string) {
       "Preview receipt is stale because configuration changed",
     );
   await resolveWritablePath(filePath);
-  const actual = (await readFileSnapshot(filePath, patchSignals.getStore()))
-    .sha256;
+  const actual =
+    sourceSha256 ??
+    (await inspectFileSnapshot(filePath, patchSignals.getStore())).sha256;
   verifyExpectedHash(receipt.sourceSha256, actual);
   if (sha256(receipt.candidate) !== receipt.candidateSha256)
     throw receiptError(
@@ -763,28 +917,38 @@ function verifyReceiptSql(receipt: PreviewReceipt, request: PatchBatchRequest) {
 async function createPatchContext(
   filePath: string,
   request: PatchBatchRequest,
+  source: PatchSource,
 ): Promise<PatchContext> {
   const sqlOptions =
     request.sql === undefined ? undefined : Object.freeze({ ...request.sql });
-  const original = await readText(filePath);
-  const actual = sha256(original);
+  const { original, sha256: actual } = source;
   await requireExpectedHash(request.expectedSha256, "file_patch");
   verifyExpectedHash(request.expectedSha256, actual);
-  const capabilities = await inspectFileCapabilities(filePath);
+  const capabilities = await inspectPatchCapabilities(filePath, original);
+  const config = await currentConfig();
   const sqlBinding = createSqlBinding(
     capabilities,
     sqlOptions,
-    (await currentConfig()).files.patch.sql ?? {},
+    config.files.patch.sql ?? {},
   );
   return {
     actual,
     sqlBinding,
     aiderBlocks: request.aiderBlocks ?? [],
     astRules: request.astRules ?? [],
+    unifiedDiff: request.unifiedDiff,
+    target:
+      request.patchStrategy === "unified_diff"
+        ? displayPath(
+            await fileOperationRootForPath(filePath),
+            filePath,
+            currentWorkspace()?.checkoutRoot,
+          )
+        : undefined,
     capabilities,
     filePath,
     language: capabilities.language,
-    mode: (await lstat(filePath)).mode,
+    mode: source.mode,
     original,
     request,
     signal: patchSignals.getStore(),
@@ -804,6 +968,7 @@ async function patchPreview(
   const normalizedOperations = structuredClone({
     aiderBlocks: context.request.aiderBlocks,
     astRules: context.request.astRules,
+    unifiedDiff: context.request.unifiedDiff,
     chattr: context.request.chattr,
     patchStrategy: context.request.patchStrategy,
     sql: context.sqlBinding?.options,
@@ -813,20 +978,34 @@ async function patchPreview(
     candidate,
     normalizedOperations,
   );
-  const expiryTimer = setTimeout(
-    expirePreviewReceipt.bind(undefined, receipt),
-    PREVIEW_RECEIPT_TTL_MS,
-  );
-  expiryTimer.unref?.();
-  previewReceipts.set(receipt, {
+  const candidateSha256 = sha256(candidate);
+  const result = {
+    changed: candidate !== context.original,
+    ...patchChanges(
+      resultPathFor(context.filePath),
+      context.original,
+      candidate,
+      context.request.diff,
+    ),
+    filePath: resultPathFor(context.filePath),
+    matches: metadata.matches,
+    matchMethods: metadata.matchMethods,
+    operations: metadata.operations,
+    preview: true,
+    previewReceipt: receipt,
+    receiptExpiresAt: new Date(expiresAt).toISOString(),
+    sha256: candidateSha256,
+    strategy: metadata.strategy,
+    ...(sqlDecision ? { sql: structuredClone(sqlDecision) } : {}),
+  };
+  const payload = {
     candidate,
-    candidateSha256: sha256(candidate),
+    candidateSha256,
     chattr: normalizedOperations.chattr,
     configurationIdentity: previewConfigurationIdentity(config),
     sqlBinding: context.sqlBinding,
     sqlDecision: sqlDecision ? structuredClone(sqlDecision) : undefined,
     expiresAt,
-    expiryTimer,
     filePath: context.filePath,
     generation: config.generation,
     metadata,
@@ -843,26 +1022,14 @@ async function patchPreview(
           workspaceId: currentWorkspace()?.workspaceId ?? "",
         }
       : null,
-  });
-  return {
-    changed: candidate !== context.original,
-    ...patchChanges(
-      resultPathFor(context.filePath),
-      context.original,
-      candidate,
-      context.request.diff,
-    ),
-    filePath: resultPathFor(context.filePath),
-    matches: metadata.matches,
-    matchMethods: metadata.matchMethods,
-    operations: metadata.operations,
-    preview: true,
-    previewReceipt: receipt,
-    receiptExpiresAt: new Date(expiresAt).toISOString(),
-    sha256: sha256(candidate),
-    strategy: metadata.strategy,
-    ...(sqlDecision ? { sql: structuredClone(sqlDecision) } : {}),
   };
+  const expiryTimer = setTimeout(
+    expirePreviewReceipt.bind(undefined, receipt),
+    PREVIEW_RECEIPT_TTL_MS,
+  );
+  expiryTimer.unref?.();
+  previewReceipts.set(receipt, { ...payload, expiryTimer });
+  return result;
 }
 
 async function prepareStrategyPatch(context: PatchContext) {
@@ -876,61 +1043,6 @@ async function prepareStrategyPatch(context: PatchContext) {
   };
 }
 
-async function applyLockedPatch(
-  filePath: string,
-  request: PatchBatchRequest,
-  beforeReplace?: () => Promise<void>,
-) {
-  if (request.previewReceipt)
-    return applyPreparedPatch(
-      filePath,
-      request,
-      await preflightPatchBatch(filePath, request),
-    );
-  const context = await createPatchContext(filePath, request);
-  const prepared = await prepareStrategyPatch(context);
-  if (request.preview)
-    return patchPreview(
-      context,
-      prepared.candidate,
-      prepared.metadata,
-      prepared.sql,
-    );
-  const candidate = prepared.candidate;
-  const changes = patchChanges(
-    resultPathFor(filePath),
-    context.original,
-    candidate,
-    request.diff,
-  );
-  const committed = await commit(
-    filePath,
-    candidate,
-    context.mode,
-    context.actual,
-    request.chattr,
-    beforeReplace,
-  );
-  return {
-    ...prepared.metadata,
-    ...changes,
-    filePath: resultPathFor(filePath),
-    preview: false,
-    sha256: sha256(candidate),
-    ...(committed.directorySyncFailed ? { directorySyncFailed: true } : {}),
-    ...(prepared.sql ? { sql: prepared.sql } : {}),
-  };
-}
-
-async function applyPatchBatch(
-  filePath: string,
-  request: PatchBatchRequest,
-): Promise<Record<string, unknown>> {
-  return withFencedFileLock(filePath, (lease) =>
-    applyLockedPatch(filePath, request, () => lease.fence()),
-  );
-}
-
 export async function patchFile(
   request: PatchRequest,
 ): Promise<Record<string, unknown>> {
@@ -938,6 +1050,7 @@ export async function patchFile(
   const batchRequest: PatchBatchRequest = {
     aiderBlocks: request.aiderBlock ? [request.aiderBlock] : undefined,
     astRules: request.astRule ? [request.astRule] : undefined,
+    unifiedDiff: request.unifiedDiff,
     diff: request.diff,
     expectedSha256: request.expectedSha256,
     patchStrategy: request.patchStrategy,
@@ -945,15 +1058,22 @@ export async function patchFile(
     sql: request.sql,
   };
   const filePath = await resolveWritablePath(request.filePath);
-  return applyPatchBatch(filePath, batchRequest);
+  return withFencedFileLock(filePath, async (lease) =>
+    applyPreparedPatch(
+      filePath,
+      batchRequest,
+      await preflightPatchBatch(filePath, batchRequest),
+      () => lease.fence(),
+    ),
+  );
 }
 
 interface PreparedPatch {
-  candidate?: string;
+  candidate?: string | StagedBlob;
+  candidateSha256?: string;
   chattr?: FileChattr;
-  diffRequested?: boolean;
   mode?: number;
-  original?: string;
+  identity?: SourceIdentity;
   previewResult?: Record<string, unknown>;
   receiptToken?: string;
   result?: Record<string, unknown>;
@@ -962,34 +1082,104 @@ interface PreparedPatch {
   sqlDecision?: SqlPatchDecision;
 }
 
+// Shared by the MCP schema and both guarded publication paths. Empty arrays
+// still select an operation and must not bypass exclusivity.
+export function patchOperationIssue(request: PatchBatchRequest) {
+  const { patchStrategy, previewReceipt, astRules, aiderBlocks, unifiedDiff } =
+    request;
+  const invalid = (message: string) => ({
+    code: "patch_strategy_arguments",
+    message,
+  });
+  if (previewReceipt) {
+    if (
+      request.preview ||
+      patchStrategy !== undefined ||
+      astRules !== undefined ||
+      aiderBlocks !== undefined ||
+      unifiedDiff !== undefined
+    )
+      return invalid(
+        "previewReceipt commit cannot include patch operations or preview",
+      );
+    return;
+  }
+  if (!patchStrategy)
+    return {
+      code: "patch_strategy_required",
+      message: "patchStrategy is required unless previewReceipt is supplied",
+    };
+  if (
+    (patchStrategy !== "ast" && astRules !== undefined) ||
+    (patchStrategy !== "aider_block" && aiderBlocks !== undefined) ||
+    (patchStrategy !== "unified_diff" && unifiedDiff !== undefined)
+  )
+    return invalid("patchStrategy requires only its selected operations");
+  if (
+    patchStrategy === "unified_diff" &&
+    (typeof unifiedDiff !== "string" || !/\S/.test(unifiedDiff))
+  )
+    return invalid(
+      "patchStrategy 'unified_diff' requires a nonempty unifiedDiff",
+    );
+}
+
 async function preflightPatchBatch(
   filePath: string,
   request: PatchBatchRequest,
+  _fence?: () => Promise<void>,
+  storage?: BatchStorage,
 ): Promise<PreparedPatch> {
-  if (request.preview)
-    return { previewResult: await applyLockedPatch(filePath, request) };
+  const issue = patchOperationIssue(request);
+  if (issue)
+    throw Object.assign(new Error(issue.message), {
+      code: issue.code,
+      retryable: true,
+    });
+  return patchPreparationPool.withSourceLane(patchSignals.getStore(), () =>
+    preparePatchSource(filePath, request, storage),
+  );
+}
+
+async function preparePatchSource(
+  filePath: string,
+  request: PatchBatchRequest,
+  storage?: BatchStorage,
+): Promise<PreparedPatch> {
+  const source = await readText(
+    filePath,
+    "file_patch",
+    request.preview ? undefined : storage,
+    request.patchStrategy,
+  );
+  const identity = { dev: source.dev, ino: source.ino };
   if (request.previewReceipt) {
     const receipt = await validatePreviewReceipt(
       filePath,
       request.previewReceipt,
+      source.sha256,
     );
     verifyReceiptSql(receipt, request);
     await requireExpectedHash(request.expectedSha256, "file_patch");
     verifyExpectedHash(request.expectedSha256, receipt.sourceSha256);
-    const original = await readText(filePath);
-    verifyExpectedHash(receipt.sourceSha256, sha256(original));
     return {
       candidate: receipt.candidate,
+      candidateSha256: receipt.candidateSha256,
       chattr: receipt.chattr,
-      diffRequested: request.diff === true,
-      mode: (await lstat(filePath)).mode,
-      original,
+      mode: source.mode,
+      identity,
       receiptToken: request.previewReceipt,
       sqlBinding: receipt.sqlBinding,
       sqlDecision: receipt.sqlDecision
         ? structuredClone(receipt.sqlDecision)
         : undefined,
       result: {
+        ...patchChanges(
+          resultPathFor(filePath),
+          source.original,
+          receipt.candidate,
+          request.diff,
+        ),
         filePath: resultPathFor(filePath),
         matches: receipt.metadata.matches,
         matchMethods: receipt.metadata.matchMethods,
@@ -1003,21 +1193,42 @@ async function preflightPatchBatch(
     };
   }
 
-  const context = await createPatchContext(filePath, request);
+  const context = await createPatchContext(filePath, request, source);
   const prepared = await prepareStrategyPatch(context);
+  if (request.preview)
+    return {
+      previewResult: await patchPreview(
+        context,
+        prepared.candidate,
+        prepared.metadata,
+        prepared.sql,
+      ),
+    };
+  const changes = patchChanges(
+    resultPathFor(filePath),
+    source.original,
+    prepared.candidate,
+    request.diff,
+  );
+  const candidate = storage
+    ? await stageCandidateBlob(prepared.candidate, patchSignals.getStore())
+    : prepared.candidate;
+  if (typeof candidate !== "string")
+    storage!.candidates.set(filePath, candidate);
   return {
-    candidate: prepared.candidate,
+    candidate,
+    candidateSha256:
+      typeof candidate === "string" ? sha256(candidate) : candidate.sha256,
     chattr: request.chattr,
-    diffRequested: request.diff === true,
     mode: context.mode,
-    original: context.original,
+    identity,
     sqlBinding: context.sqlBinding,
     sqlDecision: prepared.sql,
     result: {
       ...prepared.metadata,
+      ...changes,
       filePath: resultPathFor(filePath),
       preview: false,
-      sha256: sha256(prepared.candidate),
     },
     sourceSha256: context.actual,
   };
@@ -1028,6 +1239,7 @@ async function applyPreparedPatch(
   _request: PatchBatchRequest,
   prepared: PreparedPatch,
   beforeReplace?: () => Promise<void>,
+  onReplace?: () => void,
 ): Promise<Record<string, unknown>> {
   if (prepared.previewResult) return prepared.previewResult;
   if (
@@ -1040,9 +1252,10 @@ async function applyPreparedPatch(
   const candidate = prepared.candidate;
   // A receipt crosses operations and must recheck the current SQL validator;
   // a fresh preflight already evaluated this exact candidate above.
-  const sql = prepared.receiptToken
-    ? await evaluatePatchSql(candidate, prepared.sqlBinding)
-    : prepared.sqlDecision;
+  const sql =
+    prepared.receiptToken && typeof candidate === "string"
+      ? await evaluatePatchSql(candidate, prepared.sqlBinding)
+      : prepared.sqlDecision;
   if (
     prepared.receiptToken &&
     JSON.stringify(sql?.validation.validator) !==
@@ -1054,15 +1267,6 @@ async function applyPreparedPatch(
     );
   if (prepared.receiptToken)
     await validatePreviewReceipt(filePath, prepared.receiptToken);
-  const changes =
-    prepared.original === undefined
-      ? {}
-      : patchChanges(
-          resultPathFor(filePath),
-          prepared.original,
-          candidate,
-          prepared.diffRequested,
-        );
   const committed = await commit(
     filePath,
     candidate,
@@ -1070,11 +1274,13 @@ async function applyPreparedPatch(
     prepared.sourceSha256,
     prepared.chattr,
     beforeReplace,
+    onReplace,
+    prepared.identity,
+    prepared.candidateSha256,
   );
   return {
     ...prepared.result,
-    ...changes,
-    sha256: sha256(candidate),
+    sha256: committed.sha256,
     ...(committed.directorySyncFailed ? { directorySyncFailed: true } : {}),
     ...(sql ? { sql: structuredClone(sql) } : {}),
   };
@@ -1082,23 +1288,18 @@ async function applyPreparedPatch(
 
 interface PreparedWrite {
   actual?: string;
+  candidateSha256: string;
   content: string;
   existing: boolean;
   mode?: number;
-}
-
-function preparedCandidateSha256(prepared: unknown): string | null {
-  const patch = prepared as Partial<PreparedPatch>;
-  const candidate = patch.candidate;
-  if (typeof candidate === "string") return sha256(candidate);
-  const content = (prepared as Partial<PreparedWrite>).content;
-  return typeof content === "string" ? sha256(content) : null;
+  identity: SourceIdentity | null;
 }
 
 async function preflightFileWrite(
   filePath: string,
   request: FileWriteRequest,
   fence?: () => Promise<void>,
+  storage?: BatchStorage,
 ): Promise<PreparedWrite> {
   validateFileChattr(request.chattr);
   if (Buffer.byteLength(request.content) > FILE_SNAPSHOT_MAX_BYTES)
@@ -1106,7 +1307,16 @@ async function preflightFileWrite(
       new Error(
         `File write content exceeds the ${FILE_SNAPSHOT_MAX_BYTES}-byte patch/write input limit: ${filePath}`,
       ),
-      { code: "file_too_large", retryable: false },
+      {
+        code: "file_too_large",
+        retryable: false,
+        details: {
+          stage: "write",
+          reason: "byte_limit",
+          maxBytes: FILE_SNAPSHOT_MAX_BYTES,
+        },
+        suggestedNextCall: "file_write with smaller content",
+      },
     );
   if (sourceParserPackOmitted(filePath)) {
     throw Object.assign(
@@ -1116,19 +1326,37 @@ async function preflightFileWrite(
       { code: "write_strategy_unsupported", retryable: false },
     );
   }
-  const existing = await optionalContent(filePath);
+  const existing = await optionalContent(filePath, storage);
   let actual: string | undefined;
   let mode: number | undefined;
   if (existing !== undefined) {
     await requireExpectedHash(request.expectedSha256, "file_write overwrite");
-    actual = sha256(existing);
+    actual = existing.sha256;
     verifyExpectedHash(request.expectedSha256, actual);
-    const capabilities = await inspectFileCapabilities(filePath);
+    const capabilities = await inspectPatchCapabilities(
+      filePath,
+      existing.original,
+    );
     if (capabilities.effective.patch.includes("ast"))
-      throw new Error(
-        "REJECTED: structurally rewritable existing files require file_patch with patchStrategy 'ast'",
+      throw markFailure(
+        Object.assign(
+          new Error(
+            "REJECTED: structurally rewritable existing files require file_patch with patchStrategy 'ast'",
+          ),
+          {
+            code: "execution_failed",
+            details: {
+              stage: "write",
+              reason: "structural_overwrite",
+              patchStrategy: "ast",
+            },
+            retryable: true,
+            suggestedNextCall: "file_patch",
+          },
+        ),
+        "write.guard",
       );
-    mode = (await lstat(filePath)).mode;
+    mode = existing.mode;
   }
   const createdDirectories: string[] = [];
   let primaryFailure: unknown;
@@ -1140,6 +1368,8 @@ async function preflightFileWrite(
     return {
       actual,
       content: request.content,
+      candidateSha256: sha256(request.content),
+      identity: existing ? { dev: existing.dev, ino: existing.ino } : null,
       existing: existing !== undefined,
       mode,
     };
@@ -1170,72 +1400,22 @@ interface ResolvedBatchEntry<T> {
   resolvedPath: string;
 }
 
-type BatchFileSnapshot =
-  | undefined
-  | {
-      chattr: Awaited<ReturnType<typeof resultingFileChattr>>;
-      content: string;
-      mode: number;
-    };
-
-type BatchStaging<T, Prepared> = (
-  entries: readonly ResolvedBatchEntry<T>[],
-  snapshots: ReadonlyMap<string, BatchFileSnapshot>,
-  prepared: readonly Prepared[],
-) => Promise<void>;
-
-const verifyPatchBatchSnapshots: BatchStaging<
-  PatchBatchRequest,
-  PreparedPatch
-> = async (entries, snapshots, prepared) => {
-  const signal = patchSignals.getStore();
-  for (const [index, { request, resolvedPath }] of entries.entries()) {
-    if (request.preview) continue;
-    signal?.throwIfAborted();
-    const patch = prepared[index];
-    const snapshot = snapshots.get(resolvedPath);
-    if (
-      !snapshot ||
-      patch?.candidate === undefined ||
-      patch.sourceSha256 === undefined
-    )
-      throw new Error("Patch batch requires a preflighted snapshot");
-    verifyExpectedHash(patch.sourceSha256, sha256(snapshot.content));
-  }
-};
-
 interface CommittedBatchEntry {
   resolvedPath: string;
   result: Record<string, unknown>;
 }
 
-async function optionalContent(filePath: string): Promise<string | undefined> {
-  try {
-    return await readText(filePath);
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+async function optionalContent(
+  filePath: string,
+  storage?: BatchStorage,
+): Promise<PatchSource | undefined> {
+  // Creation has no rollback material. Do not provision private storage
+  // before discovering absence. Commit rechecks absence before rename.
+  const exists = await lstat(filePath).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === "ENOENT") return null;
     throw error;
-  }
-}
-
-async function captureBatchSnapshots<T>(
-  entries: ResolvedBatchEntry<T>[],
-): Promise<Map<string, BatchFileSnapshot>> {
-  const snapshots = new Map<string, BatchFileSnapshot>();
-  for (const { resolvedPath } of entries) {
-    const content = await optionalContent(resolvedPath);
-    snapshots.set(
-      resolvedPath,
-      content === undefined
-        ? undefined
-        : {
-            chattr: await resultingFileChattr(resolvedPath),
-            content,
-            mode: (await lstat(resolvedPath)).mode,
-          },
-    );
-  }
-  return snapshots;
+  });
+  return exists ? readText(filePath, "file_write", storage) : undefined;
 }
 
 function discardPreparedPreviews<Prepared>(prepared: Prepared[]): void {
@@ -1251,14 +1431,11 @@ function discardPreparedPreviews<Prepared>(prepared: Prepared[]): void {
 async function prepareFileBatch<T, Prepared>(
   entries: ResolvedBatchEntry<T>[],
   preflight: (filePath: string, request: T) => Promise<Prepared>,
-  snapshots: ReadonlyMap<string, BatchFileSnapshot>,
-  stage?: BatchStaging<T, Prepared>,
 ): Promise<Prepared[]> {
   const prepared: Prepared[] = [];
   try {
     for (const { request, resolvedPath } of entries)
       prepared.push(await preflight(resolvedPath, request));
-    if (stage) await stage(entries, snapshots, prepared);
     return prepared;
   } catch (error) {
     discardPreparedPreviews(prepared);
@@ -1268,31 +1445,35 @@ async function prepareFileBatch<T, Prepared>(
 
 async function rollbackFileBatch(
   committed: CommittedBatchEntry[],
-  snapshots: Map<string, BatchFileSnapshot>,
+  storage: BatchStorage,
   fence: () => Promise<void>,
 ): Promise<void> {
   const failures: unknown[] = [];
   const affectedPaths: string[] = [];
   for (const { resolvedPath, result } of committed.reverse()) {
-    const snapshot = snapshots.get(resolvedPath);
+    const snapshot = storage.originals.get(resolvedPath);
     try {
       await fence();
       if (snapshot) {
         await commit(
           resolvedPath,
-          snapshot.content,
+          snapshot,
           process.platform === "win32" ? undefined : snapshot.mode,
-          String(result.sha256),
-          process.platform === "win32"
-            ? { chmod: snapshot.chattr.chmod }
-            : snapshot.chattr,
+          storage.candidates.get(resolvedPath)?.sourceBlob ??
+            String(result.sha256),
+          {
+            chmod: snapshot.mode & 0o777,
+            ...(process.platform === "win32"
+              ? {}
+              : { chown: { gid: snapshot.gid, uid: snapshot.uid } }),
+          },
           fence,
         );
         continue;
       }
       verifyExpectedHash(
         String(result.sha256),
-        (await readFileSnapshot(resolvedPath)).sha256,
+        (await inspectFileSnapshot(resolvedPath)).sha256,
       );
       await fence();
       await unlink(resolvedPath);
@@ -1330,61 +1511,71 @@ async function executeReservedFileBatch<T, Prepared>(
     filePath: string,
     request: T,
     fence: () => Promise<void>,
+    storage: BatchStorage,
   ) => Promise<Prepared>,
   mutates: (request: T) => boolean,
   fence: () => Promise<void>,
   signal: AbortSignal | undefined,
   receiptState: ReceiptBatchState,
-  stage?: BatchStaging<T, Prepared>,
 ): Promise<Record<string, unknown>> {
   signal?.throwIfAborted();
   await using durableSnapshots = new FileSnapshotCollection();
-  const snapshots = await captureBatchSnapshots(entries);
-  const prepared = await prepareFileBatch(
-    entries,
-    (filePath, request) => preflight(filePath, request, fence),
-    snapshots,
-    stage,
-  );
+  await using candidates = new FileSnapshotCollection<StagedBlob>();
+  const storage = { originals: durableSnapshots, candidates };
+  const prepared = await prepareFileBatch(entries, (filePath, request) =>
+    preflight(filePath, request, fence, storage),
+  ).catch((error: unknown) => {
+    throw markFailure(
+      error,
+      tool === "file_patch" ? "patch.preflight" : "write.preflight",
+    );
+  });
   const files: Record<string, unknown> = {};
   const committed: CommittedBatchEntry[] = [];
   const workspace = currentWorkspace() ?? null;
   const plannedEntries = entries.filter((entry) => mutates(entry.request));
-  for (const entry of plannedEntries) {
-    const snapshot = snapshots.get(entry.resolvedPath);
-    if (!snapshot) continue;
-    const durable = await stageFileSnapshot(entry.resolvedPath, signal);
-    durableSnapshots.set(entry.resolvedPath, durable);
-    verifyExpectedHash(sha256(snapshot.content), durable.sha256);
-  }
+  // Bind the exact submitted diff, not just equivalent candidate bytes. Keep
+  // operation data out of the recovery journal and use the reserved payload
+  // for receipt-only commits.
+  const operationDigests: { filePath: string; sha256: string }[] = [];
   const sourcePlan = plannedEntries.map((entry) => {
+    if (workspace && tool === "file_patch") {
+      const request = entry.request as PatchBatchRequest;
+      const diff = request.previewReceipt
+        ? previewReceipts.get(request.previewReceipt)?.normalizedOperations
+            .unifiedDiff
+        : request.unifiedDiff;
+      if (diff)
+        operationDigests.push({
+          filePath: entry.resolvedPath,
+          sha256: sha256(diff),
+        });
+    }
     const entryIndex = entries.indexOf(entry);
-    const snapshot = snapshots.get(entry.resolvedPath);
+    const snapshot = durableSnapshots.get(entry.resolvedPath);
     return {
-      candidateSha256: preparedCandidateSha256(prepared[entryIndex]),
+      candidateSha256:
+        (prepared[entryIndex] as PreparedPatch).candidateSha256 ?? null,
       filePath: entry.resolvedPath,
       sourceContentBase64: null,
-      sourceBlob: durableSnapshots.get(entry.resolvedPath)?.sourceBlob ?? null,
-      sourceGid:
-        process.platform === "win32"
-          ? null
-          : (snapshot?.chattr.chown.gid ?? null),
+      sourceBlob: snapshot?.sourceBlob ?? null,
+      sourceGid: process.platform === "win32" ? null : (snapshot?.gid ?? null),
       sourceMode: snapshot?.mode ?? null,
-      sourceSha256: snapshot ? sha256(snapshot.content) : null,
-      sourceUid:
-        process.platform === "win32"
-          ? null
-          : (snapshot?.chattr.chown.uid ?? null),
+      sourceSha256: snapshot?.sha256 ?? null,
+      sourceUid: process.platform === "win32" ? null : (snapshot?.uid ?? null),
     };
   });
   const operationId = workspace
     ? mutationOperationId({
         files: sourcePlan,
+        ...(operationDigests.length ? { operationDigests } : {}),
         nonce: randomUUID(),
         storageDomainId: workspace.storageDomain.domainId,
         workspaceId: workspace.workspaceId,
       })
     : randomUUID();
+  const finishCommit =
+    plannedEntries.length > 0 ? beginPressurePhase(tool, "commit") : undefined;
   let began = false;
   try {
     signal?.throwIfAborted();
@@ -1440,7 +1631,7 @@ async function executeReservedFileBatch<T, Prepared>(
     if (began) await ignoreFailure(failMutation(operationId, error));
     try {
       await patchSignals.run(undefined, () =>
-        rollbackFileBatch(committed, snapshots, fence),
+        rollbackFileBatch(committed, storage, fence),
       );
       if (began) {
         await recordMutationRollback(operationId);
@@ -1461,7 +1652,18 @@ async function executeReservedFileBatch<T, Prepared>(
         },
       );
     }
-    throw error;
+    throw markFailure(
+      error,
+      tool === "file_patch" ? "patch.commit" : "write.commit",
+    );
+  } finally {
+    finishCommit?.(
+      receiptState.completed
+        ? "committed"
+        : receiptState.safeToRelease
+          ? "rejected"
+          : "unknown",
+    );
   }
 }
 
@@ -1478,11 +1680,11 @@ async function processFileBatch<T, Prepared>(
     filePath: string,
     request: T,
     fence: () => Promise<void>,
+    storage: BatchStorage,
   ) => Promise<Prepared>,
   mutates: (request: T) => boolean,
   requiresSharedCoordination: (request: T) => boolean,
   options: FileLockOptions = {},
-  stage?: BatchStaging<T, Prepared>,
 ): Promise<Record<string, unknown>> {
   options.signal?.throwIfAborted();
   const entries = Object.entries(structuredClone(requests));
@@ -1528,7 +1730,6 @@ async function processFileBatch<T, Prepared>(
             },
             options.signal,
             receiptState,
-            stage,
           ),
       ),
     {
@@ -1555,11 +1756,13 @@ export async function tryPatchWithoutAdmission(
   signal: AbortSignal | undefined,
   fallback?: () => Promise<Record<string, unknown>>,
 ): Promise<Record<string, unknown> | undefined> {
-  const config = await currentConfig();
-  if (config.safety.mutationLock !== false) return undefined;
   const entries = Object.entries(requests);
   if (entries.length !== 1) return undefined;
-  const [inputPath, request] = entries[0]!;
+  const [inputPath, input] = entries[0]!;
+  // Freeze the operation before configuration and fence acquisition can yield.
+  const request = structuredClone(input);
+  const config = await currentConfig();
+  if (config.safety.mutationLock !== false) return undefined;
   const receipt = request.previewReceipt
     ? previewReceipts.get(request.previewReceipt)
     : undefined;
@@ -1599,18 +1802,40 @@ export async function tryPatchWithoutAdmission(
                 [request],
                 receiptState,
                 async () => {
-                  const prepared = await preflightPatchBatch(filePath, request);
-                  const result = await applyPreparedPatch(
+                  const prepared = await preflightPatchBatch(
                     filePath,
                     request,
-                    prepared,
+                  ).catch((error: unknown) => {
+                    throw markFailure(error, "patch.preflight");
+                  });
+                  let replacing = false;
+                  const result = await withPressurePhase(
+                    "file_patch",
+                    "commit",
                     async () => {
-                      signal?.throwIfAborted();
-                      await checkoutFence();
-                      await fileLease.fence();
+                      const applied = await applyPreparedPatch(
+                        filePath,
+                        request,
+                        prepared,
+                        async () => {
+                          signal?.throwIfAborted();
+                          await checkoutFence();
+                          await fileLease.fence();
+                        },
+                        () => {
+                          replacing = true;
+                        },
+                      );
+                      receiptState.completed = true;
+                      return applied;
                     },
-                  );
-                  receiptState.completed = true;
+                    {
+                      result: () => "committed",
+                      error: () => (replacing ? "unknown" : "rejected"),
+                    },
+                  ).catch((error: unknown) => {
+                    throw markFailure(error, "patch.commit");
+                  });
                   return {
                     files: { [resultPathFor(filePath)]: displayResult(result) },
                   };
@@ -1649,7 +1874,6 @@ export async function patchFiles(
             : undefined,
         ),
       options,
-      verifyPatchBatchSnapshots,
     ),
   );
 }
@@ -1673,6 +1897,9 @@ async function writeFileResolved(
     candidate.actual,
     args.chattr,
     beforeReplace,
+    undefined,
+    candidate.identity,
+    candidate.candidateSha256,
   );
   return {
     chattr: committed.chattr,

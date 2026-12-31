@@ -537,46 +537,87 @@ test("file_delete rejects referenced source unless explicitly overridden", async
   expect(await readFile(source, "utf8").catch(() => undefined)).toBeUndefined();
 });
 
-// A directory stream yielding more entries than the inventory limit, without
-// creating 100k files on disk.
-function oversizedDirectory(canonical: string) {
-  async function* entries() {
-    for (let index = 0; index <= 100_000; index += 1)
-      yield {
-        name: `filler-${index}.ts`,
-        parentPath: canonical,
-        isDirectory: () => false,
-        isFile: () => true,
+// Exercise the old directory ceiling without creating 100k files on disk.
+for (const count of [100_000, 100_001]) {
+  test(`file_delete scans ${count} unrelated entries without losing late importers`, async () => {
+    const folder = await temporaryRoot();
+    const target = path.join(folder, "source.ts");
+    const content = "export const source = 1;\n";
+    await writeFile(target, content);
+    const canonical = await realpath(folder);
+    const open = fsPromises.opendir;
+    let visited = 0;
+    let locked = false;
+    const opendir = spyOn(fsPromises, "opendir").mockImplementation((async (
+      directory: string,
+    ) => {
+      if (String(directory) !== canonical) return open(directory);
+      return {
+        async *[Symbol.asyncIterator]() {
+          for (let index = 0; index < count; index++) {
+            if (!locked) visited++;
+            yield {
+              name: `filler-${index}.txt`,
+              parentPath: canonical,
+              isDirectory: () => false,
+              isFile: () => true,
+            };
+          }
+          yield* await open(directory);
+        },
       };
-  }
-  return { [Symbol.asyncIterator]: () => entries() };
+    }) as typeof fsPromises.opendir);
+    const restore = await mutateBeforeFirstLock(async () => {
+      locked = true;
+      await writeFile(path.join(folder, "late.ts"), 'import "./source";\n');
+    });
+    try {
+      await expect(
+        deleteFilesSafely({ [target]: { expectedSha256: sha256(content) } }),
+      ).rejects.toMatchObject({
+        code: "reference_verification_failed",
+        retryable: false,
+        message: expect.stringContaining("late.ts"),
+        details: { stage: "recheck" },
+      });
+      expect(visited).toBe(count);
+      expect(await readFile(target, "utf8")).toBe(content);
+    } finally {
+      restore();
+      opendir.mockRestore();
+    }
+  });
 }
 
-test("file_delete fails closed when the scan exceeds the inventory limit", async () => {
+test("a late source open failure stops deletion before mutation", async () => {
   const folder = await temporaryRoot();
-  const source = path.join(folder, "source.ts");
-  const sourceContent = "export const source = 1;\n";
-  await writeFile(source, sourceContent);
-  const canonical = await realpath(folder);
-  const originalOpendir = fsPromises.opendir;
-  const opendir = spyOn(fsPromises, "opendir").mockImplementation((async (
-    directory: string,
-  ) => {
-    if (String(directory) !== canonical) return originalOpendir(directory);
-    return oversizedDirectory(canonical);
-  }) as typeof fsPromises.opendir);
+  const target = path.join(folder, "source.ts");
+  const content = "export const source = 1;\n";
+  await writeFile(target, content);
+  const restore = await mutateBeforeFirstLock(() =>
+    writeFile(path.join(folder, "late.ts"), 'import "./source";\n'),
+  );
+  const open = fs.createReadStream;
+  const failure = Object.assign(new Error("open failed"), { code: "EACCES" });
+  const create = spyOn(fs, "createReadStream").mockImplementation(
+    (file, options) => {
+      if (path.basename(String(file)) === "late.ts") throw failure;
+      return open(file, options);
+    },
+  );
   try {
     await expect(
-      deleteFilesSafely({
-        [source]: { expectedSha256: sha256(sourceContent) },
-      }),
+      deleteFilesSafely({ [target]: { expectedSha256: sha256(content) } }),
     ).rejects.toMatchObject({
       code: "reference_verification_failed",
-      retryable: false,
+      retryable: true,
+      details: { stage: "recheck" },
+      cause: failure,
     });
-    expect(await readFile(source, "utf8")).toBe(sourceContent);
+    expect(await readFile(target, "utf8")).toBe(content);
   } finally {
-    opendir.mockRestore();
+    create.mockRestore();
+    restore();
   }
 });
 
@@ -760,38 +801,29 @@ test("file_delete fails closed when the fresh recheck walk cannot read a directo
   }
 });
 
-test("file_delete fails closed when the fresh recheck walk exceeds the inventory limit", async () => {
+test("file_delete resolves moved imports from their new directory during recheck", async () => {
   const folder = await temporaryRoot();
-  const source = path.join(folder, "source.ts");
-  const sourceContent = "export const source = 1;\n";
-  await writeFile(source, sourceContent);
-  await writeFile(path.join(folder, "importer.ts"), "export const seen = 1;\n");
-  const canonical = await realpath(folder);
-  let armed = false;
-  const originalOpendir = fsPromises.opendir;
-  const opendir = spyOn(fsPromises, "opendir").mockImplementation((async (
-    directory: string,
-  ) => {
-    if (armed && String(directory) === canonical)
-      return oversizedDirectory(canonical);
-    return originalOpendir(directory);
-  }) as typeof fsPromises.opendir);
-  const restore = await mutateBeforeFirstLock(async () => {
-    armed = true;
-  });
+  const target = path.join(folder, "source.ts");
+  const content = "export const source = 1;\n";
+  await writeFile(target, content);
+  await mkdir(path.join(folder, "nested"));
+  const importer = path.join(folder, "nested", "moved.ts");
+  await writeFile(importer, 'import "./source";\n');
+  const restore = await mutateBeforeFirstLock(() =>
+    fsPromises.rename(importer, path.join(folder, "moved.ts")),
+  );
   try {
     await expect(
-      deleteFilesSafely({
-        [source]: { expectedSha256: sha256(sourceContent) },
-      }),
+      deleteFilesSafely({ [target]: { expectedSha256: sha256(content) } }),
     ).rejects.toMatchObject({
       code: "reference_verification_failed",
       retryable: false,
+      message: expect.stringContaining("moved.ts"),
+      details: { stage: "recheck" },
     });
-    expect(await readFile(source, "utf8")).toBe(sourceContent);
+    expect(await readFile(target, "utf8")).toBe(content);
   } finally {
     restore();
-    opendir.mockRestore();
   }
 });
 

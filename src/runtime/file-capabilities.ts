@@ -1,9 +1,14 @@
 import { createReadStream } from "node:fs";
-import { lstat, readFile } from "node:fs/promises";
+import { lstat } from "node:fs/promises";
 import path from "node:path";
 
 import { currentConfig, type ResolvedConfig } from "../config";
 import {
+  supportsUnifiedDiff,
+  type PatchStrategyName,
+} from "../config/patch-strategies";
+import {
+  countSyntaxErrors,
   defaultLanguageRegistry,
   ParserError,
   type ParserLanguageId,
@@ -12,10 +17,11 @@ import {
 } from "../intelligence/parser/index.ts";
 import { detectAstLanguage } from "../patch/languages";
 import { parseStructuredDocument } from "./document-inspection";
+import { FILE_HASH_CHUNK_BYTES } from "./hash";
 import { resolveWritablePath } from "./paths";
 
 export type FileReadMode = "auto" | "ast" | "text";
-export type PatchStrategyName = "ast" | "aider_block";
+export type { PatchStrategyName } from "../config/patch-strategies";
 export type AiderMatcher =
   | "exact"
   | "whitespace"
@@ -77,40 +83,87 @@ function intersection<T extends string>(left: T[], right: T[]): T[] {
   return left.filter((value) => permitted.has(value));
 }
 
-async function binaryFile(
+/** Retain only a parser-sized snapshot or the binary probe. Full readers
+ * additionally consume every byte for their own range and digest. */
+export async function readWorkingSnapshot(
   filePath: string,
-  size: number,
+  retain: number,
   signal?: AbortSignal,
-): Promise<boolean> {
+  consume?: (chunk: Buffer) => void,
+) {
   signal?.throwIfAborted();
-  if (size === 0) return false;
-  const stream = createReadStream(filePath, {
-    end: Math.min(size, 8192) - 1,
-    signal,
-  });
-  try {
-    for await (const chunk of stream)
-      if (Buffer.from(chunk).includes(0)) return true;
-    return false;
-  } finally {
-    stream.destroy();
+  const before = await lstat(filePath, { bigint: true });
+  signal?.throwIfAborted();
+  if (!before.isFile()) throw new Error(`Not a regular file: ${filePath}`);
+  const size = Number(before.size);
+  const bytes = Buffer.allocUnsafe(
+    size <= retain ? size : Math.min(retain, 8192),
+  );
+  const expected = consume ? size : bytes.length;
+  let offset = 0;
+  if (expected > 0) {
+    const stream = createReadStream(filePath, {
+      end: expected - 1,
+      highWaterMark: FILE_HASH_CHUNK_BYTES,
+      signal,
+    });
+    try {
+      for await (const chunk of stream) {
+        signal?.throwIfAborted();
+        if (offset < bytes.length) chunk.copy(bytes, offset);
+        consume?.(chunk);
+        offset += chunk.length;
+      }
+    } finally {
+      stream.destroy();
+    }
   }
+  const after = await lstat(filePath, { bigint: true });
+  signal?.throwIfAborted();
+  if (
+    before.dev !== after.dev ||
+    before.ino !== after.ino ||
+    before.mtimeNs !== after.mtimeNs ||
+    before.ctimeNs !== after.ctimeNs ||
+    before.size !== after.size ||
+    offset !== expected
+  )
+    throw Object.assign(
+      new Error("File changed during read; retry the request"),
+      {
+        code: "file_changed",
+        retryable: true,
+        suggestedNextCall: consume ? "file_read" : "file_capabilities",
+      },
+    );
+  return { bytes, size, binary: bytes.subarray(0, 8192).includes(0) };
+}
+
+export function capabilitySourceLimit(
+  filePath: string,
+  language?: string,
+  historical = false,
+) {
+  if (documentExtensions.has(path.extname(filePath).toLowerCase()))
+    return 1024 * 1024;
+  return !historical && (language ?? detectAstLanguage(filePath))
+    ? 2 * 1024 * 1024
+    : 8192;
 }
 
 async function parseState(
   filePath: string,
   language: string | undefined,
+  source: string,
   signal?: AbortSignal,
   parse?: ParserWorkerPool["parse"],
+  diagnosticsOnly = false,
 ) {
   signal?.throwIfAborted();
   const extension = path.extname(filePath).toLowerCase();
   if (documentExtensions.has(extension)) {
     try {
-      parseStructuredDocument(
-        filePath,
-        await readFile(filePath, { encoding: "utf8", signal }),
-      );
+      parseStructuredDocument(filePath, source);
       return { errorCount: 0, status: "parseable" as const };
     } catch {
       signal?.throwIfAborted();
@@ -122,8 +175,16 @@ async function parseState(
   try {
     const request = {
       languageId: language as ParserLanguageId,
-      source: await readFile(filePath, { encoding: "utf8", signal }),
+      source,
     };
+    if (diagnosticsOnly) {
+      const errorCount = countSyntaxErrors(request);
+      return {
+        errorCount,
+        status:
+          errorCount === 0 ? ("parseable" as const) : ("invalid" as const),
+      };
+    }
     const facts = parse
       ? await parse(request, { signal })
       : parseSource(request);
@@ -132,6 +193,7 @@ async function parseState(
     ).length;
     return {
       errorCount,
+      facts,
       status: errorCount === 0 ? ("parseable" as const) : ("invalid" as const),
     };
   } catch (error) {
@@ -145,19 +207,6 @@ async function parseState(
       throw error;
     return { errorCount: undefined, status: "unsupported" as const };
   }
-}
-
-async function capabilityParseState(
-  isBinary: boolean,
-  filePath: string,
-  language: string | undefined,
-  signal?: AbortSignal,
-  parse?: ParserWorkerPool["parse"],
-) {
-  signal?.throwIfAborted();
-  if (isBinary)
-    return { errorCount: undefined, status: "unsupported" as const };
-  return parseState(filePath, language, signal, parse);
 }
 
 function supportsAstRead(
@@ -195,6 +244,7 @@ function intrinsicMethods(
   if (!isBinary) read.push("text");
   if (astPatch) patch.push("ast");
   if (!isBinary) patch.push("aider_block");
+  if (!isBinary && supportsUnifiedDiff()) patch.push("unified_diff");
   return { astRead, patch, read };
 }
 
@@ -216,26 +266,92 @@ export async function inspectFileCapabilities(
   parse?: ParserWorkerPool["parse"],
 ): Promise<FileCapabilities> {
   signal?.throwIfAborted();
-  const metadata = await lstat(filePath);
-  signal?.throwIfAborted();
-  if (!metadata.isFile()) throw new Error(`Not a regular file: ${filePath}`);
+  const snapshot = await readWorkingSnapshot(
+    filePath,
+    capabilitySourceLimit(filePath, languageOverride),
+    signal,
+  );
+  const inspection = await inspectCapabilitySnapshot(
+    filePath,
+    languageOverride,
+    snapshot,
+    signal,
+    parse,
+  );
+  return inspection.capabilities;
+}
+
+export async function inspectCapabilitySnapshot(
+  filePath: string,
+  languageOverride: string | undefined,
+  snapshot: { binary: boolean; size: number; bytes: Buffer },
+  signal?: AbortSignal,
+  parse?: ParserWorkerPool["parse"],
+) {
+  const complete =
+    snapshot.bytes.length === snapshot.size &&
+    snapshot.size <= capabilitySourceLimit(filePath, languageOverride);
+  return inspectContent(
+    filePath,
+    languageOverride,
+    {
+      binary: snapshot.binary,
+      size: snapshot.size,
+      source:
+        complete && !snapshot.binary
+          ? snapshot.bytes.toString("utf8")
+          : undefined,
+    },
+    signal,
+    parse,
+  );
+}
+
+// Patch and write preflight already own a hash-verified, lossless UTF-8
+// snapshot under the mutation input limit. Do not reopen the live path or
+// use the smaller inspection limits to weaken structural overwrite guards.
+export async function inspectPatchCapabilities(
+  filePath: string,
+  source: string,
+) {
+  const nul = source.slice(0, 8192).indexOf("\0");
+  const inspection = await inspectContent(filePath, undefined, {
+    binary: nul >= 0 && Buffer.byteLength(source.slice(0, nul)) < 8192,
+    size: Buffer.byteLength(source),
+    source,
+    diagnosticsOnly: true,
+  });
+  return inspection.capabilities;
+}
+
+async function inspectContent(
+  filePath: string,
+  languageOverride: string | undefined,
+  snapshot: {
+    binary: boolean;
+    size: number;
+    source?: string;
+    diagnosticsOnly?: boolean;
+  },
+  signal?: AbortSignal,
+  parse?: ParserWorkerPool["parse"],
+) {
   const config = await currentConfig();
   const configured = configuredMethods(config);
   const language = languageOverride ?? detectAstLanguage(filePath);
   const extension = path.extname(filePath).toLowerCase();
-  const isBinary = await binaryFile(filePath, metadata.size, signal);
-  const state = await capabilityParseState(
-    isBinary ||
-      Boolean(
-        parse &&
-        metadata.size >
-          (documentExtensions.has(extension) ? 1024 * 1024 : 2 * 1024 * 1024),
-      ),
-    filePath,
-    language,
-    signal,
-    parse,
-  );
+  const isBinary = snapshot.binary;
+  const state =
+    isBinary || snapshot.source === undefined
+      ? { status: "unsupported" as const, errorCount: undefined }
+      : await parseState(
+          filePath,
+          language,
+          snapshot.source,
+          signal,
+          parse,
+          snapshot.diagnosticsOnly,
+        );
   signal?.throwIfAborted();
   const isDocument = documentExtensions.has(extension);
   const intrinsic = intrinsicMethods(
@@ -248,7 +364,7 @@ export async function inspectFileCapabilities(
   const patch = sourceParserPackOmitted(filePath, language)
     ? []
     : intrinsic.patch;
-  return {
+  const capabilities: FileCapabilities = {
     effective: {
       aiderMatchers: configured.aiderMatchers,
       patch: intersection(patch, configured.patch),
@@ -265,8 +381,9 @@ export async function inspectFileCapabilities(
     language,
     parseErrorCount: state.errorCount,
     parseStatus: state.status,
-    size: metadata.size,
+    size: snapshot.size,
   };
+  return { capabilities, facts: "facts" in state ? state.facts : undefined };
 }
 
 export async function inspectFileCapabilitiesSafely(filePaths: string[]) {
@@ -300,12 +417,10 @@ export async function validateStructuredCandidate(
   if (capabilities.parseErrorCount === undefined) return;
   let candidateErrors: number;
   try {
-    candidateErrors = parseSource({
+    candidateErrors = countSyntaxErrors({
       languageId: capabilities.language as ParserLanguageId,
       source: candidate,
-    }).diagnostics.filter(
-      (diagnostic) => diagnostic.severity === "error",
-    ).length;
+    });
   } catch {
     candidateErrors = Number.POSITIVE_INFINITY;
   }

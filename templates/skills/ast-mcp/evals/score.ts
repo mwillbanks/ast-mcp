@@ -11,7 +11,9 @@ import { extractExecInvocations as extractExecInvocationsHelper } from "./source
 
 type EvalCase = SemanticEvalCase;
 
+import { expectedFailure, isMutation, parseValue } from "./batch-contract";
 type RecordPayload = {
+  arguments?: unknown;
   call_id?: string;
   content?: unknown;
   cwd?: string;
@@ -92,11 +94,17 @@ function outputText(output: unknown) {
 }
 
 function outputFailed(payload: RecordPayload) {
+  const output = parseValue(outputText(payload.output));
   if (payload.isError) return true;
-  const output = payload.output;
   if (!output || typeof output !== "object") return false;
+  if ("isError" in output && output.isError === true) return true;
+  const result =
+    "structuredContent" in output ? output.structuredContent : output;
   return (
-    "isError" in output && (output as { isError?: unknown }).isError === true
+    !!result &&
+    typeof result === "object" &&
+    "ok" in result &&
+    result.ok === false
   );
 }
 
@@ -119,8 +127,10 @@ class TranscriptCollector {
   readonly errors: string[] = [];
   readonly knownCallIds = new Set<string>();
   readonly outputs = new Map<string, RecordPayload>();
+  readonly reports = new Map<number, string>();
   readonly roots = new Set<string>();
   private activeEvalIds: number[] = [];
+  private reportIds: number[] = [];
   private invocationIndex = 0;
 
   processLine(line: string, index: number) {
@@ -149,35 +159,104 @@ class TranscriptCollector {
   }
 
   recordMessage(payload: RecordPayload) {
+    if (payload.role === "assistant") {
+      for (const id of this.reportIds)
+        this.reports.set(
+          id,
+          [this.reports.get(id), messageText(payload.content)]
+            .filter(Boolean)
+            .join("\n"),
+        );
+      return;
+    }
     if (payload.role !== "user") return;
     this.activeEvalIds = markerIds(messageText(payload.content));
+    this.reportIds = this.activeEvalIds;
     this.validateIsolated(this.activeEvalIds, "user evaluation prompt");
+    for (const id of this.activeEvalIds) {
+      if (
+        this.reports.has(id) &&
+        ((id >= 74 && id <= 93) || (id >= 241 && id <= 250))
+      )
+        this.errors.push("repeated evaluation marker: " + id);
+      else this.reports.set(id, "");
+    }
   }
 
   recordCall(payload: RecordPayload) {
     if (typeof payload.call_id !== "string" || typeof payload.name !== "string")
       return;
+    if (this.outputs.has(payload.call_id))
+      this.errors.push("output precedes call ID: " + payload.call_id);
     this.knownCallIds.add(payload.call_id);
     if (this.calls.has(payload.call_id)) {
       this.errors.push("duplicate call ID: " + payload.call_id);
       return;
     }
-    const source = inputText(payload.input);
-    const rawInvocations = invocationsFor(payload.name, source);
-    if (rawInvocations.length === 0) return;
+    const source = inputText(payload.input ?? payload.arguments);
+    const rawInvocations: Omit<Invocation, "index">[] = invocationsFor(
+      payload.name,
+      source,
+    );
+    if (!rawInvocations.length) {
+      if (!this.activeEvalIds.length) return;
+      rawInvocations.push({ tool: payload.name, input: source });
+    }
     const invocations = rawInvocations.map((invocation) => ({
       ...invocation,
       index: this.invocationIndex++,
     }));
     const evalIds = markerIds(source, this.activeEvalIds);
+    this.reportIds = evalIds;
     this.validateIsolated(evalIds, "call " + payload.call_id);
+    const selected = evalIds[0];
+    if (
+      evalIds.length === 1 &&
+      selected !== undefined &&
+      ((selected >= 74 && selected <= 93) ||
+        (selected >= 241 && selected <= 250)) &&
+      invocations.some(
+        (call) =>
+          isMutation(call) ||
+          call.tool === "file_patch" ||
+          (selected === 241 && call.tool === "file_read"),
+      )
+    ) {
+      for (const prior of this.calls.values()) {
+        if (
+          prior.evalIds[0] === evalIds[0] &&
+          !this.outputs.has(prior.id) &&
+          prior.tools.some((tool) =>
+            [
+              "file_hash",
+              "file_capabilities",
+              "file_read",
+              "file_patch",
+              "workspace_open",
+              "run",
+            ].includes(tool),
+          )
+        ) {
+          for (const invocation of invocations) invocation.concurrent = true;
+          this.errors.push(
+            "call " +
+              payload.call_id +
+              " precedes prerequisite output " +
+              prior.id,
+          );
+          break;
+        }
+      }
+    }
     this.calls.set(payload.call_id, {
       evalIds,
       id: payload.call_id,
       invocations,
       source,
       tools: invocations.map((invocation) => invocation.tool),
-      verifiable: payload.name.startsWith(directToolPrefix),
+      verifiable:
+        payload.name.startsWith(directToolPrefix) ||
+        payload.name === "transport",
     });
   }
 
@@ -203,6 +282,8 @@ type ResponseRecordHandler = (
 ) => void;
 
 const responseRecordHandlers: Record<string, ResponseRecordHandler> = {
+  function_call: (collector, payload) => collector.recordCall(payload),
+  function_call_output: (collector, payload) => collector.recordOutput(payload),
   custom_tool_call: (collector, payload) => collector.recordCall(payload),
   custom_tool_call_output: (collector, payload) =>
     collector.recordOutput(payload),
@@ -235,24 +316,12 @@ async function collectTranscript(sessionPath: string) {
   return collector;
 }
 
-function acceptedRenameFailure(
-  call: TranscriptCall,
-  evaluationId?: number,
-  assertions: string[] = [],
-) {
-  if (!call.output || !outputFailed(call.output)) return false;
-  if (!(evaluationId === 92 || call.evalIds.includes(92))) return false;
-  if (
-    !assertions.some((assertion) =>
-      /does not overwrite|existing destination/i.test(assertion),
-    ) &&
-    evaluationId !== undefined
-  )
-    return false;
-  if (!call.invocations.some((invocation) => invocation.tool === "file_rename"))
-    return false;
-  return /destination.*exist|already exists/i.test(
-    outputText(call.output.output),
+function acceptedFailure(call: TranscriptCall) {
+  return (
+    !!call.output &&
+    call.evalIds.length === 1 &&
+    call.tools.length === 1 &&
+    expectedFailure(call.evalIds[0]!, call.tools[0]!, call.output.output)
   );
 }
 
@@ -261,7 +330,7 @@ function validateCallOutput(
   output: RecordPayload,
   errors: string[],
 ) {
-  if (outputFailed(output) && !acceptedRenameFailure({ ...call, output }))
+  if (outputFailed(output) && !acceptedFailure({ ...call, output }))
     errors.push("failed call ID: " + call.id);
   const text = outputText(output.output);
   if (call.tools.length > 0 && text.length === 0)
@@ -297,14 +366,19 @@ function bindOutputs(
 }
 
 interface GroupedEvaluations {
+  reports: Map<number, string>;
   evaluations: Map<number, TranscriptCall[]>;
   unscoredBatches: number;
 }
 
 function groupEvaluations(
   calls: Map<string, TranscriptCall>,
+  reports: Map<number, string>,
 ): GroupedEvaluations {
   const evaluations = new Map<number, TranscriptCall[]>();
+  for (const id of reports.keys())
+    if ((id >= 74 && id <= 93) || (id >= 241 && id <= 250))
+      evaluations.set(id, []);
   let unscoredBatches = 0;
   for (const call of calls.values()) {
     if (call.evalIds.length === 0) {
@@ -317,13 +391,13 @@ function groupEvaluations(
     evaluationCalls.push(call);
     evaluations.set(evalId, evaluationCalls);
   }
-  return { evaluations, unscoredBatches };
+  return { reports, evaluations, unscoredBatches };
 }
 
-function callExecutionFailed(call: TranscriptCall, evaluation: EvalCase) {
+function callExecutionFailed(call: TranscriptCall) {
   if (!call.output) return true;
   if (!outputFailed(call.output)) return false;
-  return !acceptedRenameFailure(call, evaluation.id, evaluation.assertions);
+  return !acceptedFailure(call);
 }
 
 function evaluationText(calls: TranscriptCall[]) {
@@ -334,7 +408,20 @@ function evaluationText(calls: TranscriptCall[]) {
 
 function evaluationInvocations(calls: TranscriptCall[]) {
   return calls
-    .flatMap((call) => call.invocations)
+    .flatMap((call) =>
+      call.invocations.map((invocation) => ({
+        ...invocation,
+        output:
+          call.tools[0] === "transport" &&
+          Array.isArray(call.output?.output) &&
+          call.output.output.every(
+            (item) => item && typeof item === "object" && "jsonrpc" in item,
+          )
+            ? call.output.output
+            : parseValue(outputText(call.output?.output)),
+        failed: call.output ? outputFailed(call.output) : true,
+      })),
+    )
     .sort((left, right) => left.index - right.index);
 }
 
@@ -345,6 +432,7 @@ interface EvaluationResult {
 
 function evaluateCase(
   evalId: number,
+  report: string,
   calls: TranscriptCall[],
   evaluation: EvalCase | undefined,
   roots: string[],
@@ -363,15 +451,15 @@ function evaluateCase(
     );
     return 0;
   }
-  const executionFailed = calls.some((call) =>
-    callExecutionFailed(call, evaluation),
-  );
+  const executionFailed = calls.some((call) => callExecutionFailed(call));
   if (executionFailed)
     errors.push("eval " + evalId + " has no successful execution output");
   const semanticErrors = verifyEvaluation(
     evaluation,
     evaluationInvocations(calls),
-    evaluationText(calls),
+    (evalId >= 74 && evalId <= 93) || (evalId >= 241 && evalId <= 250)
+      ? report
+      : evaluationText(calls),
     roots,
     fileOperationPolicy,
   );
@@ -395,6 +483,7 @@ function evaluateGroups(
     evaluatedCases += 1;
     verifiedAssertions += evaluateCase(
       evalId,
+      grouped.reports.get(evalId) ?? "",
       calls,
       cases.get(evalId),
       roots,
@@ -481,7 +570,7 @@ export async function scoreTranscript(
   const cases = new Map(
     (await loadCases()).map((evaluation) => [evaluation.id, evaluation]),
   );
-  const grouped = groupEvaluations(collector.calls);
+  const grouped = groupEvaluations(collector.calls, collector.reports);
   const result = evaluateGroups(
     grouped,
     cases,
@@ -496,13 +585,10 @@ export async function scoreTranscript(
     grouped.evaluations,
     collector.errors,
   );
-  const mutationCalls =
-    (toolCalls.file_patch ?? 0) +
-    (toolCalls.file_write ?? 0) +
-    (toolCalls.file_rename ?? 0);
   const invocations = [...collector.calls.values()].flatMap(
     (call) => call.invocations,
   );
+  const mutationCalls = invocations.filter(isMutation).length;
   const batched = invocations.filter(
     (invocation) => invocationTargetCount(invocation) > 1,
   ).length;

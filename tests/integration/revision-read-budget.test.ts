@@ -15,6 +15,7 @@ import {
   readGitRevisionFile,
   resolveRevision,
 } from "../../src/intelligence/workspace";
+import { sha256 } from "../../src/runtime/hash";
 import { removeTempDirectory } from "../support/temp-directory";
 import { spawnHttpMcpProcess } from "./support/live-process";
 
@@ -29,6 +30,10 @@ async function fixture() {
   try {
     await writeFile(path.join(root, "large.ts"), " ".repeat(limit + 1));
     await writeFile(path.join(root, "small.ts"), small);
+    await writeFile(
+      path.join(root, "oversized.json"),
+      '{"n":1}' + " ".repeat(limit / 2),
+    );
     await writeFile(
       path.join(root, "ast-mcp.toml"),
       "version = 2\n[telemetry]\nenabled = false\n",
@@ -263,6 +268,40 @@ for (const transportKind of ["stdio", "http"] as const) {
             data: { workspace: { workspaceId: string } };
           }
         ).data.workspace.workspaceId;
+        const slice = await client.callTool({
+          name: "file_read",
+          arguments: {
+            workspaceId,
+            files: [{ filePath: "large.ts", mode: "text", maxBytes: 4 }],
+          },
+        });
+        expect(slice.structuredContent).toMatchObject({
+          data: {
+            files: [
+              {
+                status: "fulfilled",
+                value: {
+                  content: "    ",
+                  size: limit + 1,
+                  truncated: true,
+                  sha256: sha256(" ".repeat(limit + 1)),
+                },
+              },
+            ],
+          },
+        });
+        const oversizedDocument = await client.callTool({
+          name: "document_query",
+          arguments: {
+            workspaceId,
+            filePath: "oversized.json",
+            selectors: ["/n"],
+          },
+        });
+        expect(oversizedDocument.structuredContent).toMatchObject({
+          ok: false,
+          error: { code: "document_too_large" },
+        });
         const oversized = await client.callTool({
           name: "map",
           arguments: { workspaceId, paths: ["large.ts"], timeout_ms: 2_000 },

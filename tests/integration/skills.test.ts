@@ -68,7 +68,11 @@ test("real HTTP serves modern Skills and retains explicit workspace handles", as
     path.join(fixture, "entry.ts"),
     "export function publish(value: string) { return value; }\n",
   );
-  await writeFile(path.join(fixture, "modern.txt"), "original\n");
+  await writeFile(path.join(fixture, "modern.txt"), "prefix\na\nb\n");
+  await writeFile(
+    path.join(fixture, "ast-mcp.toml"),
+    'version = 2\n[files.patch]\nstrategies = ["unified_diff"]\n[[paths]]\nid = "workspace"\npath = "."\npolicies = { read = "allow", write = "allow" }\n',
+  );
   for (const args of [
     ["init", "-q"],
     ["add", "."],

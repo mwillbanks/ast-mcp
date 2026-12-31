@@ -87,10 +87,20 @@ test("doctor keeps registry failures reportable and renders every supported outp
     if (format === "json") {
       const report = JSON.parse(output);
       expect(report.host.requestedTarget).toBe("claude");
+      expect(report.debug).toMatchObject({
+        enabled: false,
+        dropped: 0,
+        files: [],
+      });
       expect(report.host.installedPackages.connectedServerVersion).toBe(
         "unknown",
       );
       expect(report.versionCheck.status).toBe("unavailable");
+      expect(report.server).toMatchObject({
+        buildVersion: report.server.version,
+        bunRevision: Bun.revision,
+      });
+      expect(report).not.toHaveProperty("pressure");
     }
   }
   expect(requests).toBe(4);

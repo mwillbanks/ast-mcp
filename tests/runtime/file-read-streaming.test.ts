@@ -35,14 +35,13 @@ test("text reads hash the complete file and collect Unicode CRLF lines in one st
   const content = "α\r\nβ🙂\r\n終";
   const filePath = await fixture(content);
   const original = fs.createReadStream;
-  let fullStreams = 0;
+  const ranges: Array<[number, number | undefined]> = [];
   const streams = spyOn(fs, "createReadStream").mockImplementation(
     (input, options) => {
-      if (
-        input === filePath &&
-        !(typeof options === "object" && options.end !== undefined)
-      )
-        fullStreams += 1;
+      if (input === filePath) {
+        const range = typeof options === "object" ? options : undefined;
+        ranges.push([range?.start ?? 0, range?.end]);
+      }
       return original(input, options);
     },
   );
@@ -60,7 +59,7 @@ test("text reads hash the complete file and collect Unicode CRLF lines in one st
       size: Buffer.byteLength(content),
       truncated: false,
     });
-    expect(fullStreams).toBe(1);
+    expect(ranges).toEqual([[0, Buffer.byteLength(content) - 1]]);
   } finally {
     streams.mockRestore();
   }
@@ -98,6 +97,45 @@ test("selected Unicode remains intact across hashing chunks", async () => {
     lines: { requested: [1, 2], returned: [1, 2] },
     sha256: digest(content),
     truncated: false,
+  });
+});
+
+test.each([1024 * 1024 + 5, 2 * 1024 * 1024, 2 * 1024 * 1024 + 1])(
+  "regex matching bounds complete logical lines independently of maxBytes: %i",
+  async (bytes) => {
+    const oversized = bytes > 2 * 1024 * 1024;
+    const content = "ok\n" + "x".repeat(bytes) + "\r\nok\ntail";
+    const filePath = await fixture(content);
+    const result = await readFileSafely({
+      filePath,
+      mode: "text",
+      maxBytes: 160,
+      match: { pattern: "^ok$", regex: true },
+    });
+    expect(result).toMatchObject({
+      content: oversized ? "ok\n" : "ok\nok\n",
+      lines: { requested: [0, 4], returned: oversized ? [0] : [0, 2] },
+      sha256: digest(content),
+      truncated: oversized,
+      hasMore: oversized,
+    });
+  },
+);
+
+test("regex matching counts UTF-8 bytes on an unterminated line", async () => {
+  const content = "🙂".repeat(512 * 1024) + "x";
+  const result = await readFileSafely({
+    filePath: await fixture(content),
+    mode: "text",
+    maxBytes: 96,
+    match: { pattern: "^ok$", regex: true },
+  });
+  expect(result).toMatchObject({
+    matches: [],
+    lines: { requested: [0, 1] },
+    sha256: digest(content),
+    truncated: true,
+    hasMore: true,
   });
 });
 

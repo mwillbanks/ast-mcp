@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import { createHash } from "node:crypto";
 import {
   mkdir,
@@ -12,8 +12,12 @@ import {
 import os from "node:os";
 import path from "node:path";
 
+import { DiffMatchPatch } from "diff-match-patch-ts";
+
 import { withConfig } from "../../src/config";
 import { lineHunks, patchFiles } from "../../src/patch/engine";
+import { hermeticConfig } from "../support/hermetic-config";
+import { createMockTime } from "../support/mock-time";
 
 function sha256(value: string) {
   return createHash("sha256").update(value).digest("hex");
@@ -129,6 +133,16 @@ test("file_patch preview commits the previewed candidate unchanged", async () =>
       expect(result.sha256).toBe(sha256("hi world\n"));
       expect(await readFile(notes, "utf8")).toBe(notesContent);
       expect(await formatStages(folder)).toEqual([]);
+      await expect(
+        patchFiles({
+          [notes]: {
+            preview: true,
+            expectedSha256: sha256(notesContent),
+            previewReceipt: String(result.previewReceipt),
+          },
+        }),
+      ).rejects.toMatchObject({ code: "patch_strategy_arguments" });
+      expect(await readFile(notes, "utf8")).toBe(notesContent);
       await expect(
         patchFiles({
           [notes]: {
@@ -391,6 +405,68 @@ test("file_patch counts end-of-file and line-ending changes as real lines", asyn
     delete process.env.AST_MCP_ALLOW_EXTERNAL_ROOTS;
     await rm(folder, { force: true, recursive: true });
   }
+});
+
+test("failed preview rendering retains no receipt or expiry timer", async () => {
+  const folder = await realpath(
+    await mkdtemp(path.join(os.tmpdir(), "ast-mcp-preview-failure-")),
+  );
+  const target = path.join(folder, "value.txt");
+  const original = "first\nkeep\nlast\n";
+  await mkdir(path.join(folder, ".git"));
+  await writeFile(
+    path.join(folder, "ast-mcp.toml"),
+    'version = 2\n[[paths]]\nid = "workspace"\npath = "."\npolicies = { read = "allow", write = "allow" }\n',
+  );
+  await writeFile(target, original);
+  const time = createMockTime();
+  const before = time.pending();
+  const render = spyOn(
+    DiffMatchPatch.prototype,
+    "diff_main",
+  ).mockImplementationOnce(() => {
+    throw new Error("diff rendering failed");
+  });
+  try {
+    await expect(
+      withConfig(hermeticConfig(folder), () =>
+        patchFiles({
+          [target]: {
+            aiderBlocks: [
+              { search: "first", replace: "one" },
+              { search: "last", replace: "two" },
+            ],
+            patchStrategy: "aider_block",
+            expectedSha256: sha256(original),
+            preview: true,
+            diff: true,
+          },
+        }),
+      ),
+    ).rejects.toThrow("diff rendering failed");
+    expect(time.pending()).toBe(before);
+  } finally {
+    render.mockRestore();
+    await rm(folder, { recursive: true, force: true });
+  }
+});
+
+test("lineHunks skips equal repeated spans without losing CRLF or EOF", () => {
+  expect(
+    lineHunks(
+      "repeat\nrepeat\na\r\nkeep\nlast",
+      "repeat\nrepeat\na\nkeep\nlast\n",
+    ),
+  ).toEqual({
+    approximate: false,
+    hunks: [
+      { beforeStart: 2, afterStart: 2, removed: ["a\r\n"], added: ["a\n"] },
+      { beforeStart: 4, afterStart: 4, removed: ["last"], added: ["last\n"] },
+    ],
+  });
+  expect(lineHunks("x\nx\n", "x\n")).toMatchObject({
+    hunks: [{ beforeStart: 1, removed: ["x\n"], added: [] }],
+  });
 });
 
 test("lineHunks is exact within its budget and approximate past it", () => {

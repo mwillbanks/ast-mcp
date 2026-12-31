@@ -15,7 +15,7 @@ import {
   MAX_OMITTED_PATHS,
   resolveScanCandidates,
   type ScanCoverage,
-  sourceFor,
+  streamSource,
   throwIfAborted,
   withScopeMetadata,
 } from "./code-intelligence";
@@ -159,6 +159,52 @@ type TextSearchItem = {
   text: string;
 };
 
+async function visitSourceLines(
+  filePath: string,
+  workspace: ReturnType<typeof currentWorkspace>,
+  signal: AbortSignal,
+  visit: (text: string, line: number) => boolean,
+) {
+  let first = true;
+  let remainingProbe = 8192;
+  let binary = false;
+  let pending = "";
+  let line = 0;
+  let active = true;
+  await streamSource(filePath, workspace, signal, async (part, sinkSignal) => {
+    if (first && part.startsWith("\uFEFF")) part = part.slice(1);
+    first = false;
+    if (remainingProbe > 0) {
+      binary ||= part.slice(0, remainingProbe).includes("\0");
+      remainingProbe -= part.length;
+    }
+    if (binary || !active) return !binary && remainingProbe > 0;
+    let offset = 0;
+    while (offset < part.length) {
+      const newline = part.indexOf("\n", offset);
+      if (newline < 0) {
+        pending += part.slice(offset);
+        return true;
+      }
+      if (line && line % 512 === 0) {
+        await Bun.sleep(0);
+        throwIfAborted(sinkSignal);
+      }
+      const raw = pending + part.slice(offset, newline);
+      pending = "";
+      active = visit(raw.endsWith("\r") ? raw.slice(0, -1) : raw, line++);
+      if (!active) return remainingProbe > 0;
+      offset = newline + 1;
+    }
+    return true;
+  });
+  throwIfAborted(signal);
+  // Like split on LF, include a final empty line for a trailing newline.
+  if (active && !binary)
+    visit(pending.endsWith("\r") ? pending.slice(0, -1) : pending, line);
+  return !binary;
+}
+
 async function executeTextSearch(
   input: TextSearchInput,
   signal: AbortSignal,
@@ -219,96 +265,61 @@ async function executeTextSearch(
   let parsed = 0;
   let resume: ScanResume | undefined;
 
-  const SCAN_CONCURRENCY = 4;
-  let stopped = false;
-  for (
-    let chunkStart = 0;
-    chunkStart < windowFiles.length && !stopped;
-    chunkStart += SCAN_CONCURRENCY
-  ) {
+  for (const [windowIndex, filePath] of windowFiles.entries()) {
     throwIfAborted(signal);
-    const chunk = windowFiles.slice(chunkStart, chunkStart + SCAN_CONCURRENCY);
-    const reads = await Promise.all(
-      chunk.map(async (chunkPath) => {
-        try {
-          return {
-            ok: true as const,
-            source: await sourceFor(chunkPath, workspace, signal),
-          };
-        } catch (error) {
-          return { ok: false as const, error };
-        }
-      }),
-    );
-    throwIfAborted(signal);
-    for (const [chunkIndex, read] of reads.entries()) {
-      const windowIndex = chunkStart + chunkIndex;
-      const filePath = chunk[chunkIndex]!;
-      throwIfAborted(signal);
-      const globalIndex = start.offset + windowIndex;
-      if (!read.ok) {
+    const globalIndex = start.offset + windowIndex;
+    const itemPath = display(filePath);
+    const pathBytes = Buffer.byteLength(JSON.stringify(itemPath)) - 2;
+    const firstLine = globalIndex === start.offset ? start.line : 0;
+    const before = items.length;
+    const previousBytes = outputBytes;
+    const visit = (text: string, line: number) => {
+      if (line < firstLine) return true;
+      let charge: number | undefined;
+      for (const col of matcher.iterateMatches(text)) {
         if (
-          (read.error as { code?: string })?.code ===
-          "intelligence_budget_exceeded"
+          globalIndex === start.offset &&
+          line === start.line &&
+          col < start.col
         )
-          sourceSize.push(display(filePath));
-        else unreadable.push(display(filePath));
-        continue;
-      }
-      let source = read.source;
-      if (source.startsWith("\uFEFF")) source = source.slice(1);
-      // First-chunk NUL check, mirroring runtime file capabilities.
-      if (source.slice(0, 8192).includes("\0")) {
-        binary.push(display(filePath));
-        continue;
-      }
-      parsed += 1;
-      const resumeFile =
-        globalIndex === start.offset && (start.line > 0 || start.col > 0);
-      const itemPath = display(filePath);
-      const pathBytes = Buffer.byteLength(itemPath);
-      const lines = source.split("\n");
-      let fileMatches = 0;
-      for (let lineIndex = 0; lineIndex < lines.length; lineIndex++) {
-        if (resumeFile && lineIndex < start.line) continue;
-        if (lineIndex % 512 === 0) await Bun.sleep(0);
-        throwIfAborted(signal);
-        const text = lines[lineIndex]!.endsWith("\r")
-          ? lines[lineIndex]!.slice(0, -1)
-          : lines[lineIndex]!;
-        let textBytes: number | undefined;
-        for (const column0 of matcher.find(text)) {
-          if (resumeFile && lineIndex === start.line && column0 < start.col)
-            continue;
-          if (fileMatches >= maxPerFile || items.length >= maxTotal) {
-            resume = { col: column0, line: lineIndex, offset: globalIndex };
-            stopped = true;
-            break;
-          }
-          textBytes ??= Buffer.byteLength(text);
-          const charge =
-            textBytes + pathBytes + TEXT_SEARCH_ITEM_OVERHEAD_BYTES;
-          if (
-            items.length > 0 &&
-            outputBytes + charge > MAX_TEXT_SEARCH_OUTPUT_BYTES
-          ) {
-            resume = { col: column0, line: lineIndex, offset: globalIndex };
-            stopped = true;
-            break;
-          }
-          items.push({
-            column: column0 + 1,
-            line: lineIndex + 1,
-            path: itemPath,
-            text,
-          });
-          outputBytes += charge;
-          fileMatches += 1;
+          continue;
+        charge ??=
+          Buffer.byteLength(JSON.stringify(text)) -
+          2 +
+          pathBytes +
+          TEXT_SEARCH_ITEM_OVERHEAD_BYTES;
+        if (
+          items.length - before >= maxPerFile ||
+          items.length >= maxTotal ||
+          (items.length > 0 &&
+            outputBytes + charge > MAX_TEXT_SEARCH_OUTPUT_BYTES)
+        ) {
+          resume = { col, line, offset: globalIndex };
+          return false;
         }
-        if (stopped) break;
+        items.push({ column: col + 1, line: line + 1, path: itemPath, text });
+        outputBytes += charge;
       }
-      if (stopped) break;
+      return true;
+    };
+    try {
+      const isText = await visitSourceLines(filePath, workspace, signal, visit);
+      if (isText) {
+        parsed++;
+        if (resume) break;
+        continue;
+      }
+      binary.push(itemPath);
+    } catch (error) {
+      throwIfAborted(signal);
+      if ((error as { code?: string })?.code === "intelligence_budget_exceeded")
+        sourceSize.push(itemPath);
+      else unreadable.push(itemPath);
     }
+    // A late binary probe, size overflow or Git failure invalidates this file only.
+    items.length = before;
+    outputBytes = previousBytes;
+    resume = undefined;
   }
 
   const floodUnscanned = resume

@@ -10,6 +10,7 @@ import type { registerDynamicLanguage } from "@ast-grep/napi";
 import napiPackage from "@ast-grep/napi/package.json" with { type: "json" };
 
 import {
+  countSyntaxErrors,
   EmbeddedSourceMap,
   findStructuralMatches,
   LANGUAGE_CAPABILITY_CATALOG,
@@ -26,6 +27,20 @@ import {
 import { languageForExtension } from "../../../src/patch/languages.ts";
 
 describe("native intelligence parser", () => {
+  test("mutation-only diagnostics match the full parser at every node boundary", () => {
+    for (const source of [
+      "const value=1;",
+      "const x=; fn(;",
+      "fn(1); const = ;",
+    ])
+      for (const maxNodes of [1, 2, 5, 100]) {
+        const request = { source, languageId: "typescript" as const, maxNodes };
+        expect(countSyntaxErrors(request)).toBe(
+          parseSource(request).diagnostics.filter((d) => d.severity === "error")
+            .length,
+        );
+      }
+  });
   test("extracts reusable TypeScript syntax facts without paths", () => {
     const source = [
       'import client, { request as send } from "./client.ts";',

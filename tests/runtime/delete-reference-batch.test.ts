@@ -32,6 +32,33 @@ function request() {
   return { expectedSha256: sha256(source) };
 }
 
+test("non-source targets do not report bypassing an inapplicable scan", async () => {
+  const target = path.join(await root(), "notes.txt");
+  await writeFile(target, source);
+  const result = await deleteFilesSafely({
+    [target]: { ...request(), forceReferences: true },
+  });
+  expect(result.files[target]).toEqual({
+    deleted: true,
+    forcedReferences: false,
+    referenceVerificationBypassed: false,
+  });
+});
+
+test("batch reference reports cap sorted examples without dropping importer counts", async () => {
+  const directory = await root();
+  const target = path.join(directory, "source.ts");
+  await writeFile(target, source);
+  for (let i = 20; i >= 0; i--) {
+    const name = `consumer-${String(i).padStart(2, "0")}.ts`;
+    await writeFile(path.join(directory, name), 'import "./source";\n');
+  }
+  await expect(deleteFilesSafely({ [target]: request() })).rejects.toThrow(
+    /referenced by consumer-00\.ts, .*consumer-19\.ts \(showing 20 of 21\)/,
+  );
+  expect(await Bun.file(target).exists()).toBeTrue();
+});
+
 test("delete batch inventories its root once per phase and parses each external candidate once", async () => {
   const directory = await root();
   const a = path.join(directory, "a.ts");

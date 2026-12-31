@@ -20,6 +20,26 @@ Use `diagnostics` after a rejected approval. `configuration.filesystemAuthority`
 
 Recoverable framing and tool errors leave the connection usable. Fatal failures emit diagnostics, perform bounded cleanup, and exit nonzero. Shutdown uses a five-second deadline.
 
+## Trace a stalled call locally
+
+Available since NEXT_RELEASE.
+
+Start the **server**, not its client, with `ast-mcp mcp --debug` or `ast-mcp mcp --transport http --debug`. For a managed service, change only its launch arguments and restart that service when authorized. See [private log storage and removal](./telemetry.mdx#keep-diagnostics-on-this-computer).
+
+Use `ast-mcp doctor --output json` to locate the active files. Find an `operation_start` without a matching `operation_end`. Match the local operation ID across item, worker and phase records. Compare the last phase, memory use and queue depth with the supervisor's child PID, last heartbeat and exit status. A missing final record can mean a dropped write or a hard process exit. Ignore an incomplete final line. A lost reply does not establish that a mutation failed.
+
+## Recover a lost write reply
+
+Available since NEXT_RELEASE.
+
+A dropped HTTP request cancels outstanding preparation, not the entire session. A local `disconnected` reply can follow a `committed` mutation. An `unknown` outcome proves neither publication nor rollback. Never replay a mutation automatically.
+
+1. Reuse a live session. After a restart, reconnect and reopen the checkout. Verify readiness with a live, bounded read, not a cached tool list.
+2. Read or hash every affected path independently. Check each batch item, both rename endpoints, and each deletion target. Confirm actual absence for a creation. A permission failure does not prove absence.
+3. Compare the complete state with the intended result and the original. If the result matches, stop. If the original matches, make a fresh guarded attempt with current hashes and a new preview when needed. For mixed, inaccessible, or third-party changes, stop and reconcile the differences first.
+
+While a read is pending, avoid duplicate requests from the same agent. Share results only for identical inputs, authorization, session, and workspace generation. Use separate stdio hosts when one process failure must not interrupt other clients.
+
 ## Slow or blocked requests
 
 A legacy client's roots request has a five-second deadline. Failed roots requests leave the cache so later calls can retry. Cancelling one caller does not cancel a shared roots request.
@@ -28,7 +48,7 @@ Legacy approval prompts have a 60-second absolute deadline. Progress notificatio
 
 File reads, hashes, and capability checks have a 30-second deadline. Cancellation closes their active streams and stops further batch work. Mutation snapshots reject pipes and other nonregular files before reading them.
 
-File write and patch batches wait up to ten seconds for mutation locks. Caller cancellation stops lock waits and is checked before replacements. A cancelled batch rolls back completed replacements before releasing its locks.
+File write and patch batches wait up to ten seconds for mutation locks. Caller cancellation stops lock waits and is checked before replacements. If cancellation interrupts a batch before publication, the server attempts rollback under its locks. Check the resulting files before retrying.
 
 Mutation recovery and writes use one fenced transaction lock per checkout. Operating-system transactions prevent an expired lease from admitting another writer while its owner remains active. Process exit releases the operating-system lock. Lock identities use canonical paths and private account storage, independent of host temporary directories and intelligence storage domains. Restart every MCP process after upgrading so all writers use this protocol. Fast recovery requires a current-protocol record owned by the same operating-system account; foreign and legacy records retain their actual lease expiry. Private account guards also acquire resource-local SQLite guards. File and checkout guards use a hashed database under Git metadata in `ast-mcp-locks`, or under the nearest configured root in `.ast-mcp-locks`. Git worktree metadata files are supported. Unmarked external paths use `.ast-mcp-mutation-locks` in their nearest existing parent. Intelligence and export guards remain inside their resource directories. These resource guards serialize accounts that can open the same guard database. POSIX guard files use mode 0600; another account without access fails closed. Windows uses filesystem ACL authorization and shared SQLite exclusion. Guard databases remain present after release; do not remove them while any server process runs. File deletion preserves empty ancestor cleanup within Git and configured projects. Unmarked external paths can retain their reserved coordination directory. Guard databases and SQLite sidecars are excluded from working-state identities and intelligence source selection. Symlinks, nonregular files, hard links, and replaced guard inodes fail closed. Recovery cannot restore another active transaction. Preview-only patches do not open the intelligence store. Writes do not initialize a previously unindexed workspace; explicitly index it when needed. Existing indexed workspaces retain their synchronous freshness checks. Refresh has a cooperative 30-second deadline and uses cancellable parser workers. A refresh timeout rolls back the mutation; explicitly index the workspace before retrying.
 
@@ -49,6 +69,14 @@ Default embedding model queue waits and model loading have separate five-minute 
 
 A stalled-tool telemetry event reports an operation still running after 15 seconds. It does not cancel the operation or indicate a completed failure. Inspect completed events separately. See [telemetry](/docs/guides/telemetry).
 
+### Local pressure evidence
+
+Available since NEXT_RELEASE.
+
+The local `ast-mcp doctor` report includes the CLI build version and Bun revision. These identify the CLI process, not an independently running server. Doctor does not expose server pressure samples.
+
+Runtime pressure collection is off by default and separate from remote telemetry. When enabled locally, it records up to 64 recent phase transitions with memory usage, active phase count, worker queue depth, and rounded byte counts. It does not record paths, tool inputs, or exception messages. Stdio measures the inbound frame. HTTP uses the content length when known and zero otherwise. Reply phases observe terminal JSON-RPC frames sent to the transport, not client delivery. A stalled process cannot report its own missing heartbeat. Compare the last received sample with the supervisor's external observation before diagnosing a stall.
+
 ## Stdio framing
 
 Each newline-delimited JSON frame can contain up to 10 MiB. Multiple valid frames can arrive together in a larger aggregate chunk. Fragmented frames remain supported.
@@ -63,7 +91,7 @@ Requests default to a 30-second deadline. Parsing limits each source to 2 MiB an
 
 An `intelligence_budget_exceeded` response requires a narrower request. Select explicit `paths`, a `glob`, or a smaller `scan_limit`. Narrow paths or globs when the file inventory itself exceeds its limit.
 
-For `file_delete`, `reference_verification_failed` means the reference scan could not finish safely; no batch targets were deleted. Check for parser errors, invalid UTF-8, per-file or total byte limits, and inventory limits. External cancellation may return its own cancellation error instead; cancellation during preflight still leaves all targets unchanged. Resolve the issue and retry. Use `forceReferences: true` only after reviewing references yourself. See the [filesystem access guide](/docs/guides/filesystem-access) for scan coverage and exact limits.
+For `file_delete`, `reference_verification_failed` means the reference scan could not finish safely; no batch targets were deleted. Available since `NEXT_RELEASE`: use the failure stage and counts to check directory access, UTF-8 decoding, parser errors, byte limits, deadlines, or changes during the locked recheck. External cancellation may return its own cancellation error instead; cancellation during preflight still leaves all targets unchanged. Resolve the issue and retry. Use `forceReferences: true` only after reviewing references yourself. See the [filesystem access guide](/docs/guides/filesystem-access) for scan coverage and exact limits.
 
 A successful delete response may include `cleanup.status: "deferred"` with `cleanup.code: "lock_deadline"`, or `cleanup.status: "failed"` with `lock_fenced`, `EACCES`, `EPERM`, or `cleanup_failed`. The file deletion already committed in either case; do not retry it. `removedDirectories` is empty; some empty parent directories may remain. The deferred result means waiting for a contended cleanup lock exceeded its 1-second deadline; path resolution, filesystem operations, or lease publication may take longer. Caller cancellation does not abort cleanup after deletion commits.
 

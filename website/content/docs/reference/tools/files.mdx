@@ -7,6 +7,16 @@ Inspect, hash, create, patch, move, and delete files through guarded operations.
 
 Parameters below come from registered MCP schemas. The examples show the `tools/call` payload's `name` and `arguments`; replace example paths, identities, hashes, and evidence with inspected values from your session. Workspace and graph identities shown are syntactically valid examples, not live handles.
 
+**Recover from rejected file operations**
+
+**Available since NEXT_RELEASE.** Inspect `error.details.stage` and `error.suggestedNextCall` in the tool error or rejected batch item. Existing error codes still apply.
+
+- For `line_range_invalid`, use zero-based lines with an exclusive end greater than the start. For `line_limit`, split reads into at most 1,000 lines. For `byte_limit`, check `maxBytes` and reduce the request.
+- For `file_changed`, retry the affected `file_read` or `file_capabilities` entry after the working file stops changing.
+- For `structural_overwrite`, use `file_patch` with the AST strategy and current hash. A correct hash alone does not permit an overwrite.
+- For `aider_no_match` or `aider_ambiguous`, read the target again and preview a unique search block. A worker fault does not mean the search failed. Invalid JSON candidates still fail validation.
+- For `EEXIST`, choose an absent destination. For a `link_probe` failure, check `osCode`. Cross-device moves and filesystems without hard links require a different destination. The server never substitutes copy and delete.
+
 ## document_query
 
 Reads bounded values from JSON, JSONC, TOML, or YAML by RFC 6901 selectors and returns the whole-file hash.
@@ -19,7 +29,9 @@ Reads bounded values from JSON, JSONC, TOML, or YAML by RFC 6901 selectors and r
 
 **Output:** Returns selected values and a whole-file hash. Tool failures use the existing structured error envelope; inspect its code, retryability, and suggested next call.
 
-**Important failures:** Invalid documents, unsupported formats, absent selectors, and policy denial produce actionable failures.
+**Available since NEXT_RELEASE.** The 1 MiB source limit also applies to Git revisions and the index. For `document_too_large`, use bounded text slices with `file_read`. Both tools limit the selected values array to 256 KiB, including repeated selectors and any source locations. For `document_result_too_large`, request fewer or narrower selectors.
+
+**Important failures:** Invalid documents, unsupported formats, invalid selectors, and policy denial produce actionable failures. A missing pointer returns its selector without a value. Available since NEXT_RELEASE: Array indexes must use decimal digits without leading zeros, except `0`. Escape `~` as `~0` and `/` as `~1`. Only JSON and JSONC provide nested line and column locations.
 
 <ToolParameters name="document_query" />
 
@@ -35,7 +47,7 @@ Reads bounded values from JSON, JSONC, TOML, or YAML by RFC 6901 selectors and r
 
 ## file_capabilities
 
-Reports the intrinsic and effective AST/text read, AST/Aider patch, and AST search capabilities for each file.
+Reports the intrinsic and effective AST/text read, structural, Aider, and unified patch, and AST search capabilities for each file.
 
 **Choose this tool:** Check supported read modes and patch strategies before selecting a method.
 
@@ -92,7 +104,7 @@ Applies guarded attributes through verified file handles to 1–50 files under d
 
 ## file_delete
 
-Deletes 1–50 files after one reference inventory per root and removes only authorized empty ancestors. A fresh expectedSha256 is required by default; safety.require_hash=false makes it optional, but supplied hashes remain enforced.
+Deletes 1–50 files and removes only authorized empty ancestors. Available since NEXT_RELEASE: Targets share an initial reference scan per root. The server rechecks candidates and inventory stability under lock. A fresh expectedSha256 is required by default; safety.require_hash=false makes it optional, but supplied hashes remain enforced.
 
 **Choose this tool:** Delete only inspected, authorized files with fresh hashes.
 
@@ -146,9 +158,9 @@ Batches streaming whole-file SHA-256 calculations without loading file contents 
 
 ## file_patch
 
-Patches multiple files in one declared files batch. Each value contains a patchStrategy, ordered aiderBlocks or astRules, and optional preview mode. Every result, including a receipt commit, reports changedLines counts; set diff=true to also return a unified diff. A fresh expectedSha256 is required by default; safety.require_hash=false makes it optional, but supplied hashes remain enforced. Preview applies the strategy without committing. Receipts are reserved across the batch and consumed after mutation completion; confirmed no-change or verified rollback permits retry until expiry, while changed source or uncertain recovery requires a new preview.
+Patches multiple files in one declared files batch. Each value contains a patchStrategy, matching `aiderBlocks`, `astRules`, or `unifiedDiff`, and optional preview mode. Every result, including a receipt commit, reports changedLines counts; set diff=true to also return a unified diff. A fresh expectedSha256 is required by default; safety.require_hash=false makes it optional, but supplied hashes remain enforced. Preview applies the strategy without committing. Receipts are reserved across the batch and consumed after mutation completion; confirmed no-change or verified rollback permits retry until expiry, while changed source or uncertain recovery requires a new preview.
 
-**Choose this tool:** Patch existing files with a structural rule or a uniquely anchored Aider block. Select patchStrategy and its matching ordered rule list. Reuse the `sha256` returned by your preceding `file_read` as `expectedSha256`, or obtain a fresh hash with `file_hash` when you have not just read the file. For commit, remove preview or use the returned previewReceipt with the fresh expectedSha256.
+**Choose this tool:** Choose `ast` for structural rules, `aider_block` for unique text anchors, or `unified_diff` for an existing single-file patch. Reuse the `sha256` returned by your preceding `file_read` as `expectedSha256`, or obtain a fresh hash with `file_hash` when you have not just read the file. For commit, remove preview or use the returned previewReceipt with the fresh expectedSha256.
 
 **Side effects:** Preview returns an unformatted candidate and receipt. Commit atomically writes guarded files.
 
@@ -175,6 +187,43 @@ Patches multiple files in one declared files batch. Each value contains a patchS
           }
         ],
         "preview": true
+      }
+    }
+  }
+}
+```
+
+Available since `NEXT_RELEASE`: check `tools/list` for `unifiedDiff` on older hosts and `file_capabilities` for effective strategies. Never assume support from a cached catalog. Supply one complete patch per existing text file. Use headerless hunks or matching `---` and `+++` headers. Headers never select the target. Bun can relocate a matching hunk to nearby lines even with zero fuzz. Preview repeated context and check the location. `diff: true` requests display only. Never reuse abbreviated output as patch input.
+
+Replace the example hash with the current digest. For direct application, omit `preview`.
+
+```json
+{
+  "name": "file_patch",
+  "arguments": {
+    "files": {
+      "example.txt": {
+        "expectedSha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "patchStrategy": "unified_diff",
+        "unifiedDiff": "@@ -1,2 +1,2 @@\n a\n-b\n+B\n",
+        "preview": true,
+        "diff": true
+      }
+    }
+  }
+}
+```
+
+To commit the reviewed bytes, substitute the returned receipt and the same source hash. Omit the operation and strategy.
+
+```json
+{
+  "name": "file_patch",
+  "arguments": {
+    "files": {
+      "example.txt": {
+        "expectedSha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "previewReceipt": "12345678-1234-4123-8123-123456789abc"
       }
     }
   }

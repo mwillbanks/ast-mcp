@@ -165,26 +165,34 @@ function utf8Prefix(value: string, maxBytes: number): string {
   return result;
 }
 
-function bounded<T>(
-  values: T[],
-  input: ToolInput,
-): { items: T[]; total: number; truncated: boolean } {
+function pageCollector<T>(input: ToolInput) {
   const limit = input.limit ?? input.top_k ?? 200;
   const byteLimit = input.budget ?? Number.POSITIVE_INFINITY;
   const items: T[] = [];
   let bytes = 2;
-  for (const value of values.slice(0, limit)) {
-    const itemBytes = Buffer.byteLength(JSON.stringify(value));
-    const separatorBytes = items.length === 0 ? 0 : 1;
-    if (bytes + itemBytes + separatorBytes > byteLimit) break;
-    items.push(value);
-    bytes += itemBytes + separatorBytes;
-  }
   return {
-    items,
-    total: values.length,
-    truncated: items.length < values.length,
+    hasRoom: () => items.length < limit && bytes < byteLimit,
+    emit(value: T) {
+      const next =
+        bytes +
+        Buffer.byteLength(JSON.stringify(value)) +
+        (items.length ? 1 : 0);
+      if (next <= byteLimit) items.push(value);
+      bytes = next;
+    },
+    finish(total: number) {
+      return { items, total, truncated: items.length < total };
+    },
   };
+}
+
+function bounded<T>(values: T[], input: ToolInput) {
+  const page = pageCollector<T>(input);
+  for (const item of values) {
+    if (!page.hasRoom()) break;
+    page.emit(item);
+  }
+  return page.finish(values.length);
 }
 
 type ImportEdge = {
@@ -586,42 +594,39 @@ export async function computeNative(
   }
   if (name === "run") {
     if (!input.pattern) throw new Error("run requires pattern");
-    const items: Array<Record<string, unknown>> = [];
+    const page = pageCollector<Record<string, unknown>>(input);
+    let total = 0;
     for (const file of files) {
       throwIfAborted(signal);
-      if (!input.rewrite) {
-        for (const match of findStructuralMatches(
+      const path = relative(root, file.path);
+      const demand = {
+        count(count: number) {
+          total += count;
+        },
+        hasRoom: page.hasRoom,
+        emit(item: object) {
+          page.emit({ ...item, path });
+        },
+      };
+      if (!input.rewrite)
+        findStructuralMatches(
           file.source,
           file.facts.languageId,
-          input.pattern as string,
-        ))
-          items.push({ ...match, path: relative(root, file.path) });
-        throwIfAborted(signal);
-        continue;
-      }
+          input.pattern,
+          undefined,
+          demand,
+        );
+      else
+        rewriteStructuralMatches(
+          file.source,
+          file.facts.languageId,
+          [{ pattern: input.pattern, replacement: input.rewrite }],
+          undefined,
+          { output: "matches", demand },
+        );
       throwIfAborted(signal);
-      const matches = findStructuralMatches(
-        file.source,
-        file.facts.languageId,
-        input.pattern as string,
-      );
-      throwIfAborted(signal);
-      const preview = rewriteStructuralMatches(
-        file.source,
-        file.facts.languageId,
-        [
-          {
-            expectedMatches: matches.length,
-            pattern: input.pattern as string,
-            replacement: input.rewrite,
-          },
-        ],
-      );
-      throwIfAborted(signal);
-      for (const edit of preview.edits)
-        items.push({ ...edit, path: relative(root, file.path) });
     }
-    return { schema, ...bounded(items, input) };
+    return { schema, ...page.finish(total) };
   }
   const edges = await importGraph(files, root, signal, aliases);
   const visibleEdges = edges.filter((edge) => {

@@ -29,12 +29,14 @@ request
        ├─ preview intent
        ├─ hash current state
        ├─ acquire deterministic locks
-       ├─ apply exact structural or Aider operations
+       ├─ apply structural rules, Aider blocks, or unified patches
        ├─ optionally format candidate content
        └─ atomically replace ─► verify
 ```
 
 In restricted mode, file operations follow the effective host baseline and `[[paths]]` rules. Unrestricted file access requires explicit configuration and project-session approval; it does not change intelligence workspace roots. MCP client roots still select projects for global installations. See the [filesystem access guide](/docs/guides/filesystem-access).
+
+Available since `NEXT_RELEASE`: apply an existing single-file patch with [`unified_diff`](/docs/reference/tools/files#file_patch).
 
 ## Start here
 

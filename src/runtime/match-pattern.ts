@@ -1,3 +1,5 @@
+export const MAX_SOURCE_BYTES = 2 * 1024 * 1024;
+
 export interface LineMatcherOptions {
   caseSensitive?: boolean;
   messagePrefix?: string;
@@ -7,6 +9,7 @@ export interface LineMatcherOptions {
 }
 
 export interface LineMatcher {
+  iterateMatches(line: string): Iterable<number>;
   find(text: string): number[];
 }
 
@@ -113,14 +116,17 @@ function hasQuantifierOverQuantifiedGroup(pattern: string): boolean {
   return false;
 }
 
-function regexFind(regex: RegExp, text: string): number[] {
-  const found: number[] = [];
-  regex.lastIndex = 0;
-  for (let hit = regex.exec(text); hit; hit = regex.exec(text)) {
-    found.push(hit.index);
-    if (hit[0].length === 0) regex.lastIndex += 1;
-  }
-  return found;
+function lineMatcher(
+  iterateMatches: LineMatcher["iterateMatches"],
+): LineMatcher {
+  return { iterateMatches, find: (text) => [...iterateMatches(text)] };
+}
+
+function regexMatcher(regex: RegExp) {
+  return lineMatcher(function* (line) {
+    // matchAll owns its cursor and advances empty matches by one UTF-16 unit.
+    for (const hit of line.matchAll(regex)) yield hit.index;
+  });
 }
 
 export function compileLineMatcher(options: LineMatcherOptions): LineMatcher {
@@ -152,31 +158,17 @@ export function compileLineMatcher(options: LineMatcherOptions): LineMatcher {
           ": catastrophic backtracking pattern (quantifier over a group containing a quantifier)",
         suggestedNextCall,
       );
-    return {
-      find(text) {
-        return regexFind(regex, text);
-      },
-    };
+    return regexMatcher(regex);
   }
-  if (caseSensitive) {
-    const needle = options.pattern;
-    return {
-      find(text) {
-        const found: number[] = [];
-        for (
-          let index = text.indexOf(needle);
-          index >= 0;
-          index = text.indexOf(needle, index + needle.length)
-        )
-          found.push(index);
-        return found;
-      },
-    };
-  }
-  const regex = new RegExp(escapeRegExp(options.pattern), "gi");
-  return {
-    find(text) {
-      return regexFind(regex, text);
-    },
-  };
+  const needle = options.pattern;
+  if (!caseSensitive)
+    return regexMatcher(new RegExp(escapeRegExp(needle), "gi"));
+  return lineMatcher(function* (line) {
+    for (
+      let index = line.indexOf(needle);
+      index >= 0;
+      index = line.indexOf(needle, index + needle.length)
+    )
+      yield index;
+  });
 }

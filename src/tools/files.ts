@@ -1,6 +1,7 @@
 import type { McpServer } from "@modelcontextprotocol/server";
 import * as z from "zod/v4";
 
+import { PATCH_STRATEGIES } from "../config/patch-strategies";
 import {
   boundedFileBatch,
   chattrSchema,
@@ -15,6 +16,7 @@ import {
 import { withLanceMutationLifecycle } from "../intelligence/mutation/index.ts";
 import {
   patchFiles,
+  patchOperationIssue,
   tryPatchWithoutAdmission,
   writeFilesSafely,
 } from "../patch/engine";
@@ -290,7 +292,7 @@ export default function registerFileTools(
         readOnlyHint: false,
       },
       description:
-        "Patches 1-50 files (ast/aider_block); changedLines, diff=true adds diff. expectedSha256 required unless safety.require_hash=false; supplied enforced. Preview: no commit. Receipts reserved: retry after no-change/rollback confirmed, else re-preview. Approval top-level.",
+        "Patches 1-50 files (ast/aider_block/unified_diff); changedLines, diff=true adds diff. expectedSha256 required unless safety.require_hash=false; supplied enforced. Preview: no commit. Receipts reserved: retry after no-change/rollback confirmed, else re-preview. Approval top-level.",
       inputSchema: boundedFileBatch(
         z
           .object({
@@ -302,31 +304,17 @@ export default function registerFileTools(
             chattr: chattr.optional(),
             diff: z.boolean().optional(),
             expectedSha256: z.string().length(64).optional(),
-            patchStrategy: z.enum(["ast", "aider_block"]).optional(),
+            patchStrategy: z.enum(PATCH_STRATEGIES).optional(),
+            unifiedDiff: z.string().min(1).optional(),
             preview: z.boolean().optional(),
             previewReceipt: z.string().uuid().optional(),
             sql: sqlAssistanceOptionsSchema.optional(),
           })
           .strict()
           .superRefine((value, context) => {
-            if (
-              value.previewReceipt &&
-              (value.patchStrategy ||
-                value.aiderBlocks ||
-                value.astRules ||
-                value.preview)
-            )
-              context.addIssue({
-                code: "custom",
-                message:
-                  "previewReceipt commit cannot include patch operations",
-              });
-            if (!value.previewReceipt && !value.patchStrategy)
-              context.addIssue({
-                code: "custom",
-                message:
-                  "patchStrategy is required unless previewReceipt is supplied",
-              });
+            const issue = patchOperationIssue(value);
+            if (issue)
+              context.addIssue({ code: "custom", message: issue.message });
           }),
         "file_patch requires between 1 and 50 files",
       ).extend(workspaceRequestFields),

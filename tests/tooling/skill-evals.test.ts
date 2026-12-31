@@ -14,6 +14,110 @@ type Evaluation = {
   forbidden_tools: string[];
 };
 
+test("canonical recovery examples preserve successful reads without overwrites", async () => {
+  const templates = path.resolve(import.meta.dir, "../../templates");
+  const skill = path.join(templates, "skills/ast-mcp");
+  const suite = {
+    evals: JSON.parse(
+      await readFile(path.join(skill, "evals/batch.evals.json"), "utf8"),
+    ) as Evaluation[],
+  };
+  const recovery = new Map(
+    suite.evals.map((evaluation) => [evaluation.variant, evaluation]),
+  );
+  expect(recovery.get("pending-read")?.forbidden_tools).toContain("file_read");
+  expect(recovery.get("absent-target")?.forbidden_tools).toEqual(
+    expect.arrayContaining(["file_read", "file_hash"]),
+  );
+  for (const variant of ["mixed-results", "unavailable-endpoint"])
+    expect(recovery.get(variant)?.forbidden_tools).toEqual(
+      expect.arrayContaining(["file_write", "file_patch"]),
+    );
+  expect([...recovery.keys()]).toEqual(
+    expect.arrayContaining([
+      "wrong-root",
+      "absent-target",
+      "unavailable-endpoint",
+      "cached-catalog",
+      "stdio-fallback",
+      "pending-read",
+      "mixed-results",
+      "unified-preview",
+      "unified-disabled",
+      "truncated-display",
+    ]),
+  );
+  const guide = await readFile(path.join(skill, "SKILL.md"), "utf8");
+  const code = guide.match(
+    /\x60\x60\x60js\n(export function toolData[\s\S]*?)\x60\x60\x60/,
+  );
+  expect(code).not.toBeNull();
+  const { toolData, inspectNotes } = await import(
+    "data:text/javascript," + encodeURIComponent(code![1]!)
+  );
+
+  const seen: string[] = [];
+  const call = async (name: string) => {
+    seen.push(name);
+    throw new Error("Unexpected tool call: " + name);
+  };
+  const files = [
+    {
+      status: "rejected",
+      error: { code: "permission_denied" },
+      get value() {
+        throw new Error("Rejected value accessed");
+      },
+    },
+    { status: "fulfilled", value: { content: "keep" } },
+  ];
+  const pending = Promise.withResolvers<unknown>();
+  const inspected = inspectNotes(call, pending.promise);
+  pending.resolve({ structuredContent: { ok: true, data: { files } } });
+  expect(await inspected).toEqual([
+    { error: { code: "permission_denied" } },
+    { value: { content: "keep" } },
+  ]);
+  const legacy = (data: unknown) => ({
+    content: [{ type: "text", text: JSON.stringify(data) }],
+  });
+  const workspace = { workspace: { workspaceId: "selected" } };
+  for (const result of [
+    legacy(workspace),
+    { structuredContent: { ok: true, data: workspace } },
+  ])
+    expect(toolData(result).workspace.workspaceId).toBe("selected");
+  expect(
+    await inspectNotes(call, Promise.resolve(legacy({ files: [files[1]] }))),
+  ).toEqual([{ value: { content: "keep" } }]);
+  for (const failed of [
+    { isError: true },
+    { structuredContent: { ok: false } },
+    legacy({ files: {} }),
+  ])
+    await expect(inspectNotes(call, Promise.resolve(failed))).rejects.toThrow();
+  await expect(
+    inspectNotes(call, Promise.reject(new Error("offline"))),
+  ).rejects.toThrow("offline");
+  expect(seen).toEqual([]);
+  const example = JSON.parse(
+    guide.match(/\x60\x60\x60json\n([\s\S]*?)\x60\x60\x60/)![1]!,
+  );
+  example.arguments.files.push({ filePath: "/repo/optional.txt" });
+  const firstRead = async (name: string, args: unknown) => {
+    seen.push(name);
+    expect(args).toEqual(example.arguments);
+    return legacy({
+      files: [files[1], { status: "rejected", error: { code: "ENOENT" } }],
+    });
+  };
+  expect(await inspectNotes(firstRead, undefined, example.arguments)).toEqual([
+    { value: { content: "keep" } },
+    { error: { code: "ENOENT" } },
+  ]);
+  expect(seen).toEqual(["file_read"]);
+});
+
 test("eval matrix covers every registered MCP surface", async () => {
   const root = path.resolve(import.meta.dir, "../..");
   const client = new Client({
@@ -102,6 +206,7 @@ test("eval matrix covers every registered MCP surface", async () => {
       (evaluation) => evaluation.id >= 74 && evaluation.id <= 93,
     );
     expect(batchCases).toHaveLength(20);
+
     expect(
       batchCases.some(
         (evaluation) => evaluation.variant === "ordered-ast-rules",

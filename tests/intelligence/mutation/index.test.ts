@@ -24,6 +24,7 @@ import {
   createStorageDomainId,
   createWorkspaceId,
 } from "../../../src/intelligence/contracts/index.ts";
+import { analyzeDocument } from "../../../src/intelligence/documents/index.ts";
 import * as deferredRefresh from "../../../src/intelligence/mutation/experimental-deferred-refresh.ts";
 import { refreshMutationIntelligence } from "../../../src/intelligence/mutation/freshness.ts";
 import {
@@ -44,6 +45,7 @@ import {
   withFencedFileLock,
   withFencedFileLocks,
 } from "../../../src/intelligence/mutation/locks.ts";
+import { createRefreshPages } from "../../../src/intelligence/mutation/refresh-pages.ts";
 import {
   ensureMutationLockDirectory,
   LanceMutationLifecycle,
@@ -52,6 +54,7 @@ import {
   withLanceMutationLifecycle,
 } from "../../../src/intelligence/mutation/service.ts";
 import type { MutationJournalRecord } from "../../../src/intelligence/mutation/types.ts";
+import { parseSource } from "../../../src/intelligence/parser/index.ts";
 import { LanceIntelligenceStore } from "../../../src/intelligence/storage/store.ts";
 import {
   type WorkspaceHandle,
@@ -856,6 +859,301 @@ describe("LanceDB mutation journal and freshness", () => {
     ).toMatchObject({ indexedAt: "2026-09-10T00:00:00.000Z" });
     expect((await lifecycle.journal.get(operationId))?.state).toBe("succeeded");
     await store.shutdownCoordinator();
+  });
+
+  test("private refresh pages retain byte-exact sources, deduplicate, and close on disposal", () => {
+    const read = (() => {
+      using pages = createRefreshPages("2026-09-10T00:00:00.000Z");
+      const content = Buffer.alloc(1024 * 1024, 0xff);
+      for (const id of ["a", "b", "c", "c"]) {
+        pages.artifacts.push({
+          artifact_id: id,
+          content_bytes: content,
+          payload_json: "é",
+        });
+      }
+      content.fill(0);
+      const published = [...pages.artifacts.pages()];
+      expect(published.map((page) => page.length)).toEqual([1, 1, 1]);
+      expect(published.map((page) => page[0]?.artifact_id)).toEqual([
+        "a",
+        "b",
+        "c",
+      ]);
+      for (const [row] of published) {
+        expect(row?.payload_json).toBe("é");
+        expect(sha256(row!.content_bytes as Uint8Array)).toBe(
+          sha256(Buffer.alloc(1024 * 1024, 0xff)),
+        );
+      }
+      return pages.artifacts.pages;
+    })();
+    expect(() => read().next()).toThrow();
+  });
+
+  test("staged documents release the parser's embedded source and RTF facts before the next read", async () => {
+    const root = await temporary();
+    await writeFile(
+      path.join(root, "a.md"),
+      "# Title\n\n\x60\x60\x60ts\nconst marker = 1;\n\x60\x60\x60\n",
+    );
+    await writeFile(path.join(root, "b.rtf"), "{\\rtf1\\ansi Rich marker.}");
+    await writeFile(path.join(root, "c.md"), "# Tail");
+    const workspace = await new WorkspaceRegistry().open({
+      configurationGeneration: 1,
+      directory: root,
+      storage: { kind: "explicit", path: await temporary() },
+    });
+    const store = await LanceIntelligenceStore.open(workspace.storageDomain);
+    let release: (() => void) | undefined;
+    try {
+      await refreshMutationIntelligence({
+        readSource: async (file) => {
+          release?.();
+          return readFile(file, "utf8");
+        },
+        analyze: async ({ filePath, source }) => {
+          const format = filePath.endsWith(".md") ? "markdown" : "rtf";
+          const facts = await analyzeDocument({ format, source });
+          const nodes = Proxy.revocable(facts.nodes, {});
+          release = nodes.revoke;
+          return {
+            format,
+            kind: "document",
+            group: "document",
+            facts: { ...facts, nodes: nodes.proxy },
+          };
+        },
+        store,
+        workspace,
+      });
+      const syntax = (await store.rows("syntax_facts")).map((row) =>
+        JSON.parse(String(row.payload_json)),
+      );
+      expect(
+        syntax.some((facts) =>
+          facts.embeddedCode[0]?.source.includes("marker"),
+        ),
+      ).toBeTrue();
+      expect(
+        syntax.some((facts) => facts.rtfText?.includes("Rich marker")),
+      ).toBeTrue();
+    } finally {
+      release?.();
+      await store.shutdownCoordinator();
+    }
+  });
+
+  test("independent serial and parallel parses publish byte-identical manifest and artifact payloads", async () => {
+    const root = await temporary();
+    for (const name of ["a", "b", "c"])
+      await writeFile(
+        path.join(root, name + ".ts"),
+        "export const " + name + " = 1;\n",
+      );
+    const build = async (parserSlots: number) => {
+      const workspace = await new WorkspaceRegistry().open({
+        configurationGeneration: 1,
+        directory: root,
+        storage: { kind: "explicit", path: await temporary() },
+      });
+      const store = await LanceIntelligenceStore.open(workspace.storageDomain);
+      const released = deferred();
+      const live = new Set<string>();
+      let peak = 0;
+      try {
+        expect(await store.count("publications")).toBe(0);
+        const result = await refreshMutationIntelligence({
+          parserSlots,
+          readSource: async (file) => {
+            const source = await readFile(file, "utf8");
+            live.add(source);
+            peak = Math.max(peak, live.size);
+            return source;
+          },
+          parse: async (request) => {
+            try {
+              if (live.size < parserSlots && peak < parserSlots)
+                await released.promise;
+              else released.resolve();
+              return parseSource(request);
+            } finally {
+              expect(live.delete(request.source)).toBeTrue();
+            }
+          },
+          store,
+          workspace,
+        });
+        expect(live.size).toBe(0);
+        expect(peak).toBe(parserSlots);
+        const reader = await store.pinLatestGeneration(
+          workspace.workspaceId,
+          "payload-comparison",
+        );
+        try {
+          expect(result.generationId).toBe(reader.pin.generationId);
+          const payloads: string[] = [];
+          for (const table of [
+            "revision_manifests",
+            "artifacts",
+            "syntax_facts",
+            "relationships",
+            "chunks",
+          ] as const) {
+            const rows = await reader.rows(table);
+            expect(rows.length).toBeGreaterThan(0);
+            for (const row of rows)
+              payloads.push(
+                JSON.stringify([
+                  table,
+                  row.artifact_id,
+                  row.payload_json,
+                  row.text,
+                  row.content_bytes
+                    ? sha256(row.content_bytes as Uint8Array)
+                    : null,
+                ]),
+              );
+          }
+          return payloads.sort();
+        } finally {
+          await reader.close();
+        }
+      } finally {
+        released.resolve();
+        await store.shutdownCoordinator();
+      }
+    };
+    expect(await build(2)).toEqual(await build(1));
+  });
+
+  test("refresh rejects drift and pins previous rows after cancellation and late page failure", async () => {
+    const root = await temporary();
+    const storage = await temporary();
+    for (const name of ["a.txt", "b.txt", "c.txt"])
+      await writeFile(path.join(root, name), name);
+    const workspace = await new WorkspaceRegistry().open({
+      configurationGeneration: 1,
+      directory: root,
+      storage: { kind: "explicit", path: storage },
+    });
+    const store = await LanceIntelligenceStore.open(workspace.storageDomain);
+    try {
+      const previous = await refreshMutationIntelligence({ store, workspace });
+      await expect(
+        refreshMutationIntelligence({
+          readSource: async (file) => {
+            const before = await readFile(file, "utf8");
+            if (file.endsWith("a.txt")) await writeFile(file, "changed");
+            return before;
+          },
+          store,
+          workspace,
+        }),
+      ).rejects.toMatchObject({ code: "intelligence_refresh_pending" });
+      expect(await store.count("publications")).toBe(1);
+      const original = store.putReservedRowsBatch.bind(store);
+      const cancelled = new AbortController();
+      let entered = false;
+      store.putReservedRowsBatch = (reservation, writes, options) => {
+        entered = true;
+        cancelled.abort();
+        return original(
+          reservation,
+          writes.map((write) => {
+            if (!write.pages) return write;
+            return {
+              ...write,
+              pages() {
+                throw new Error("read pages after cancellation");
+              },
+            };
+          }),
+          options,
+        );
+      };
+      await expect(
+        refreshMutationIntelligence({
+          signal: cancelled.signal,
+          store,
+          workspace,
+        }),
+      ).rejects.toThrow("intelligence_refresh_aborted");
+      expect(entered).toBeTrue();
+      const pinned = await store.pinLatestGeneration(
+        workspace.workspaceId,
+        "prior-reader",
+      );
+      try {
+        const originalBytes = async (reader: typeof pinned) =>
+          (await reader.rows("artifacts"))
+            .map((row) =>
+              JSON.stringify([
+                row.artifact_id,
+                row.payload_json,
+                row.content_bytes
+                  ? sha256(row.content_bytes as Uint8Array)
+                  : null,
+              ]),
+            )
+            .sort();
+        const previousBytes = await originalBytes(pinned);
+        expect(previousBytes).toHaveLength(4);
+        for (const name of ["first", "second", "third"])
+          await writeFile(
+            path.join(root, name + ".ts"),
+            "export const " + name + " = 1;\n//" + "x".repeat(1024 * 1024),
+          );
+        let pages = 0;
+        store.putReservedRowsBatch = (reservation, writes, options) =>
+          original(
+            reservation,
+            writes.map((write) => {
+              if (write.tableName !== "artifacts" || !write.pages) return write;
+              const read = write.pages;
+              return {
+                ...write,
+                pages: function* () {
+                  for (const page of read()) {
+                    pages++;
+                    yield page;
+                  }
+                  throw new Error("late page failure");
+                },
+              };
+            }),
+            options,
+          );
+        await expect(
+          refreshMutationIntelligence({ parserSlots: 2, store, workspace }),
+        ).rejects.toThrow("late page failure");
+        expect(pages).toBeGreaterThanOrEqual(3);
+        expect(await originalBytes(pinned)).toEqual(previousBytes);
+        const latest = await store.pinLatestGeneration(
+          workspace.workspaceId,
+          "post-failure-reader",
+        );
+        try {
+          expect(previous.generationId).toBe(latest.pin.generationId);
+          expect(await originalBytes(latest)).toEqual(previousBytes);
+        } finally {
+          await latest.close();
+        }
+      } finally {
+        await pinned.close();
+      }
+      const publications = await store.rows("publications");
+      expect(publications.map((row) => row.state).sort()).toEqual([
+        "abandoned",
+        "abandoned",
+        "published",
+      ]);
+      expect(
+        publications.find((row) => row.state === "published")?.generation_id,
+      ).toBe(previous.generationId);
+    } finally {
+      await store.shutdownCoordinator();
+    }
   });
 
   test("refreshes overlay, syntax facts, and graph rows immediately", async () => {

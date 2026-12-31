@@ -305,6 +305,7 @@ test("concurrent installs coalesce and clean only their own stages on failure", 
           descriptor.url,
           descriptor.integrity,
           signal,
+          path.join(foreignStage, "probe.tgz"),
         ),
       ).rejects.toThrow("archive integrity mismatch");
     } finally {

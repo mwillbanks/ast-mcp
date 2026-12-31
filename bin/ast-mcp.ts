@@ -25,6 +25,12 @@ export async function createGraphIntelligence(
 }
 
 async function runMain(args: string[]) {
+  const supervisedChild = args[0] === "--ast-mcp-internal-http-child";
+  if (supervisedChild) {
+    if (!process.connected || typeof process.send !== "function")
+      throw new Error("HTTP supervisor IPC is unavailable");
+    args[0] = "mcp";
+  }
   const { runSharedCli } = await import("../src/server/shared-cli.ts");
   if (await runSharedCli(args)) return;
   const { runCli } = await import("../src/cli");
@@ -53,7 +59,10 @@ async function runMain(args: string[]) {
       const { configureLanguagePackHost } =
         await import("../src/config/language-packs");
       const { runMcpCli } = await import("../src/cli/mcp");
-      await runMcpCli(configureLanguagePackHost(args));
+      const status = await runMcpCli(configureLanguagePackHost(args), {
+        supervisedChild,
+      });
+      return typeof status === "number" ? status : undefined;
     },
     pm: async (args) => {
       const { runLanguagePackCli } = await import("../src/cli/pm");

@@ -1,7 +1,7 @@
 import {
   commandForPlatform,
   readSubprocessOutput,
-  terminateProcessTree,
+  processStopper,
 } from "./subprocess";
 
 export function runCommandInput(
@@ -26,7 +26,7 @@ export function runCommandInput(
       stdout: "pipe",
       windowsVerbatimArguments: invocation.windowsVerbatimArguments,
     });
-    const stop = () => terminateProcessTree(child);
+    const stop = processStopper(child);
     const controller = new AbortController();
     const stdoutPromise = readSubprocessOutput(
       child.stdout,
@@ -54,8 +54,6 @@ export function runCommandInput(
         }),
       ]);
       if (!completed) {
-        await terminateProcessTree(child, { force: true });
-        controller.abort();
         throw Object.assign(
           new Error(`${command} timed out after ${timeoutMs}ms`),
           { code: "command_timeout" },
@@ -70,8 +68,8 @@ export function runCommandInput(
       }
       return { stderr, stdout };
     } catch (error) {
-      await terminateProcessTree(child, { force: true }).catch(() => undefined);
-      controller.abort();
+      controller.abort(error);
+      await stop().catch(() => undefined);
       if (
         (error instanceof TypeError &&
           /encoded|encoding/i.test(error.message)) ||

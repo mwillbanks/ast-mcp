@@ -71,6 +71,21 @@ async function blobPath(snapshot: StagedFileSnapshot) {
   );
 }
 
+test("bounded patch capture rejects oversized input without retaining a blob", async () => {
+  const { root, workspace } = await fixture();
+  const source = path.join(root, "oversize.txt");
+  await fs.writeFile(source, "test");
+  await withWorkspaceContext(workspace, async () => {
+    await using captures = new FileSnapshotCollection();
+    await expect(
+      stageFileSnapshot(source, undefined, 3).then((blob) =>
+        captures.set(source, blob),
+      ),
+    ).rejects.toMatchObject({ code: "file_too_large" });
+    expect(captures.size).toBe(0);
+  });
+});
+
 test("snapshot sweep skips a capture removed after listing", async () => {
   const { root, workspace } = await fixture();
   const source = path.join(root, "sweep-source.txt");

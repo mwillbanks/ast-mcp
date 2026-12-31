@@ -115,7 +115,12 @@ test("file_rename refuses an existing destination", async () => {
     renameFilesSafely({
       [source]: { destination, expectedSha256: hash("source\n") },
     }),
-  ).rejects.toThrow("destination already exists");
+  ).rejects.toMatchObject({
+    code: "EEXIST",
+    message: expect.stringContaining("destination already exists"),
+    details: { stage: "rename" },
+    suggestedNextCall: expect.stringContaining("file_rename"),
+  });
   expect(await readFile(source, "utf8")).toBe("source\n");
 });
 
@@ -348,7 +353,12 @@ test("file_rename removes created parents on probe failure and preserves errno c
       } catch (error) {
         failure = error;
       }
-      expect(failure).toMatchObject({ code, cause });
+      expect(failure).toMatchObject({
+        code,
+        cause,
+        details: { stage: "rename", reason: "link_probe", osCode: code },
+        suggestedNextCall: expect.any(String),
+      });
       const message = (failure as Error).message;
       if (["EIO", "ENOSPC", "EMFILE", "EROFS"].includes(code)) {
         expect(message).toBe("file_rename filesystem link operation failed");

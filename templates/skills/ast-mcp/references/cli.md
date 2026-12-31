@@ -67,6 +67,8 @@ Load [installation.md](installation.md) before repairs, upgrades, service change
 `ast-mcp mcp` starts stdio.
 Use `--transport http` for Streamable HTTP.
 The optional `--host` and `--port` override layered HTTP configuration.
+Available since `NEXT_RELEASE`: `--supervise` requires `--transport http` and monitors the serving child.
+Use `--debug` for private local diagnostics on either transport. It does not enable remote telemetry.
 Keep server diagnostics on stderr.
 The host owns process startup and reconnection.
 The host can pass `--allow-project-language-packs` for project storage and `--allow-language-pack-downloads` for first-use downloads.

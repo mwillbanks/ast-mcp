@@ -445,7 +445,7 @@ test("config_core updates grouped workspace, files, and safety keys", async () =
     await approveNext(() =>
       applyConfigCore({
         files: {
-          patch: { strategies: ["ast"] },
+          patch: { strategies: ["ast", "aider_block", "unified_diff"] },
           read: { modes: ["ast"] },
         },
         safety: { hook: { enabled: false } },
@@ -455,7 +455,9 @@ test("config_core updates grouped workspace, files, and safety keys", async () =
   });
   const source = await readFile(file, "utf8");
   expect(source).toContain('worktrees = "request"');
-  expect(source).toContain('strategies = ["ast"]');
+  expect(source).toContain(
+    'strategies = ["ast", "aider_block", "unified_diff"]',
+  );
   expect(source).toContain('modes = ["ast"]');
 });
 

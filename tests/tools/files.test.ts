@@ -182,6 +182,27 @@ test("file tool handlers execute keyed batches without transport indirection", a
         },
       }).success,
     ).toBeFalse();
+    const diff = {
+      patchStrategy: "unified_diff",
+      unifiedDiff: "@@ -1 +1 @@\n-a\n+A\n",
+    };
+    const accepts = (operation: unknown) =>
+      patchSchema.safeParse({ files: { [notes]: operation } }).success;
+    expect(accepts(diff)).toBeTrue();
+    for (const invalid of [
+      { unifiedDiff: diff.unifiedDiff },
+      { ...diff, unifiedDiff: "" },
+      { ...diff, unifiedDiff: " \n " },
+      { ...diff, aiderBlocks: [] },
+      { ...diff, astRules: [] },
+      { ...diff, patchStrategy: "ast" },
+      { ...diff, patchStrategy: "aider_block" },
+      {
+        unifiedDiff: diff.unifiedDiff,
+        previewReceipt: "8dcdf7de-8954-4a1b-88c4-aa3085741c50",
+      },
+    ])
+      expect(accepts(invalid)).toBeFalse();
     await writeFile(notes, "alpha\nbeta\n");
 
     const written = await (registered.get("file_write") as RegisteredTool)({
@@ -395,6 +416,27 @@ test("all-rejected file_read retains retryable and remaining errors", async () =
       writeFile(first, "alpha\n"),
       writeFile(second, "beta\n"),
     ]);
+    const invalid = await (registered.get("file_read") as RegisteredTool)({
+      files: [
+        { filePath: first, lines: [0, 1001] },
+        { filePath: second, lines: [3, 2] },
+      ],
+    });
+    expect(JSON.parse(invalid.content[0]?.text ?? "{}")).toMatchObject({
+      ok: false,
+      error: {
+        code: "execution_failed",
+        suggestedNextCall: "file_read",
+        details: {
+          stage: "read",
+          reason: "line_limit",
+          maxLines: 1000,
+          errors: [
+            { details: { stage: "read", reason: "line_range_invalid" } },
+          ],
+        },
+      },
+    });
     const failed = await (registered.get("file_read") as RegisteredTool)({
       files: [
         { filePath: first, mode: "ast" },

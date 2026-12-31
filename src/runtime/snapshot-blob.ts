@@ -17,6 +17,7 @@ import {
   type WorkspaceHandle,
 } from "../intelligence/workspace/context.ts";
 import { createDeadline } from "./deadline.ts";
+import { tooLarge } from "./file-snapshot.ts";
 import { sha256, sha256Handle } from "./hash.ts";
 import {
   ensurePrivateLockDirectory,
@@ -29,14 +30,17 @@ export interface SnapshotBlob {
   size: number;
 }
 
-export interface StagedFileSnapshot {
+export interface StagedBlob {
   sourceBlob: SnapshotBlob;
   namespace: string;
+  sha256: string;
+}
+
+export interface StagedFileSnapshot extends StagedBlob {
   dev: number;
   ino: number;
   gid: number;
   mode: number;
-  sha256: string;
   uid: number;
 }
 
@@ -69,7 +73,9 @@ export async function ignoreFailure(
 ): Promise<void> {
   try {
     await operation;
-  } catch {}
+  } catch {
+    // The primary failure remains authoritative.
+  }
 }
 
 async function cleanupSnapshot(
@@ -209,7 +215,30 @@ async function writeAll(
 export async function stageFileSnapshot(
   filePath: string,
   signal?: AbortSignal,
+  maxBytes = Number.POSITIVE_INFINITY,
+  onChunk?: (bytes: Buffer) => void,
 ): Promise<StagedFileSnapshot> {
+  const snapshot = await stagePrivateBlob(
+    { filePath, maxBytes, onChunk },
+    signal,
+  );
+  if (!("dev" in snapshot)) throw failure("mutation_snapshot_material_unsafe");
+  return snapshot;
+}
+
+export async function stageCandidateBlob(
+  candidate: string,
+  signal?: AbortSignal,
+): Promise<StagedBlob> {
+  return stagePrivateBlob({ candidate }, signal);
+}
+
+async function stagePrivateBlob(
+  input:
+    | { filePath: string; maxBytes: number; onChunk?: (bytes: Buffer) => void }
+    | { candidate: string },
+  signal?: AbortSignal,
+) {
   using deadline = createDeadline(30_000, signal);
   const readSignal = deadline.signal;
   readSignal.throwIfAborted();
@@ -226,41 +255,55 @@ export async function stageFileSnapshot(
   let succeeded = false;
   const errors: unknown[] = [];
   try {
-    source = await open(
-      filePath,
-      constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW,
-    );
-    const metadata = await source.stat();
-    if (!metadata.isFile()) throw failure("file_not_regular");
     destination = await open(pending, "wx", 0o600);
-    const hash = createHash("sha256");
-    const buffer = Buffer.allocUnsafe(CHUNK_SIZE);
+    let digest: string;
     let position = 0;
-    for (;;) {
-      readSignal.throwIfAborted();
-      const { bytesRead } = await source.read(
-        buffer,
-        0,
-        buffer.length,
-        position,
+    let metadata: Stats | undefined;
+    if ("candidate" in input) {
+      const bytes = Buffer.from(input.candidate);
+      position = bytes.length;
+      digest = sha256(bytes);
+      await writeAll(destination, bytes, 0);
+    } else {
+      const { filePath, maxBytes, onChunk } = input;
+      source = await open(
+        filePath,
+        constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW,
       );
-      if (!bytesRead) break;
-      const bytes = buffer.subarray(0, bytesRead);
-      hash.update(bytes);
-      await writeAll(destination, bytes, position);
-      position += bytesRead;
+      metadata = await source.stat();
+      if (!metadata.isFile()) throw failure("file_not_regular");
+      if (metadata.size > maxBytes) throw tooLarge(filePath, maxBytes);
+      const hash = createHash("sha256");
+      const buffer = Buffer.allocUnsafe(CHUNK_SIZE);
+      for (;;) {
+        readSignal.throwIfAborted();
+        const { bytesRead } = await source.read(
+          buffer,
+          0,
+          buffer.length,
+          position,
+        );
+        if (!bytesRead) break;
+        if (position + bytesRead > maxBytes) throw tooLarge(filePath, maxBytes);
+        const bytes = buffer.subarray(0, bytesRead);
+        hash.update(bytes);
+        onChunk?.(bytes);
+        await writeAll(destination, bytes, position);
+        position += bytesRead;
+      }
+      readSignal.throwIfAborted();
+      const after = await source.stat();
+      const current = await lstat(filePath);
+      if (
+        !unchanged(metadata, after) ||
+        !unchanged(metadata, current) ||
+        position !== metadata.size ||
+        current.isSymbolicLink()
+      )
+        throw failure("stale_or_missing_hash");
+      digest = hash.digest("hex");
     }
     readSignal.throwIfAborted();
-    const after = await source.stat();
-    const current = await lstat(filePath);
-    if (
-      !unchanged(metadata, after) ||
-      !unchanged(metadata, current) ||
-      position !== metadata.size ||
-      current.isSymbolicLink()
-    )
-      throw failure("stale_or_missing_hash");
-    const digest = hash.digest("hex");
     const output = destination;
     await output.sync();
     await destination.close();
@@ -270,17 +313,21 @@ export async function stageFileSnapshot(
     await unlink(pending);
     await syncDirectory(directory);
     await syncDirectory(root);
-    await source.close();
+    await source?.close();
     source = undefined;
     succeeded = true;
-    return {
+    const blob = {
       sourceBlob: { id, sha256: digest, size: position },
       namespace,
+      sha256: digest,
+    };
+    if (!metadata) return blob;
+    return {
+      ...blob,
       dev: metadata.dev,
       ino: metadata.ino,
       gid: metadata.gid,
       mode: metadata.mode,
-      sha256: digest,
       uid: metadata.uid,
     };
   } catch (error) {
@@ -417,6 +464,30 @@ async function copyVerifiedBytes(
     throw failure("mutation_recovery_material_mismatch");
 }
 
+/** Consume an owned candidate or rollback blob without materializing another string. */
+export async function writeSnapshotBlob(
+  snapshot: StagedBlob,
+  output: FileHandle,
+  signal?: AbortSignal,
+) {
+  using deadline = createDeadline(30_000, signal);
+  const handle = await openSnapshotMaterial(
+    snapshot.sourceBlob,
+    snapshot.namespace,
+    deadline.signal,
+  );
+  try {
+    await copyVerifiedBytes(
+      handle,
+      output,
+      snapshot.sourceBlob,
+      deadline.signal,
+    );
+  } finally {
+    await handle.close();
+  }
+}
+
 /** Copy from the already verified descriptor, preserving its identity. */
 export async function copySnapshotBlob(
   handle: FileHandle,
@@ -543,7 +614,9 @@ export async function publishSnapshotNoReplace(
     return output;
   } catch (error) {
     errors.push(error);
-    throw new AggregateError(errors, "Snapshot exclusive publication failed");
+    throw new AggregateError(errors, "Snapshot exclusive publication failed", {
+      cause: error,
+    });
   } finally {
     if (!succeeded)
       await cleanupSnapshot(errors, [
@@ -673,7 +746,7 @@ export async function removeSnapshotBlob(
 }
 
 export class FileSnapshotCollection<
-  T extends StagedFileSnapshot = StagedFileSnapshot,
+  T extends StagedBlob = StagedFileSnapshot,
 > extends Map<string, T> {
   disposable = true;
   async verify(signal?: AbortSignal): Promise<void> {

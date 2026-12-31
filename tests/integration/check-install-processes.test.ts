@@ -12,20 +12,17 @@ import {
 import os from "node:os";
 import path from "node:path";
 
+import { exportSkills } from "../../src/cli/skills";
 import { install, update } from "../../src/installer";
 import { createServicePlan } from "../../src/installer/service";
 import { httpEndpoint } from "../../src/installer/transport";
 import {
   commandForPlatform,
-  executableNames,
   resolveLocalBinaryAlias,
 } from "../../src/runtime/binary-resolution";
 import {
   checkInstall,
-  mcpStdioCommand,
-  runCheckInstallCli,
   smokeMcpStdio,
-  stdioArgsMatch,
 } from "../../templates/skills/ast-mcp/scripts/check-install";
 
 const created: string[] = [];
@@ -73,7 +70,7 @@ for await (const chunk of Bun.stdin.stream()) {
       const optional = request.params?.name === "diagnostics" && diagnostics;
       if (optional?.hang) {
         await Bun.write(optional.pidFile, String(process.pid));
-        setInterval(() => {}, 1000);
+        setTimeout(() => process.exit(1), 8_000);
         await new Promise(() => {});
       }
       if (optional?.delayMs) await Bun.sleep(optional.delayMs);
@@ -103,25 +100,6 @@ for await (const chunk of Bun.stdin.stream()) {
   await chmod(posixAlias, 0o755);
   await chmod(windowsAlias, 0o755);
   return process.platform === "win32" ? windowsAlias : posixAlias;
-}
-
-function replyCore(
-  stream: ReadableStreamDefaultController<Uint8Array>,
-  line: string,
-  responses: Record<string, unknown>,
-) {
-  const request = JSON.parse(line) as { id?: number; method: string };
-  if (request.id !== undefined && request.id >= 1 && request.id <= 3)
-    stream.enqueue(
-      new TextEncoder().encode(
-        JSON.stringify({
-          jsonrpc: "2.0",
-          id: request.id,
-          result: responses[request.method],
-        }) + "\n",
-      ),
-    );
-  return request.id === 4;
 }
 
 function workingResponses(root: string): FixtureResponses {
@@ -579,21 +557,14 @@ test.skipIf(process.platform === "win32")(
       hang: true,
       pidFile,
     });
-    let pid: number | undefined;
-    try {
-      const result = await smokeMcpStdio(binary, root, 1_000);
-      expect(result.initialized).toBeTrue();
-      expect(result.selectedWorkspace).toBeTrue();
-      pid = Number(await readFile(pidFile, "utf8"));
-      expect(pid).toBeGreaterThan(0);
-      expect(() => process.kill(pid!, 0)).toThrow();
-    } finally {
-      if (pid) {
-        try {
-          process.kill(pid, "SIGKILL");
-        } catch {}
-      }
-    }
+    const result = await smokeMcpStdio(binary, root, 1_000);
+    expect(result.initialized).toBeTrue();
+    expect(result.selectedWorkspace).toBeTrue();
+    const pid = Number(await readFile(pidFile, "utf8"));
+    expect(pid).toBeGreaterThan(0);
+    expect(() => process.kill(pid, 0)).toThrow(
+      expect.objectContaining({ code: "ESRCH" }),
+    );
   },
   10_000,
 );
@@ -882,27 +853,11 @@ test("exported checker requires its canonical guidance resource", async () => {
   const exported = path.join(root, "exported/ast-mcp");
   const scripts = path.join(exported, "scripts");
   const references = path.join(exported, "references");
-  await mkdir(scripts, { recursive: true });
-  await mkdir(references);
-  const source = path.resolve(
-    import.meta.dir,
-    "../../templates/skills/ast-mcp",
+  const { written } = await exportSkills(exported);
+  expect(written).toEqual(
+    expect.arrayContaining(["scripts/release.ts", "scripts/bounded-bytes.ts"]),
   );
-  for (const file of [
-    "check-install.ts",
-    "binary-resolution.ts",
-    "managed-hook.ts",
-    "release.ts",
-  ])
-    await writeFile(
-      path.join(scripts, file),
-      await readFile(path.join(source, "scripts", file)),
-    );
   const guidance = path.join(references, "agents-guidance.md");
-  await writeFile(
-    guidance,
-    await readFile(path.join(source, "references/agents-guidance.md")),
-  );
   const ancestor = await readFile(path.join(root, "AGENTS.md"), "utf8");
   async function checkExport() {
     const child = Bun.spawn(
@@ -1039,21 +994,12 @@ test.skipIf(process.platform === "win32")(
       path.join(root, "stubborn-fixture.ts"),
       'process.on("SIGTERM", () => {}); await Bun.write(new URL("./stubborn.pid", import.meta.url), String(process.pid)); setTimeout(() => process.exit(0), 8_000);',
     );
-    let pid: number | undefined;
-    try {
-      await expect(smokeMcpStdio(binary, root, 200)).rejects.toThrow(
-        "timed out",
-      );
-      pid = Number(await readFile(pidFile, "utf8"));
-      expect(pid).toBeGreaterThan(0);
-      expect(() => process.kill(pid!, 0)).toThrow();
-    } finally {
-      if (pid) {
-        try {
-          process.kill(pid, "SIGKILL");
-        } catch {}
-      }
-    }
+    await expect(smokeMcpStdio(binary, root, 200)).rejects.toThrow("timed out");
+    const pid = Number(await readFile(pidFile, "utf8"));
+    expect(pid).toBeGreaterThan(0);
+    expect(() => process.kill(pid, 0)).toThrow(
+      expect.objectContaining({ code: "ESRCH" }),
+    );
   },
   10_000,
 );

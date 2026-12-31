@@ -355,6 +355,14 @@ test("transcript scoring requires named filesystem result evidence", async () =>
     type: "response_item",
   };
 
+  const report = JSON.stringify({
+    type: "response_item",
+    payload: {
+      type: "message",
+      role: "assistant",
+      content: "Created notes/one.txt, notes/two.txt, and notes/three.txt.",
+    },
+  });
   try {
     await writeFile(
       sessionPath,
@@ -365,13 +373,14 @@ test("transcript scoring requires named filesystem result evidence", async () =>
             call_id: "call-files",
             output: [
               {
-                text: '{"files":{"notes/one.txt":{},"notes/two.txt":{},"notes/three.txt":{}}}',
+                text: '{"files":{"notes/one.txt":{"created":true},"notes/two.txt":{"created":true},"notes/three.txt":{"created":true}}}',
               },
             ],
             type: "custom_tool_call_output",
           },
           type: "response_item",
         }),
+        report,
       ].join(String.fromCharCode(10)),
     );
     const successful = Bun.spawn(
@@ -383,6 +392,7 @@ test("transcript scoring requires named filesystem result evidence", async () =>
       successful.exited,
     ]);
     expect(successfulOutput).toContain('"passed":true');
+    expect(successfulOutput).toContain('"verifiedAssertions":3');
     expect(successfulExitCode).toBe(0);
 
     await writeFile(
@@ -392,21 +402,16 @@ test("transcript scoring requires named filesystem result evidence", async () =>
         JSON.stringify({
           payload: {
             call_id: "call-files",
-            output: [{ text: '{"files":{"notes/one.txt":{}}}' }],
+            output: [{ text: '{"files":{"notes/one.txt":{"created":true}}}' }],
             type: "custom_tool_call_output",
           },
           type: "response_item",
         }),
+        report,
       ].join(String.fromCharCode(10)),
     );
     const failed = Bun.spawn(
-      [
-        "bun",
-        "run",
-        "templates/skills/ast-mcp/evals/measure.ts",
-        "--strict",
-        sessionPath,
-      ],
+      ["bun", "run", "templates/skills/ast-mcp/evals/measure.ts", sessionPath],
       { stderr: "pipe", stdout: "pipe" },
     );
     const [output, exitCode] = await Promise.all([
@@ -429,7 +434,10 @@ test("transcript scoring aggregates eval batches and rejects integrity failures"
     payload: {
       call_id: callId,
       input,
-      name: `mcp__ast_mcp__${input.match(/mcp__ast_mcp__(\w+)/)?.[1] ?? "file_hash"}`,
+      name:
+        callId === "write"
+          ? "mcp__ast_mcp__file_write"
+          : "mcp__ast_mcp__file_hash",
       type: "custom_tool_call",
     },
     type: "response_item",
@@ -444,20 +452,42 @@ test("transcript scoring aggregates eval batches and rejects integrity failures"
     type: "response_item",
   });
 
+  const sha256 = "a".repeat(64);
   try {
     await writeFile(
       sessionPath,
       [
         execCall(
           "hash",
-          `// ast-mcp-eval:75\nawait tools.mcp__ast_mcp__file_hash({ filePaths: ["notes/existing.txt"] });`,
+          `// ast-mcp-eval:75\n{"filePaths":["notes/existing.txt"]}`,
         ),
-        output("hash", '{"filePath":"notes/existing.txt"}'),
+        output(
+          "hash",
+          JSON.stringify({
+            files: [
+              {
+                status: "fulfilled",
+                value: { filePath: "notes/existing.txt", sha256 },
+              },
+            ],
+          }),
+        ),
         execCall(
           "write",
-          `// ast-mcp-eval:75\nawait tools.mcp__ast_mcp__file_write({ files: { "notes/new.txt": { content: "new" }, "notes/existing.txt": { content: "next", expectedSha256: "abc" } } });`,
+          `// ast-mcp-eval:75\n{"files":{"notes/new.txt":{"content":"new"},"notes/existing.txt":{"content":"next","expectedSha256":"${sha256}"}}}`,
         ),
-        output("write", '{"files":{"notes/new.txt":{}}}'),
+        output(
+          "write",
+          '{"files":{"notes/new.txt":{"created":true},"notes/existing.txt":{"created":false}}}',
+        ),
+        {
+          type: "response_item",
+          payload: {
+            role: "assistant",
+            type: "message",
+            content: "Created notes/new.txt and replaced notes/existing.txt.",
+          },
+        },
       ]
         .map((record) => JSON.stringify(record))
         .join(String.fromCharCode(10)),

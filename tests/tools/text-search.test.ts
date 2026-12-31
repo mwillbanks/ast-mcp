@@ -625,3 +625,65 @@ test("catastrophic nested-quantifier regex is rejected at compile", async () => 
     await rm(root, { recursive: true, force: true });
   }
 }, 30_000);
+
+test("paged Unicode and zero-width matches preserve BOM, CRLF and final-line semantics", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "ast-text-search-unicode-"));
+  const api = harness(root);
+  try {
+    const raw = "😀x\r\nİx\nx";
+    await writeFile(path.join(root, "mixed.txt"), "\uFEFF" + raw);
+    const pattern = "(?=x)|$";
+    const expected = raw.split("\n").flatMap((line, index) => {
+      const text = line.replace(/\r$/, "");
+      return [...text.matchAll(new RegExp(pattern, "g"))].map((match) => ({
+        line: index + 1,
+        column: match.index + 1,
+        path: "mixed.txt",
+        text,
+      }));
+    });
+    const collected: typeof expected = [];
+    let cursor: string | undefined;
+    for (let page = 0; page <= expected.length; page++) {
+      const result = await api.call("text_search", {
+        paths: ["mixed.txt"],
+        pattern,
+        regex: true,
+        maxMatchesTotal: 1,
+        cursor,
+      });
+      const data = result.structuredContent.data;
+      collected.push(...data.items);
+      if (!data.cursor) break;
+      expect(data.cursor).not.toBe(cursor);
+      cursor = data.cursor;
+    }
+    expect(collected).toEqual(expected);
+  } finally {
+    await api.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("late malformed bytes cannot evade the working source limit after page demand stops", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "ast-text-search-encoding-"));
+  const api = harness(root);
+  try {
+    const bytes = Buffer.alloc(2 * 1024 * 1024, 97);
+    bytes.write("hit hit\n");
+    bytes[bytes.length - 1] = 0xff;
+    await writeFile(path.join(root, "invalid.txt"), bytes);
+    const result = await api.call("text_search", {
+      pattern: "hit",
+      maxMatchesTotal: 1,
+    });
+    expect(result.structuredContent.data).toMatchObject({
+      items: [],
+      scan: { omitted: { sourceSize: 1 } },
+    });
+    expect(result.structuredContent.data.cursor).toBeUndefined();
+  } finally {
+    await api.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});

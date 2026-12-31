@@ -2,6 +2,7 @@ import type { BigIntStats } from "node:fs";
 import { realpath, stat } from "node:fs/promises";
 import path from "node:path";
 
+import { privateDebugPath } from "../../runtime/debug-path.ts";
 import { linkedWorktrees } from "../../runtime/git-worktrees.ts";
 import { sha256 } from "../../runtime/hash.ts";
 import { canonicalizePathSync, pathWithin } from "../../runtime/path-utils.ts";
@@ -104,6 +105,12 @@ async function canonicalDirectory(directory: string): Promise<string> {
       { directory },
     );
   }
+  if (privateDebugPath(directory))
+    throw new WorkspaceError(
+      "workspace_mismatch",
+      "Private operator storage",
+      {},
+    );
   const canonical = await existingRealpath(directory);
   if (!canonical || !(await stat(canonical)).isDirectory()) {
     throw new WorkspaceError(

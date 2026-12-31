@@ -54,6 +54,34 @@ describe("write state machine", () => {
     });
     expect(await readFile(file, "utf8")).toContain("changed");
   });
+  test("structural overwrites and invalid JSON fail before publication", async () => {
+    const folder = await root();
+    const filePath = path.join(folder, "value.ts");
+    const original = "export const value = 1;\n";
+    await writeFile(filePath, original);
+    await expect(
+      writeFileSafely({
+        filePath,
+        content: "",
+        expectedSha256: sha256(original),
+      }),
+    ).rejects.toMatchObject({
+      details: { stage: "write", reason: "structural_overwrite" },
+      suggestedNextCall: "file_patch",
+    });
+    expect(await readFile(filePath, "utf8")).toBe(original);
+    const json = path.join(folder, "value.json");
+    await writeFile(json, "{}");
+    await expect(
+      patchFile({
+        filePath: json,
+        expectedSha256: sha256("{}"),
+        aiderBlock: { search: "{}", replace: "{" },
+        patchStrategy: "aider_block",
+      }),
+    ).rejects.toMatchObject({ code: "candidate_parse_error" });
+    expect(await readFile(json, "utf8")).toBe("{}");
+  });
   test("routes unsupported files to aider blocks", async () => {
     const folder = await root();
     const file = path.join(folder, "data.txt");

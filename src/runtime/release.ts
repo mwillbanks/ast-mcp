@@ -1,3 +1,5 @@
+import { collectBytes } from "./bounded-bytes.ts";
+
 const LATEST_URL = "https://registry.npmjs.org/@mwillbanks%2Fast-mcp/latest";
 const VERSION_PATTERN =
   /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
@@ -108,36 +110,21 @@ async function boundedRegistryVersion(
   response: Response,
   signal: AbortSignal,
 ): Promise<string> {
-  if (!response.ok) throw new Error("registry_unavailable");
-  if (Number(response.headers.get("content-length")) > 16_384 || !response.body)
-    throw new Error("invalid_registry_response");
-  const reader = response.body.getReader();
-  const abort = () => {
-    void reader.cancel().catch(() => {});
-  };
-  signal.addEventListener("abort", abort, { once: true });
-  if (signal.aborted) abort();
-  const chunks: Uint8Array[] = [];
-  let size = 0;
-  try {
-    while (true) {
-      const chunk = await reader.read();
-      if (chunk.done) break;
-      size += chunk.value.byteLength;
-      if (size > 16_384) throw new Error("invalid_registry_response");
-      chunks.push(chunk.value);
-    }
-  } finally {
-    signal.removeEventListener("abort", abort);
-    void reader.cancel().catch(() => {});
-    reader.releaseLock();
+  if (
+    !response.ok ||
+    Number(response.headers.get("content-length")) > 16_384 ||
+    !response.body
+  ) {
+    void response.body?.cancel().catch(() => {});
+    throw new Error(
+      response.ok ? "invalid_registry_response" : "registry_unavailable",
+    );
   }
-  const bytes = new Uint8Array(size);
-  let offset = 0;
-  for (const chunk of chunks) {
-    bytes.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
+  const bytes = await collectBytes(response.body, {
+    limit: 16_384,
+    signal,
+    overflow: () => new Error("invalid_registry_response"),
+  });
   let value: unknown;
   try {
     value = JSON.parse(new TextDecoder().decode(bytes));

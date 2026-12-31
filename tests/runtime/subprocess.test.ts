@@ -2,9 +2,32 @@ import { expect, spyOn, test } from "bun:test";
 
 import {
   commandForPlatform,
+  readSubprocessOutput,
   terminateProcessTree,
 } from "../../src/runtime/subprocess";
 import { createMockTime, deferred } from "../support/mock-time";
+
+test("command output accepts 16 MiB and stops at the next byte", async () => {
+  const limit = 16 * 1024 * 1024;
+  let stops = 0;
+  const read = (size: number) =>
+    readSubprocessOutput(
+      new ReadableStream({
+        start(controller) {
+          controller.enqueue(new Uint8Array(size));
+          controller.close();
+        },
+      }),
+      new AbortController().signal,
+      async () => {
+        stops++;
+      },
+    );
+  expect((await read(limit)).length).toBe(limit);
+  expect(stops).toBe(0);
+  await expect(read(limit + 1)).rejects.toThrow("command output exceeded");
+  expect(stops).toBe(1);
+});
 
 test("adapts Windows batch commands through ComSpec without unquoted operators", () => {
   expect(
@@ -130,6 +153,37 @@ test("exited leader cleanup remains opt in and never falls back to its native PI
   } finally {
     child.kill.mockRestore();
     group.mockRestore();
+    time.dispose();
+  }
+});
+
+test("signal exit protects the PID while preserving inherited pipe cleanup", async () => {
+  const time = createMockTime();
+  const child = controlledProcess(137);
+  const handle = {
+    ...child.handle,
+    exitCode: null,
+    signalCode: "SIGKILL" as const,
+  };
+  const group = spyOn(process, "kill").mockImplementation(() => {
+    throw Object.assign(new Error("No mock process group"), { code: "ESRCH" });
+  });
+  const spawn = spyOn(Bun, "spawn").mockImplementation(() => {
+    throw new Error("Unexpected taskkill");
+  });
+  try {
+    await terminateProcessTree(handle, { platform: "linux" });
+    await terminateProcessTree(handle, { platform: "win32", force: true });
+    expect(spawn).not.toHaveBeenCalled();
+    expect(group).not.toHaveBeenCalled();
+    await terminateProcessTree(handle, { platform: "linux", force: true });
+    expect(group.mock.calls).toEqual([[-12345, "SIGKILL"]]);
+    expect(child.kill).not.toHaveBeenCalled();
+    expect(time.pending()).toBe(0);
+  } finally {
+    spawn.mockRestore();
+    group.mockRestore();
+    child.kill.mockRestore();
     time.dispose();
   }
 });

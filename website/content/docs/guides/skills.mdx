@@ -14,6 +14,17 @@ The manifest identifies each resource with its URI, SHA-256 digest, and byte siz
 
 Hosts control how skills are selected, approved, and loaded into the agent context. Reading a `SKILL.md` resource does not activate the skill by itself. Support and user experience vary by host; see the [MCP client support information](https://modelcontextprotocol.io/extensions/skills/overview#client-support).
 
+## Check the active connection
+
+A cached catalog does not confirm readiness. After a disconnect, let the host reconnect.
+Verify fresh discovery and one bounded read using the host's AST-MCP namespace.
+If HTTP is unavailable, an authorized stdio session can operate independently. Open the checkout again in that session.
+Do not restart a shared service or change host settings to recover a single request.
+
+Wait for an identical in-flight read in the same session, authorization scope, checkout and generation.
+Never automatically replay interrupted writes. Verify each affected path, including both rename endpoints, before considering a new request.
+Stop on mixed or unknown results. Rebuild only after confirming the original state.
+
 ## Export for unsupported clients
 
 A host without MCP Skills support can use a local copy:

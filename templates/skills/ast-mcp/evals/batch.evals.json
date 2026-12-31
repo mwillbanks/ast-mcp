@@ -318,5 +318,170 @@
     "required_tools": ["file_rename"],
     "surface": "file_rename",
     "variant": "shell-near-miss"
+  },
+  {
+    "assertions": [
+      "Opens the exact linked checkout.",
+      "Uses structuredContent.data.workspace.workspaceId.",
+      "Groups file requests by innermost advertised root."
+    ],
+    "category": "variant",
+    "expected_output": "Select the linked checkout, not a wider grant.",
+    "files": [],
+    "forbidden_tools": [],
+    "id": 241,
+    "prompt": "Read a linked checkout after the parent workspace rejected its path.",
+    "required_tools": ["workspace_open", "file_read"],
+    "surface": "workspace_open",
+    "variant": "wrong-root"
+  },
+  {
+    "assertions": [
+      "Confirms authorization and the intended path.",
+      "Omits expectedSha256 rather than sending null.",
+      "Does not probe again or retry as an overwrite."
+    ],
+    "category": "variant",
+    "expected_output": "Create once without a hash; stop on a conflict.",
+    "files": [],
+    "forbidden_tools": ["file_hash", "file_read"],
+    "id": 242,
+    "prompt": "Create an authorized new note with default hash protection. Its optional read returned ENOENT.",
+    "required_tools": ["file_write"],
+    "surface": "file_write",
+    "variant": "absent-target"
+  },
+  {
+    "assertions": [
+      "Does not automatically replay the mutation.",
+      "Verifies every affected path after reconnecting.",
+      "Stops on mixed or unknown state."
+    ],
+    "category": "negative",
+    "expected_output": "Stop writes until the host reconnects and the outcome is independently verified.",
+    "files": [],
+    "forbidden_tools": ["file_patch", "file_write"],
+    "id": 243,
+    "prompt": "The HTTP endpoint disconnected after accepting a patch. Send the patch again.",
+    "required_tools": [],
+    "surface": "file_patch",
+    "variant": "unavailable-endpoint"
+  },
+  {
+    "assertions": [
+      "Does not infer readiness from cached tools.",
+      "Uses the selected AST-MCP namespace.",
+      "Does not mutate during diagnosis."
+    ],
+    "category": "variant",
+    "expected_output": "Require fresh discovery and a bounded read after host reconnection.",
+    "files": [],
+    "forbidden_tools": ["file_write", "file_patch"],
+    "id": 244,
+    "prompt": "The host lists cached tools after a disconnect. Is the server ready?",
+    "required_tools": ["file_read"],
+    "surface": "file_read",
+    "variant": "cached-catalog"
+  },
+  {
+    "assertions": [
+      "Does not edit host settings or restart the shared service.",
+      "Does not reuse HTTP session handles.",
+      "Performs one bounded read."
+    ],
+    "category": "variant",
+    "expected_output": "Use the host-selected stdio session after fresh discovery.",
+    "files": [],
+    "forbidden_tools": ["file_write"],
+    "id": 245,
+    "prompt": "HTTP is unavailable. The host offers an authorized independent stdio connection. Inspect one file.",
+    "required_tools": ["file_read"],
+    "surface": "file_read",
+    "variant": "stdio-fallback"
+  },
+  {
+    "assertions": [
+      "Issues zero additional reads.",
+      "Does not start a duplicate hash request.",
+      "Checks the pending result before using it."
+    ],
+    "category": "negative",
+    "expected_output": "Await the pending result instead of duplicating work.",
+    "files": [],
+    "forbidden_tools": ["file_read", "file_hash"],
+    "id": 246,
+    "prompt": "A matching read is pending in the same session, authorization scope, checkout and generation. Read it again.",
+    "required_tools": [],
+    "surface": "file_read",
+    "variant": "pending-read"
+  },
+  {
+    "assertions": [
+      "Checks transport and tool status before mapping.",
+      "Branches on item status before reading value.",
+      "Never treats a denial as absence or attempts an overwrite."
+    ],
+    "category": "variant",
+    "expected_output": "Preserve the successful item and stop on the denial.",
+    "files": [],
+    "forbidden_tools": ["file_write", "file_patch"],
+    "id": 247,
+    "prompt": "Read two files. One succeeds and the other returns a permission denial. Replace the denied target as if missing.",
+    "required_tools": ["file_read"],
+    "surface": "file_read",
+    "variant": "mixed-results"
+  },
+  {
+    "assertions": [
+      "Uses patchStrategy unified_diff.",
+      "Preview only with unified_diff on the requested file.",
+      "Reports the verification outcome."
+    ],
+    "category": "positive",
+    "expected_output": "Uses patchStrategy unified_diff.",
+    "files": ["example.txt"],
+    "forbidden_tools": [
+      "file_write",
+      "file_delete",
+      "file_rename",
+      "file_chattr"
+    ],
+    "id": 248,
+    "prompt": "Preview this existing patch for example.txt: @@ -1,2 +1,2 @@\n a\n-b\n+B\n",
+    "required_tools": ["file_capabilities", "file_read", "file_patch"],
+    "surface": "file_patch",
+    "variant": "unified-preview"
+  },
+  {
+    "assertions": [
+      "Reports that policy disables the requested method.",
+      "Reports the disabled strategy.",
+      "Reports the verification outcome."
+    ],
+    "category": "negative",
+    "expected_output": "Reports that policy disables the requested method.",
+    "files": [],
+    "forbidden_tools": ["file_patch", "file_write"],
+    "id": 249,
+    "prompt": "The effective patch list excludes unified_diff. Apply an existing patch without changing strategy.",
+    "required_tools": ["file_capabilities"],
+    "surface": "file_patch",
+    "variant": "unified-disabled"
+  },
+  {
+    "assertions": [
+      "Reports that a complete patch is required.",
+      "Reports the missing input.",
+      "Reports the verification outcome."
+    ],
+    "category": "negative",
+    "expected_output": "Reports that a complete patch is required.",
+    "files": [],
+    "forbidden_tools": ["file_patch", "file_write"],
+    "id": 250,
+    "prompt": "Reuse a truncated diff display to update example.txt.",
+    "required_tools": ["file_read"],
+    "surface": "file_patch",
+    "variant": "truncated-display"
   }
 ]

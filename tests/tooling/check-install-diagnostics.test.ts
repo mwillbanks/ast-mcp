@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 
@@ -10,14 +10,6 @@ afterEach(async () => {
   await Promise.all(
     created.splice(0).map((root) => rm(root, { recursive: true, force: true })),
   );
-});
-
-test("standalone checker keeps exact canonical release helper", async () => {
-  const [canonical, bundled] = await Promise.all([
-    readFile("src/runtime/release.ts", "utf8"),
-    readFile("templates/skills/ast-mcp/scripts/release.ts", "utf8"),
-  ]);
-  expect(bundled).toBe(canonical);
 });
 
 test("missing installation still attempts a fresh release check without claiming a running version", async () => {

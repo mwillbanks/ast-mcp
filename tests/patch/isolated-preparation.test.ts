@@ -13,7 +13,10 @@ let time: MockTime;
 beforeEach(() => {
   time = createMockTime();
 });
-function success(message: any, worker: ControlledWorker) {
+function success(
+  message: { context: { original: string }; strategy: string },
+  worker: ControlledWorker,
+) {
   worker.emit("message", {
     ok: true,
     patch: {
@@ -24,6 +27,44 @@ function success(message: any, worker: ControlledWorker) {
 }
 
 describe("isolated patch preparation", () => {
+  test("unified diff bytes, deadline and cancellation share admission", async () => {
+    const input = {
+      ...context(),
+      aiderBlocks: [],
+      unifiedDiff: "@@ -1 +1 @@\n-old\n+" + "n".repeat(1024) + "\n",
+    };
+    input.capabilities.effective.patch.push("unified_diff");
+    await expect(
+      new PatchPreparationPool({ maxBytes: 1024 }).prepare(
+        "unified_diff",
+        input,
+      ),
+    ).rejects.toMatchObject({ code: "patch_queue_full" });
+    for (const abort of [true, false]) {
+      const worker = new ControlledWorker();
+      const pool = new PatchPreparationPool({
+        timeoutMs: 100,
+        workerFactory: () => worker.asWorker(),
+      });
+      const controller = new AbortController();
+      const pending = pool
+        .prepare("unified_diff", { ...input, signal: controller.signal })
+        .catch((error) => error);
+      expect(await worker.posted.promise).toMatchObject({
+        strategy: "unified_diff",
+        context: { unifiedDiff: input.unifiedDiff, filePath: input.filePath },
+      });
+      if (abort) controller.abort();
+      else await time.advanceBy(100);
+      expect(await pending).toMatchObject({
+        code: abort ? "aborted" : "patch_timeout",
+      });
+      await worker.terminationRequested.promise;
+      await flushMicrotasks();
+      expect(time.pending()).toBe(0);
+    }
+  });
+
   test("failed termination cannot free a quarantined worker slot", async () => {
     const worker = new ControlledWorker(success);
     worker.terminate = () => {
@@ -58,6 +99,60 @@ describe("isolated patch preparation", () => {
     expect((await second).candidate).toBe("const value = 1;");
     await first;
     await flushMicrotasks();
+  });
+
+  test("projects only admitted operations and flags, not the runtime request", async () => {
+    const worker = new ControlledWorker(success);
+    const pool = new PatchPreparationPool({
+      workerFactory: () => worker.asWorker(),
+    });
+    const input = Object.assign(context(), {
+      request: { original: "duplicated", callback: () => {} },
+      actual: "private",
+    });
+    const pending = pool.prepare("aider_block", input);
+    input.aiderBlocks[0]!.search = "changed";
+    input.capabilities.effective.aiderMatchers.length = 0;
+    await pending;
+    expect(
+      ((await worker.posted.promise) as { context: unknown }).context,
+    ).toEqual({
+      original: "const value = 1;",
+      language: "typescript",
+      aiderBlocks: context().aiderBlocks,
+      capabilities: {
+        effective: { aiderMatchers: ["exact"], patch: ["ast", "aider_block"] },
+      },
+    });
+    await flushMicrotasks();
+  });
+
+  test("materializes one source per lane and drops cancelled or expired waiters", async () => {
+    const pool = new PatchPreparationPool({ maxWorkers: 1, timeoutMs: 100 });
+    const hold = Promise.withResolvers<void>();
+    let loaded = 0;
+    const first = pool.withSourceLane(undefined, async () => {
+      loaded++;
+      await hold.promise;
+    });
+    const load = async () => {
+      loaded++;
+    };
+    const cancel = new AbortController();
+    const cancelled = pool.withSourceLane(cancel.signal, load);
+    cancel.abort();
+    await expect(cancelled).rejects.toMatchObject({ code: "aborted" });
+    const expired = pool
+      .withSourceLane(undefined, load)
+      .catch((error) => error);
+    await time.advanceBy(100);
+    expect(await expired).toMatchObject({ code: "patch_timeout" });
+    const next = pool.withSourceLane(undefined, load);
+    expect(loaded).toBe(1);
+    hold.resolve();
+    await Promise.all([first, next]);
+    expect(loaded).toBe(2);
+    expect(time.pending()).toBe(0);
   });
 
   test("the active preparation deadline rejects at its exact boundary", async () => {
@@ -218,7 +313,14 @@ describe("isolated patch preparation", () => {
     await expect(
       clone.prepare("aider_block", {
         ...context(),
-        mode: (() => {}) as unknown as number,
+        aiderBlocks: [
+          {
+            get search(): string {
+              throw new Error("invalid operation");
+            },
+            replace: "",
+          },
+        ],
       }),
     ).rejects.toMatchObject({ code: "patch_worker_start" });
     const rejected = new PatchPreparationPool({

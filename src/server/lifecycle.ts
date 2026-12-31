@@ -1,3 +1,4 @@
+import type { DebugLog } from "../runtime/debug-log";
 import {
   installProcessFailureHandlers,
   installProcessSignalHandlers,
@@ -10,11 +11,9 @@ export {
   installProcessSignalHandlers,
 };
 
-export function createProcessServer() {
-  const server = createServer({}, {}, {}, { transport: "stdio" });
+export function createProcessServer(debug?: DebugLog) {
+  const server = createServer({}, { debug }, {}, { transport: "stdio" });
   const close = server.close.bind(server);
-  let disposeSignals: (() => void) | undefined;
-  let disposeFailures: (() => void) | undefined;
   let closing: Promise<void> | undefined;
   server.close = () => {
     closing ??= Promise.resolve().then(async () => {
@@ -25,6 +24,7 @@ export function createProcessServer() {
       try {
         await close();
       } finally {
+        await debug?.close();
         clearTimeout(deadline);
         disposeSignals?.();
         disposeFailures?.();
@@ -32,8 +32,10 @@ export function createProcessServer() {
     });
     return closing;
   };
-  disposeSignals = installProcessSignalHandlers(server.close.bind(server));
-  disposeFailures = installProcessFailureHandlers(
+  const disposeSignals = installProcessSignalHandlers(
+    server.close.bind(server),
+  );
+  const disposeFailures = installProcessFailureHandlers(
     server.close.bind(server),
     process,
     5000,

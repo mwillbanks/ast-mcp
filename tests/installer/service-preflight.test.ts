@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 
 import { install } from "../../src/installer";
+import { createServicePlan } from "../../src/installer/service";
 import { absentServiceStateQuery } from "../support/service-state";
 
 const created: string[] = [];
@@ -53,6 +54,30 @@ test("service preflight rejects occupied ports before configuration mutation", a
   await expect(access(path.join(root, "ast-mcp.toml"))).rejects.toThrow();
   await expect(access(path.join(root, ".codex/config.toml"))).rejects.toThrow();
 });
+
+test.each(["darwin", "linux"] as const)(
+  "keeps %s restart ownership and supervision opt-in",
+  (platform) => {
+    const options = {
+      platform,
+      cliEntry: "ast-mcp",
+      home: os.tmpdir(),
+      scope: "global" as const,
+      root: os.tmpdir(),
+      endpoint: {
+        host: "127.0.0.1",
+        port: 3768,
+        url: "http://127.0.0.1:3768/mcp",
+      },
+    };
+    expect(createServicePlan(options).content).not.toContain("--supervise");
+    const supervised = createServicePlan({ ...options, supervise: true });
+    expect(supervised.content).toContain("--supervise");
+    expect(supervised.content).toContain(
+      platform === "linux" ? "Restart=on-failure" : "<key>KeepAlive</key>",
+    );
+  },
+);
 
 test("Windows managed services fail before configuration mutation", async () => {
   const root = await temporary("ast-mcp-service-windows-");

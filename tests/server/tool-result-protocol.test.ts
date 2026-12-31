@@ -7,7 +7,10 @@ import { InMemoryTransport } from "@modelcontextprotocol/server";
 
 import { clearConfigCache } from "../../src/config";
 import { configRegistry } from "../../src/config/registry";
-import { negotiatedToolResult } from "../../src/helpers/mcp-schema";
+import {
+  negotiatedToolResult,
+  toolSuccess,
+} from "../../src/helpers/mcp-schema";
 import { createServer } from "../../src/server";
 
 const cleanups: Array<() => Promise<void>> = [];
@@ -15,7 +18,11 @@ afterEach(async () => {
   while (cleanups.length > 0) await cleanups.pop()?.();
 });
 
-async function callFileHash(protocolVersion: string, listTools = false) {
+async function callFileHash(
+  protocolVersion: string,
+  listTools = false,
+  mode: "success" | "mixed" | "missing" = "success",
+) {
   const root = await mkdtemp(path.join(os.tmpdir(), "ast-mcp-result-era-"));
   await mkdir(path.join(root, ".git"));
   await writeFile(
@@ -76,10 +83,47 @@ async function callFileHash(protocolVersion: string, listTools = false) {
   } as never);
   if (listTools) return request(2, "tools/list", {});
   return request(2, "tools/call", {
-    arguments: { filePaths: [path.join(root, "value.txt")] },
+    arguments: {
+      filePaths: [
+        ...(mode !== "success" ? [path.join(root, "missing.txt")] : []),
+        ...(mode !== "missing" ? [path.join(root, "value.txt")] : []),
+      ],
+    },
     name: "file_hash",
   });
 }
+
+test("all-rejected batches signal tool failure before any item access", async () => {
+  for (const version of ["2025-11-25", "2025-03-26"]) {
+    const result = await callFileHash(version, false, "missing");
+    expect(result.isError).toBe(true);
+    const failure =
+      result.structuredContent ?? JSON.parse(result.content[0].text);
+    expect(failure).toMatchObject({
+      ok: false,
+      error: { code: "file_not_found" },
+    });
+    expect(failure).not.toHaveProperty("data");
+  }
+});
+
+test("mixed replies preserve item order in both protocol eras", async () => {
+  for (const version of ["2025-11-25", "2025-03-26"]) {
+    const result = await callFileHash(version, false, "mixed");
+    expect(result.isError).not.toBe(true);
+    const data =
+      result.structuredContent?.data ?? JSON.parse(result.content[0].text);
+    expect(Array.isArray(data.files)).toBe(true);
+    for (const item of data.files) {
+      if (item.status === "fulfilled") expect(item.value.size).toBe(6);
+      else expect(item).not.toHaveProperty("value");
+    }
+    expect(data.files).toMatchObject([
+      { status: "rejected", error: { code: "ENOENT" } },
+      { status: "fulfilled", value: { size: 6 } },
+    ]);
+  }
+});
 
 test("structured-content clients receive one structured payload", async () => {
   const result = await callFileHash("2025-11-25");
@@ -108,6 +152,37 @@ test("tools/list advertises outputSchema only to structured-content clients", as
     modern.tools.find((tool: { name: string }) => tool.name === "file_hash")
       .outputSchema,
   ).toBeDefined();
+});
+
+test("negotiation does not render discarded success text", () => {
+  let renders = 0;
+  const data = {
+    toJSON() {
+      renders++;
+      return { full: true };
+    },
+  };
+  const modern = negotiatedToolResult(toolSuccess(data), "2025-06-18");
+  expect(modern.content).toEqual([]);
+  expect(renders).toBe(0);
+  const compact = () => {
+    renders++;
+    return '{"short":true}';
+  };
+  expect(
+    negotiatedToolResult(toolSuccess(data, compact), "2026-07-28").content,
+  ).toEqual([]);
+  expect(renders).toBe(0);
+  const legacy = negotiatedToolResult(toolSuccess(data, compact), "2025-03-26");
+  expect(JSON.stringify(legacy.content)).toEqual(
+    JSON.stringify([{ text: '{"short":true}', type: "text" }]),
+  );
+  expect(legacy.content[0]?.text).toBe('{"short":true}');
+  expect(renders).toBe(1);
+  const unknown = negotiatedToolResult(toolSuccess(data), undefined);
+  expect(unknown.content[0]?.text).toBe('{"full":true}');
+  expect(unknown.structuredContent.data).toBe(data);
+  expect(renders).toBe(2);
 });
 
 test("unknown protocol revisions keep both payloads and non-text content survives", () => {

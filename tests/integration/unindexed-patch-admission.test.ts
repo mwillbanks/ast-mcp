@@ -16,6 +16,7 @@ import {
   withResolvedConfig,
 } from "../../src/config";
 import { createIdentity } from "../../src/intelligence/contracts";
+import * as mutations from "../../src/intelligence/mutation";
 import { activeMutationLifecycle } from "../../src/intelligence/mutation/lifecycle";
 import {
   mutationTransactionLockPath,
@@ -157,6 +158,55 @@ test.skipIf(unsupported)(
               tryPatchWithoutAdmission({ [file]: receipt }, undefined),
             ).rejects.toMatchObject({ code: "preview_receipt_unknown" });
 
+            const reverse = {
+              patchStrategy: "unified_diff" as const,
+              unifiedDiff:
+                "--- a/source.ts\n+++ b/source.ts\n@@ -1 +1 @@\n-" +
+                updated +
+                "+" +
+                original,
+              expectedSha256: sha256(updated),
+            };
+            const submitted = tryPatchWithoutAdmission(
+              { [file]: reverse },
+              undefined,
+            );
+            reverse.unifiedDiff = "changed after submit";
+            expect(await submitted).toMatchObject({
+              files: {
+                "source.ts": {
+                  strategy: "unified_diff",
+                  sha256: sha256(original),
+                },
+              },
+            });
+            expect(await readFile(file, "utf8")).toBe(original);
+            const identity = spyOn(mutations, "mutationOperationId");
+            try {
+              const unifiedDiff = "@@ -1 +1 @@\n-" + original + "+" + updated;
+              const preview = await patchFiles({
+                [file]: {
+                  patchStrategy: "unified_diff",
+                  expectedSha256: sha256(original),
+                  unifiedDiff,
+                  preview: true,
+                },
+              });
+              const { previewReceipt } = (
+                preview.files as Record<string, { previewReceipt: string }>
+              )["source.ts"]!;
+              await patchFiles({
+                [file]: { expectedSha256: sha256(original), previewReceipt },
+              });
+              expect(identity.mock.calls.at(-1)?.[0]).toMatchObject({
+                operationDigests: [
+                  { filePath: file, sha256: sha256(unifiedDiff) },
+                ],
+              });
+              expect(await readFile(file, "utf8")).toBe(updated);
+            } finally {
+              identity.mockRestore();
+            }
             const store = await LanceIntelligenceStore.open(
               workspace.storageDomain,
             );

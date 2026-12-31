@@ -10,6 +10,91 @@ The benchmark entry point is `scripts/benchmark/benchmark-file-operations.ts`.
 This record summarizes existing measurements; its creation did not run new experiments.
 Detailed investigation evidence and original raw observations are preserved in the [benchmark evidence record](https://github.com/mwillbanks/ast-mcp/issues/50#issuecomment-6500321010).
 
+## Isolated reliability experiments
+
+Run the [integration checks](ci.md#isolated-reliability-checks) before comparing builds. For one local observation, run:
+
+```bash
+bun -e 'import { runReliabilityScenario as run } from "./scripts/benchmark/shared-runtime-baseline.ts"; console.log(await run({transport:"legacy", mode:"mixed", rounds:6, instrument:false}))'
+```
+
+Each run uses a temporary checkout, home, state directory and telemetry stub. HTTP binds to a loopback port that the OS selects.
+The parent samples process memory and stops a case after 45 seconds or a sample above 768 MiB.
+These test limits do not change the serving policy. Sampling can miss short peaks.
+
+Compare the same input and Bun version on one machine. Set `source` to the absolute path of the control checkout.
+Use `bundle: true` after building to exercise the selected checkout's bundle. Keep instrumented runs separate because the probe changes execution.
+The empty-stream, Aider and stall probes require source modules from that checkout. They reject bundles before setup.
+The blocked debug sink requires local source. Stalls require one HTTP round on a system with `SIGSTOP`.
+Use HTTP for cancellation and slow readers. Reconnection requires legacy HTTP and at least two rounds.
+The empty-stream result counts rounds without independent progress in `progressFailures`. Only uninterrupted success sets `progress` to true.
+Git reads check committed bytes against a deliberately different working file. Indexed comparisons verify distinct working and committed anchor values.
+The baseline report separates the runner's Bun version from each executable's runtime. Unidentified runtimes report `unknown`; shared brokers require a verified version.
+The mixed case checks 1, 4 and 6 reads plus 11 hashes per round. Only HTTP supports `overlapWrites: true` to add six concurrent guarded edits.
+HTTP overlaps the batches. The stdio client sends them in order. The harness checks every item and verifies each edit against the file and returned digest.
+The latency percentiles cover rounds, not individual calls or server startup. Small samples do not establish a release regression.
+
+The test-only preload reports array length, element kind and package-relative frames at powers of two from 65,536.
+It stops at 1,048,576 entries. A finite retaining control tests the probe. The production reader must yield to an independent request and return the trailing bytes.
+An injected stream can expose a defect without identifying the historical crash trigger.
+Keep attribution open until two fresh ordinary runs identify the same growing call site, a control removes the producer and the fix prevents recurrence.
+Collect private [diagnostics](../website/content/docs/guides/connection-diagnosis.mdx) only with operator consent. Do not publish raw logs.
+
+### Local reliability observations
+
+Bun 1.5.0 ran these cases on the same machine. A is source revision `758cdb4`.
+B is the working candidate with CLI source digest `4de9d07e4cca`. C is its local bundle with digest `8a127dd3c801`.
+Peak and idle show process group RSS in MiB. Idle is a single sample after 100 ms, not a retained memory trend.
+These samples exclude detached Git processes. The current sampler also follows observed descendants across process groups.
+Heap and external show separate Bun counters in MiB. Do not add them to RSS. Latencies use milliseconds.
+
+| Case      | Build | Platform     | Rounds | Completed | Rejected |  Peak |  Idle | Heap | External |    p50 |    p95 |    p99 |
+| --------- | ----- | ------------ | -----: | --------: | -------: | ----: | ----: | ---: | -------: | -----: | -----: | -----: |
+| before    | A     | darwin-arm64 |      6 |       132 |        0 | 159.5 | 159.5 | 73.1 |     59.7 |   90.4 |  103.3 |  103.3 |
+| normal    | B     | darwin-arm64 |      6 |       132 |        0 | 167.2 | 167.2 | 27.7 |     14.4 |   90.8 |  118.5 |  118.5 |
+| oldWrites | A     | darwin-arm64 |      3 |        84 |        0 | 238.5 | 238.4 | 51.2 |     37.3 |  350.4 |  370.4 |  370.4 |
+| writes    | B     | darwin-arm64 |      3 |        84 |        0 | 213.0 | 212.9 | 35.6 |     21.6 |  377.4 |  392.9 |  392.9 |
+| oldProbe  | A     | darwin-arm64 |      1 |         1 |        0 | 183.9 | 183.9 | 23.9 |      9.3 |   97.0 |   97.0 |   97.0 |
+| probe     | B     | darwin-arm64 |      1 |         1 |        0 | 175.8 | 175.8 | 25.0 |     11.6 |   92.3 |   92.3 |   92.3 |
+| modern    | B     | darwin-arm64 |      6 |       132 |        0 | 191.2 | 191.2 | 35.9 |     21.5 |  107.3 |  115.7 |  115.7 |
+| stdio     | B     | darwin-arm64 |      6 |       132 |        0 | 164.7 | 164.7 | 78.2 |     64.6 |  165.0 |  179.0 |  179.0 |
+| bundle    | C     | darwin-arm64 |      6 |       132 |        0 | 220.1 | 220.1 | 28.9 |     15.2 |   95.5 |  191.2 |  191.2 |
+| aider     | B     | darwin-arm64 |      3 |         3 |        3 | 207.5 | 207.5 | 32.8 |     21.3 |   79.0 |   89.4 |   89.4 |
+| stall     | B     | darwin-arm64 |      1 |         0 |        0 | 208.3 |   0.0 |    — |        — | 1859.5 | 1859.5 | 1859.5 |
+
+The first two pairs compare mixed reads and overlapping writes. The next pair injects 524,288 empty fragments.
+Only the control reader accumulated fragments at `src/runtime/subprocess.ts:38`. The candidate delivered the trailing bytes and allowed another request before EOF.
+The Aider case counts three expected misses and three successful follow-up hashes. The control worker crossed the external memory limit on the same input.
+The stall case measures deliberate retirement, including startup, with a test policy. No ordinary case established the historical trigger.
+
+### First verified result and work per run
+
+This separate local comparison used Bun 1.5.0 on macOS arm64, legacy HTTP and `measureCopies: true` with array tracing off.
+A is `758cdb4`. B is the working candidate. The empty case injects 524,288 fragments per round.
+The slow reader consumes one 120,002-byte note per round. All cases had zero rejections and no remaining descendants.
+
+First is median milliseconds from round start to the first verified item. For injected fragments that item is the independent hash.
+CPU is cumulative serving process user plus system milliseconds across rounds, excluding startup, idle sampling and subprocesses.
+Depth counts peak outstanding client tool calls awaiting results, not internal worker jobs.
+Bytes counts `Buffer.copy` return values and `Buffer.from(Uint8Array)` output sizes in the main serving thread.
+It excludes native and VM allocations, conversions from strings and other copy paths. The optional wrappers can change runtime performance.
+The last five columns show round latency in milliseconds and sampled process tree RSS in MiB.
+
+| Case          | Build | Rounds | Items | First |   CPU | Depth |  Bytes |   p50 |   p95 |   p99 |  Peak |  Idle |
+| ------------- | ----- | -----: | ----: | ----: | ----: | ----: | -----: | ----: | ----: | ----: | ----: | ----: |
+| mixed         | A     |      6 |   132 |  68.4 | 385.2 |     4 |  31470 | 147.7 | 150.8 | 150.8 | 160.5 | 156.1 |
+| mixed         | B     |      6 |   132 |  83.9 | 481.2 |     4 |  23886 | 175.9 | 190.2 | 190.2 | 167.3 | 163.1 |
+| empty         | A     |      3 |     3 | 119.2 | 229.4 |     1 |   3042 | 119.3 | 119.9 | 119.9 | 203.1 | 203.1 |
+| empty         | B     |      3 |     3 |  78.4 | 205.4 |     1 |   2094 | 128.7 | 133.8 | 133.8 | 180.7 | 172.4 |
+| slow-reader   | A     |      3 |     3 |  70.5 |  62.4 |     1 | 362850 |  70.5 |  73.1 |  73.1 | 154.1 | 153.2 |
+| slow-reader   | B     |      3 |     3 |  72.6 |  77.6 |     1 | 361902 |  72.6 |  82.4 |  82.4 | 154.5 | 151.5 |
+| blocked       | B     |      6 |   132 |  81.8 | 497.7 |     4 |  23886 | 181.6 | 198.6 | 198.6 | 165.9 | 163.3 |
+| blocked + SDK | B     |      6 |   132 |  85.3 | 539.8 |     4 |  23886 | 178.7 | 202.9 | 202.9 | 176.8 | 173.3 |
+
+Mixed first results were slower on B in this run, while the injected hash completed earlier. These observations do not establish causation.
+The blocked cases hold the first private log write until all tool calls finish. The harness then releases it and requires a successful write.
+The telemetry stub saw zero requests with the SDK disabled and one with it enabled. A log that fails to open cannot pass this check.
+
 ## Runtime, workload, and method
 
 The measured host used Bun 1.4.4, macOS 27.0.0, arm64, Apple M5 Max, and 128 GiB physical memory.

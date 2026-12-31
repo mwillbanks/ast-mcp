@@ -95,6 +95,22 @@ function result(batch: Record<string, unknown>, file: string) {
   )[file]!;
 }
 
+test("unified diff candidates remain subject to required SQL validation", async () => {
+  await project(async (root, source, file) => {
+    await expect(
+      patchFile({
+        filePath: file,
+        expectedSha256: sha256(source),
+        patchStrategy: "unified_diff",
+        unifiedDiff: "@@ -1 +1 @@\n-SELECT 1;\n+SELECT FROM;\n",
+        sql: { policy: "required", dialect },
+      }),
+    ).rejects.toMatchObject({ code: "sql_validation_rejected" });
+    expect(await readFile(file, "utf8")).toBe(source);
+    await expectNoCandidates(root);
+  });
+});
+
 test("SQL preview and receipt commit allow generic grammar recovery without dialect selection", async () => {
   await project(async (_root, source, file) => {
     const before = loads;

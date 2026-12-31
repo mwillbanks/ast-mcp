@@ -2,7 +2,9 @@ import path from "node:path";
 
 import { resolveConfig } from "../config";
 import { inspectHostConfiguration } from "../installer/diagnostics";
+import { inspectDebugLog } from "../runtime/debug-log";
 import { collectDiagnostics } from "../runtime/diagnostics";
+import { pressureBuild } from "../runtime/pressure";
 import {
   parseOutputArguments,
   selectOutputFormat,
@@ -94,7 +96,12 @@ export async function runDoctorCli(
         ? "human"
         : "json");
   writeCliOutput(
-    { ...diagnostics, host },
+    {
+      ...diagnostics,
+      debug: await inspectDebugLog(context),
+      server: { ...diagnostics.server, ...pressureBuild() },
+      host,
+    },
     output,
     "AST-MCP diagnostics",
     context.write,

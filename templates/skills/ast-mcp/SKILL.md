@@ -48,12 +48,18 @@ Bind index publications and evidence to their checkout and content generation. U
 
 ## Check availability
 
-1. Confirm that file tools and direct intelligence tools are callable.
+1. Reuse live sessions. Confirm that file tools and direct intelligence tools are callable. A cached tool list does not prove readiness.
 2. If tools are missing or disconnected, stop mutation and load the installation reference.
 3. Let the host reconnect the server, then verify discovery and a bounded read.
 4. Reinspect pending files after any connection failure. Never switch to another writer.
 
+Never replay an interrupted mutation automatically. Independently check every affected path, including both rename endpoints and deletion targets.
+If all paths match the candidate, stop. Only a verified original state permits a fresh guarded attempt. Confirm absence for creation.
+Stop on mixed, inaccessible, or third-party state. Use separate stdio hosts when clients need independent process lifetimes.
+
 ## Explore local code
+
+Wait for an identical pending read instead of sending a duplicate. Share it only within the same session, authorization scope, checkout, and workspace generation.
 
 1. Start unfamiliar work with `digest`. Use `map` for file structure and `show` for symbols.
 2. Use `search` or `find_related` for discovery, and `context` for nearby calls.
@@ -73,12 +79,14 @@ Git metadata, validation, external transcripts, and runtime reproduction remain 
 ## Select a workspace
 
 1. Call `workspace_open` for the exact checkout and revision.
-2. Pass its `workspaceId` to indexed tools and subsequent workspace-scoped calls.
+2. Read `structuredContent.data.workspace.workspaceId` from the successful response. For legacy text, decode the data below and use `data.workspace.workspaceId`. Pass it to indexed tools and subsequent workspace-scoped calls.
 3. Use `workspace_status` to inspect open workspaces.
 4. Build or refresh the index before indexed retrieval when necessary.
 5. Treat commit, branch, tag, and index revisions as immutable.
 6. Preserve evidence and citation ranges when using retrieval or optional generation.
 
+Group file batches by innermost advertised root. Check file authorization separately from workspace selection.
+An authorized absolute file path does not expand the project root for code intelligence.
 Modern HTTP has no implicit workspace selection across requests.
 Pass the returned `workspaceId` explicitly.
 The `workspaceId` stays stable as working files, commits, and branches change.
@@ -87,15 +95,18 @@ Each checkout has an independent content generation. Reopen after changes to con
 
 ## Write through guarded tools
 
-1. Inspect each target. Call `file_capabilities` when method support is uncertain.
-2. Select `ast` for structural patches or `aider_block` for small, uniquely anchored text changes.
+1. Inspect existing targets. Call `file_capabilities` when method support is uncertain.
+2. Choose `ast` for structural rules, `aider_block` for unique text anchors, or `unified_diff` for an existing single-file patch.
+   Available since `NEXT_RELEASE`: check `tools/list` for `unifiedDiff` on older hosts and `file_capabilities` for effective strategies. Never assume support from a cached catalog.
 3. Preview AST matches with bounded `run` calls. Reject capped output.
 4. Patch directly by default. Use `file_patch` with `preview: true` only for AST rules or an uncertain match.
-   Results report `changedLines`. Add `diff: true` only when you need the unified diff.
+   Set `files[path].preview` and `files[path].diff` per entry, not at the top level. Results report `changedLines`.
 5. Reuse the `sha256` from the preceding `file_read` as each target's `expectedSha256`. Call `file_hash` only with no prior read or a suspected-stale read.
 6. Send one path-keyed `files` batch with each target's `expectedSha256`.
-7. Use ordered `astRules` or `aiderBlocks` with the selected `patchStrategy`.
-8. Use `file_write` for new files or permitted whole-file replacement.
+7. Send only the selected strategy’s `astRules`, `aiderBlocks`, or `unifiedDiff` through `file_patch`.
+   Bun can relocate a matching hunk to nearby lines even with zero fuzz. Preview repeated context and check the location. `diff: true` requests display only. Never reuse abbreviated output as patch input.
+8. For authorized new files under default hash protection, use `file_write` without `expectedSha256`. Never send `null` or repeat existence probes.
+   A hash alone cannot authorize structural overwrite. Patch structurally rewritable files with AST rules.
 9. Use `file_rename` for guarded moves. Destinations must not exist.
 10. Use `file_chattr` for metadata and `file_delete` for deletion.
 11. Verify changed files, then run repository validation.
@@ -106,6 +117,79 @@ Preview returns the unformatted candidate. Commit writes that candidate.
 Mutation batches contain at most 50 requests. Rename batches create authorized missing parents without marker files.
 Batch preflight checks all targets. Do not assume whole-batch crash atomicity.
 Inspect incomplete and truncated bulk intelligence coverage, including budget omissions. Narrow the scope before treating missing matches as evidence.
+
+Example tools/call inputs. Replace paths, hash and exact text with inspected values. Use the host's AST-MCP namespace.
+
+```json
+{
+  "name": "file_read",
+  "arguments": {
+    "files": [
+      { "filePath": "/repo/notes.txt", "mode": "text", "lines": [0, 20] }
+    ]
+  }
+}
+```
+
+```json
+{
+  "name": "file_patch",
+  "arguments": {
+    "files": {
+      "/repo/notes.txt": {
+        "expectedSha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "patchStrategy": "aider_block",
+        "aiderBlocks": [
+          { "search": "Status: pending", "replace": "Status: ready" }
+        ],
+        "preview": true,
+        "diff": true
+      }
+    }
+  }
+}
+```
+
+For an authorized new file with default hash protection, omit the hash. Never send `null` or probe repeatedly.
+A hash does not authorize structural overwrite. Patch existing structurally rewritable files instead.
+
+```json
+{
+  "name": "file_write",
+  "arguments": {
+    "files": { "/repo/new.txt": { "content": "New note\n" } }
+  }
+}
+```
+
+## Interpret results
+
+Check the transport and JSON-RPC response first. Stop on tool errors (`isError` or `structuredContent.ok: false`).
+Read `structuredContent.data` on success. Legacy text-only results encode that data directly as JSON.
+For `file_read`, `file_hash`, and `file_capabilities`, verify `data.files` is an array before mapping.
+Only read `value` on fulfilled items. Keep successful siblings. Inspect each rejected item's `error`.
+All-rejected batches fail at tool level. Treat missing optional files as absent only after checking path and authorization.
+
+Example: reuse an identical pending read for the same authorized scope. Pass the host's tool caller and the original read arguments.
+The caller rejects transport and JSON-RPC failures. Inspect rejected items without reading their values or issuing writes.
+
+```js
+export function toolData(result) {
+  if (result.isError || result.structuredContent?.ok === false)
+    throw new Error("Tool failed", { cause: result });
+  return result.structuredContent
+    ? result.structuredContent.data
+    : JSON.parse(result.content[0].text);
+}
+
+export async function inspectNotes(call, pending, args) {
+  const data = toolData(await (pending ?? call("file_read", args)));
+  if (!Array.isArray(data.files)) throw new Error("Expected file results");
+  return data.files.map((item) =>
+    item.status === "fulfilled" ? { value: item.value } : { error: item.error },
+  );
+}
+```
 
 ## Stop and recover
 

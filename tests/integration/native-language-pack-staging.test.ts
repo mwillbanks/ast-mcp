@@ -13,6 +13,55 @@ import {
   setupPackage,
 } from "../../src/language-packs/catalog.ts";
 
+test.each(["valid", "digest", "abort"])(
+  "fragmented archive staging handles %s and removes incomplete output",
+  async (mode) => {
+    const stage = await mkdtemp(path.join(tmpdir(), "ast-mcp-fragments-"));
+    const target = path.join(stage, "grammar.tgz");
+    const bytes = Bun.gzipSync("test archive");
+    const controller = new AbortController();
+    let offset = 0;
+    let cancelled = 0;
+    const body = new ReadableStream<Uint8Array>({
+      pull(output) {
+        if (mode === "abort" && offset === 1) {
+          controller.abort(new Error("cancelled archive"));
+          return;
+        }
+        if (offset === bytes.length) return output.close();
+        output.enqueue(bytes.subarray(offset, ++offset));
+      },
+      cancel() {
+        cancelled++;
+        return new Promise<void>(() => {});
+      },
+    });
+    const network = mockFetch(() => new Response(body));
+    try {
+      const result = verifiedPackArchive(
+        "https://fixture.invalid/fragmented",
+        mode === "digest" ? "" : integrity(bytes),
+        controller.signal,
+        target,
+      );
+      if (mode === "valid") {
+        await result;
+        expect(await Bun.file(target).bytes()).toEqual(bytes);
+      } else {
+        await expect(result).rejects.toThrow(
+          mode === "abort" ? "cancelled archive" : "integrity mismatch",
+        );
+        await expect(stat(target)).rejects.toMatchObject({ code: "ENOENT" });
+      }
+      if (mode === "abort") expect(cancelled).toBe(1);
+      expect(body.locked).toBeFalse();
+    } finally {
+      network.mockRestore();
+      await rm(stage, { recursive: true, force: true });
+    }
+  },
+);
+
 const integrity = (bytes: Uint8Array) =>
   createHash("sha512").update(bytes).digest("base64");
 
@@ -26,10 +75,59 @@ const mockFetch = (respond: (url: string) => Response) =>
     ),
   );
 
+test("cancelled installs join child exit before the owner removes staging", async () => {
+  const stage = await mkdtemp(path.join(tmpdir(), "ast-mcp-pack-abort-"));
+  const controller = new AbortController();
+  const bytes = Bun.gzipSync("fixture");
+  const digest = integrity(bytes);
+  const network = mockFetch(() => new Response(bytes));
+  const reason = new Error("installer cancelled");
+  const started = Promise.withResolvers<void>();
+  const exit = Promise.withResolvers<number>();
+  const spawn = spyOn(Bun, "spawn").mockImplementation(() => {
+    started.resolve();
+    return { exited: exit.promise } as never;
+  });
+  let cleanupStarted = false;
+  const outcome = stagePackWithBun(
+    stage,
+    { ...nativePackDescriptor("go", "linux", "x64")!, integrity: digest },
+    controller.signal,
+    { ...setupPackage, integrity: digest },
+  )
+    .finally(async () => {
+      cleanupStarted = true;
+      await rm(stage, { recursive: true, force: true });
+    })
+    .catch((error: unknown) => error);
+  try {
+    await Promise.race([started.promise, outcome]);
+    expect(spawn).toHaveBeenCalledTimes(1);
+    expect(spawn.mock.calls[0]?.[1]).toMatchObject({
+      signal: controller.signal,
+    });
+    controller.abort(reason);
+    await stat(path.join(stage, "grammar.tgz"));
+    expect(cleanupStarted).toBeFalse();
+    exit.resolve(143);
+    expect(await outcome).toBe(reason);
+    await expect(stat(stage)).rejects.toMatchObject({ code: "ENOENT" });
+  } finally {
+    exit.resolve(143);
+    await outcome;
+    spawn.mockRestore();
+    network.mockRestore();
+  }
+});
+
 test("rejects archive HTTP failures and cancels a stream over its byte budget", async () => {
+  const stage = await mkdtemp(path.join(tmpdir(), "ast-mcp-budget-"));
+  const target = path.join(stage, "archive.tgz");
   let cancelled = false;
   const network = mockFetch((url) => {
     if (url.endsWith("/missing")) return new Response(null, { status: 404 });
+    if (url.endsWith("/exact"))
+      return new Response(new Uint8Array(16 * 1024 * 1024));
     return new Response(
       new ReadableStream({
         start(controller) {
@@ -44,18 +142,33 @@ test("rejects archive HTTP failures and cancels a stream over its byte budget", 
   try {
     const { signal } = new AbortController();
     await expect(
-      verifiedPackArchive("https://fixture.invalid/missing", "", signal),
+      verifiedPackArchive(
+        "https://fixture.invalid/missing",
+        "",
+        signal,
+        target,
+      ),
     ).rejects.toThrow("HTTP 404");
     await expect(
-      verifiedPackArchive("https://fixture.invalid/oversized", "", signal),
+      verifiedPackArchive("https://fixture.invalid/exact", "", signal, target),
+    ).rejects.toThrow("integrity mismatch");
+    await expect(
+      verifiedPackArchive(
+        "https://fixture.invalid/oversized",
+        "",
+        signal,
+        target,
+      ),
     ).rejects.toThrow("exceeds its size budget");
     expect(cancelled).toBe(true);
+    await expect(stat(target)).rejects.toMatchObject({ code: "ENOENT" });
     expect(network).toHaveBeenCalledWith("https://fixture.invalid/oversized", {
       redirect: "error",
       signal,
     });
   } finally {
     network.mockRestore();
+    await rm(stage, { recursive: true, force: true });
   }
 });
 
@@ -85,7 +198,10 @@ test("stages only verified local tarballs with lifecycle scripts disabled", asyn
     },
     { compress: "gzip" },
   ).bytes();
-  const invalidBytes = Buffer.from("not a package archive");
+  // Corrupt only the final gzip length byte, then pin the corrupt digest.
+  // This must fail in Bun extraction, not in the transport integrity guard.
+  const invalidBytes = Uint8Array.from(grammarBytes);
+  invalidBytes[invalidBytes.length - 1] = 1;
   const grammar = { ...pack, integrity: integrity(grammarBytes) };
   const setup = { ...setupPackage, integrity: integrity(setupBytes) };
   const good = await realpath(

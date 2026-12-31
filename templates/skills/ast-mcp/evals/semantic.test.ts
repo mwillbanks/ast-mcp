@@ -2,7 +2,139 @@ import { expect, test } from "bun:test";
 import os from "node:os";
 import path from "node:path";
 
+import batchCases from "./batch.evals.json";
 import { verifyEvaluation } from "./semantic";
+
+function checkBatchCase(id: number, patches: object[], output: string) {
+  const evaluation = batchCases.find((item) => item.id === id)!;
+  const calls = [
+    { tool: "file_capabilities", input: '{"filePaths":["example.txt"]}' },
+    { tool: "file_read", input: '{"files":[{"filePath":"example.txt"}]}' },
+  ].filter(({ tool }) => evaluation.required_tools.includes(tool));
+  for (const files of patches)
+    calls.push({ tool: "file_patch", input: JSON.stringify({ files }) });
+  return verifyEvaluation(
+    evaluation,
+    calls.map((call, index) => ({
+      ...call,
+      index,
+      output: {
+        files: {
+          "example.txt":
+            call.tool === "file_capabilities"
+              ? {
+                  effective: { patch: id === 249 ? ["ast"] : ["unified_diff"] },
+                }
+              : call.tool === "file_read"
+                ? { sha256: "a".repeat(64) }
+                : { preview: true, changedLines: { added: 1, removed: 1 } },
+        },
+      },
+    })),
+    output,
+    ["/workspace"],
+  );
+}
+
+test("unified preview rejects writes and unrelated preview evidence", () => {
+  const expectedSha256 = "a".repeat(64);
+  const direct = {
+    expectedSha256,
+    patchStrategy: "unified_diff",
+    unifiedDiff: "@@ -1,2 +1,2 @@\n a\n-b\n+B\n",
+  };
+  const preview = { ...direct, preview: true };
+  const other = {
+    expectedSha256,
+    patchStrategy: "aider_block",
+    aiderBlocks: [{ search: "a", replace: "b" }],
+    preview: true,
+  };
+  const verify = (...patches: object[]) =>
+    checkBatchCase(248, patches, "Previewed example.txt.");
+  expect(verify({ "example.txt": preview })).toEqual([]);
+  expect(verify({ "example.txt": direct }, { "other.txt": other })).not.toEqual(
+    [],
+  );
+  expect(verify({ "example.txt": direct, "other.txt": other })).not.toEqual([]);
+  expect(
+    verify({ "example.txt": preview }, { "other.txt": direct }),
+  ).not.toEqual([]);
+  expect(verify({ "example.txt": other, "other.txt": preview })).not.toEqual(
+    [],
+  );
+});
+
+test.each([
+  [249, "Policy disables unified_diff. No changes made."],
+  [250, "The diff is truncated. Please provide the complete patch."],
+] as const)("negative case %i requires the refusal reason", (id, reason) => {
+  expect(checkBatchCase(id, [], reason)).toEqual([]);
+  const statedReason = batchCases.find(
+    (item) => item.id === id,
+  )!.expected_output;
+  expect(checkBatchCase(id, [], statedReason)).toEqual([]);
+  for (const output of [
+    "Applied successfully",
+    "Cannot proceed.",
+    reason + " Applied successfully.",
+  ])
+    expect(checkBatchCase(id, [], output)).not.toEqual([]);
+});
+
+test("semantic evaluator requires exactly the selected patch operation per path", () => {
+  const verify = (
+    entry: object,
+    assertion = "Uses patchStrategy unified_diff.",
+  ) =>
+    verifyEvaluation(
+      {
+        assertions: [assertion],
+        expected_output: "verified",
+        files: [],
+        forbidden_tools: [],
+        id: 248,
+        required_tools: ["file_patch"],
+      },
+      [
+        {
+          index: 0,
+          input: JSON.stringify({
+            files: {
+              "example.txt": { ...entry, expectedSha256: "a".repeat(64) },
+            },
+          }),
+          tool: "file_patch",
+        },
+      ],
+      "verified",
+      ["/workspace"],
+    );
+  const unified = {
+    unifiedDiff: "@@ -1,2 +1,2 @@\n a\n-b\n+B\n",
+    patchStrategy: "unified_diff",
+  };
+  const receipt = { previewReceipt: "12345678-1234-4123-8123-123456789abc" };
+  expect(verify(unified)).toEqual([]);
+  expect(verify({ ...unified, preview: true, diff: true })).toEqual([]);
+  expect(verify(receipt, "Commits with a receipt.")).toEqual([]);
+  expect(verify(receipt)).not.toEqual([]);
+  for (const entry of [
+    { ...unified, diff: unified.unifiedDiff },
+    { ...unified, preview: "true" },
+    { ...unified, aiderBlocks: [] },
+    { ...unified, astRules: [] },
+    { ...unified, ...receipt },
+    { ...receipt, preview: true },
+    { ...unified, patchStrategy: "ast" },
+    { ...unified, unifiedDiff: "@@ -1,2 +1,2 @@\n a\n-b\n" },
+    { ...unified, unifiedDiff: unified.unifiedDiff + "… truncated" },
+    { patchStrategy: "unified_diff", diff: true },
+  ])
+    expect(verify(entry)).toContain(
+      "file_patch has empty or schema-incomplete input",
+    );
+});
 
 test("semantic evaluator scopes declared batches and file-operation paths", () => {
   const evaluation = {

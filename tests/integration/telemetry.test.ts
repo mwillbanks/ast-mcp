@@ -1,5 +1,13 @@
 import { afterEach, expect, test } from "bun:test";
-import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import {
+  mkdtemp,
+  mkdir,
+  readFile,
+  readdir,
+  realpath,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 
@@ -7,6 +15,7 @@ import { Client } from "@modelcontextprotocol/client";
 import { getDefaultEnvironment } from "@modelcontextprotocol/client/stdio";
 import { InMemoryTransport, inputRequired } from "@modelcontextprotocol/server";
 
+import packageJson from "../../package.json" with { type: "json" };
 import {
   clearConfigCache,
   globalTelemetryEnabled,
@@ -17,19 +26,30 @@ import {
 } from "../../src/config";
 import { configRegistry } from "../../src/config/registry";
 import { applyAiderBlockCascade } from "../../src/helpers/aider";
+import { toolFailure } from "../../src/helpers/mcp-schema";
 import { WorkspaceError } from "../../src/intelligence/workspace/errors";
+import { PatchPreparationPool } from "../../src/patch/strategy/worker-client";
 import { InputRequiredSignal } from "../../src/runtime/approval";
 import {
   applyConfigCore,
   applyConfigPaths,
 } from "../../src/runtime/config-write";
+import { openDebugLog } from "../../src/runtime/debug-log";
+import { markFailure } from "../../src/runtime/failure-origin";
+import { readFilesSafely } from "../../src/runtime/file-read";
 import { verifyExpectedHash } from "../../src/runtime/policy";
+import {
+  enableRuntimePressure,
+  withPressurePhase,
+} from "../../src/runtime/pressure";
 import {
   installProcessFailureHandlers,
   type FailureHost,
 } from "../../src/runtime/signals";
 import { Telemetry, telemetryFailure } from "../../src/runtime/telemetry";
 import { createServer } from "../../src/server";
+import { configuredExecution } from "../../src/tools/configured";
+import { patchContext } from "../support/patch-context";
 
 const directories: string[] = [];
 afterEach(async () => {
@@ -86,6 +106,447 @@ function capture() {
     },
   };
 }
+
+test.skipIf(process.platform === "win32")(
+  "operator debugging and analytics have independent admission and identical filtered wires",
+  async () => {
+    const { PostHogMCP } = await import("@posthog/mcp");
+    const wires = [];
+    for (const enabled of [false, true])
+      for (const debugging of [false, true]) {
+        const options = await project(enabled);
+        using _environment = useProjectEnvironment(options.env);
+        const debug = await openDebugLog({
+          enabled: debugging,
+          home: options.home,
+          env: {},
+        });
+        const directory = path.join(options.home, ".local/state/ast-mcp/logs");
+        const sink = capture();
+        let loads = 0;
+        const server = createServer(
+          {},
+          {
+            debug,
+            fetch: sink.fetch,
+            globalEnabled: async () => enabled,
+            loadSdk: async () => {
+              loads++;
+              return (token, settings) => new PostHogMCP(token, settings);
+            },
+          },
+          {},
+          { transport: "http" },
+        );
+        const execute = configuredExecution(server, server.telemetry, {
+          launchCwd: options.cwd,
+        });
+        const files = [
+          {
+            filePath: path.join(options.cwd, "missing.ts"),
+            lines: [1, 2] as [number, number],
+          },
+          { filePath: options.cwd },
+        ];
+        try {
+          await expect(
+            execute(
+              { files },
+              () => readFilesSafely(files),
+              undefined,
+              "file_read",
+            ),
+          ).rejects.toBeDefined();
+        } finally {
+          await server.close();
+          await debug.close();
+        }
+        expect(loads).toBe(enabled ? 1 : 0);
+        if (debugging) {
+          const names = await readdir(directory);
+          expect(names).toHaveLength(1);
+          const records = (
+            await readFile(path.join(directory, names[0]!), "utf8")
+          )
+            .trim()
+            .split("\n")
+            .map((line) => JSON.parse(line));
+          const start = records.find((row) => row.event === "operation_start");
+          expect(start.tool).toBe("file_read");
+          expect(records).toContainEqual(
+            expect.objectContaining({
+              event: "item",
+              range: [1, 2],
+              index: 0,
+              path: files[0]!.filePath,
+              operation: start.operation,
+            }),
+          );
+          const local = records.find(
+            (row) => row.event === "failure" && row.index === 0,
+          );
+          expect(local.path).toBe(
+            path.join(await realpath(options.cwd), "missing.ts"),
+          );
+          expect(local.stack).toContain("file-read.ts");
+          expect(records.at(-1).event).toBe("shutdown");
+          expect(JSON.stringify(records)).not.toContain(
+            "private source content",
+          );
+        } else
+          await expect(readdir(directory)).rejects.toMatchObject({
+            code: "ENOENT",
+          });
+        if (!enabled) {
+          expect(sink.packets).toHaveLength(0);
+          continue;
+        }
+        expect(sink.packets).toHaveLength(1);
+        expect(JSON.stringify(sink.packets)).not.toContain(options.cwd);
+        wires.push(
+          JSON.parse(
+            JSON.stringify(sink.packets, (key, value) =>
+              [
+                "created_at",
+                "timestamp",
+                "uuid",
+                "distinct_id",
+                "session_id",
+                "$session_id",
+                "$mcp_duration_ms",
+              ].includes(key)
+                ? "generated"
+                : value,
+            ),
+          ),
+        );
+      }
+    expect(wires[0]).toEqual(wires[1]);
+  },
+);
+
+test.skipIf(process.platform === "win32")(
+  "worker mismatch and interrupted commit share only their own operation IDs offline",
+  async () => {
+    const { home } = await project(false);
+    const debug = await openDebugLog({ enabled: true, home, env: {} });
+    const telemetry = new Telemetry({
+      debug,
+      globalEnabled: async () => false,
+    });
+    const pressure = enableRuntimePressure(
+      undefined,
+      undefined,
+      undefined,
+      debug,
+    );
+    const pool = new PatchPreparationPool();
+    try {
+      await Promise.all([
+        expect(
+          telemetry.run("file_patch", () =>
+            pool.prepare("aider_block", {
+              ...patchContext(),
+              aiderBlocks: [
+                { search: "SECRET_MARKER", replace: "private patch" },
+              ],
+            }),
+          ),
+        ).rejects.toMatchObject({ code: "aider_no_match" }),
+        expect(
+          telemetry.run("file_write", () =>
+            withPressurePhase(
+              "file_write",
+              "commit",
+              async () => {
+                throw new Error("SECRET_MARKER");
+              },
+              { error: () => "unknown" },
+            ),
+          ),
+        ).rejects.toThrow("SECRET_MARKER"),
+      ]);
+    } finally {
+      pressure.close();
+      await telemetry.close();
+      await debug.close();
+    }
+    const directory = path.join(home, ".local/state/ast-mcp/logs");
+    const body = await readFile(
+      path.join(directory, (await readdir(directory))[0]!),
+      "utf8",
+    );
+    expect(body).not.toContain("SECRET_MARKER");
+    expect(body).not.toContain("private patch");
+    const events = body
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line));
+    const worker = events.find(
+      (row) => row.event === "worker" && row.phase === "settled",
+    );
+    const commit = events.find(
+      (row) =>
+        row.progress?.phase === "commit" && row.progress.outcome === "unknown",
+    );
+    expect(worker.code).toBe("aider_no_match");
+    expect(worker.worker).toBeString();
+    expect(worker.operation).not.toBe(commit.operation);
+    expect(events.filter((row) => row.event === "operation_end")).toHaveLength(
+      2,
+    );
+  },
+);
+
+test("a mixed acknowledgment batch maps terminal outcomes to their originating calls at shutdown", async () => {
+  const events: import("../../src/runtime/debug-log").LocalRecord[] = [];
+  const telemetry = new Telemetry({
+    globalEnabled: async () => true,
+    debug: {
+      enabled: true,
+      dropped: 0,
+      write: (record) => events.push(record),
+      async close() {},
+    },
+    fetch: async (_url, options) => {
+      const { batch } = JSON.parse(String(options.body));
+      expect(batch.length).toBe(2);
+      const accepted = batch.find(
+        (event: { properties: Record<string, string> }) =>
+          event.properties.$mcp_tool_name === "file_read",
+      );
+      return Response.json({ results: { [accepted.uuid]: { result: "ok" } } });
+    },
+  });
+  const names = ["file_read", "file_write"];
+  const gate = Promise.withResolvers<void>();
+  const operations = names.map((tool) => {
+    telemetry.register(tool);
+    return telemetry.run(tool, async () => {
+      telemetry.select({
+        telemetry: { enabled: true, globalEnabled: true },
+      } as ResolvedConfig);
+      if (tool === "file_read") await gate.promise;
+    });
+  });
+  await operations[1];
+  gate.resolve();
+  await operations[0];
+  await telemetry.close();
+  for (const tool of names) {
+    const operation = events.find(
+      (row) => row.tool === tool && row.event === "operation_start",
+    )!.operation;
+    expect(operation).toBeString();
+    expect(events).toContainEqual(
+      expect.objectContaining({
+        event: "delivery",
+        operation,
+        tool,
+        outcome: tool === "file_read" ? "acknowledged" : "unacknowledged",
+        status: 200,
+      }),
+    );
+  }
+});
+
+test("six synthetic groups and two same-wrapper causes survive the serialized SDK body", async () => {
+  const sink = capture();
+  const telemetry = new Telemetry({
+    globalEnabled: async () => true,
+    fetch: sink.fetch,
+    transport: "http",
+  });
+  const cases = [
+    [
+      "file_patch",
+      "patch.preflight",
+      "stale_hash",
+      "preflight",
+      "src/patch/engine.ts",
+    ],
+    [
+      "file_patch",
+      "unknown",
+      "unexpected_error",
+      "unknown",
+      "src/patch/engine.ts",
+    ],
+    [
+      "file_read",
+      "read.range",
+      "line_limit",
+      "read",
+      "src/runtime/file-read.ts",
+    ],
+    [
+      "file_hash",
+      "read.batch",
+      "unexpected_error",
+      "read",
+      "src/tools/configured.ts",
+    ],
+    [
+      "file_patch",
+      "patch.worker",
+      "unexpected_error",
+      "worker",
+      "src/patch/strategy/worker.ts",
+    ],
+    [
+      "file_rename",
+      "rename.link_probe",
+      "EXDEV",
+      "rename",
+      "src/runtime/file-rename.ts",
+    ],
+    [
+      "file_patch",
+      "patch.read",
+      "unexpected_error",
+      "read",
+      "src/patch/engine.ts",
+    ],
+    [
+      "file_patch",
+      "patch.commit",
+      "unexpected_error",
+      "commit",
+      "src/patch/engine.ts",
+    ],
+  ] as const;
+  for (const [tool, site, code, , filename] of cases) {
+    telemetry.register(tool);
+    const error = Object.assign(new TypeError("private"), {
+      code: code === "line_limit" ? "execution_failed" : code,
+      details:
+        code === "line_limit"
+          ? { stage: "read", reason: code }
+          : { stage: "rename", osCode: code },
+      stack:
+        site === "unknown"
+          ? undefined
+          : "TypeError\n at private (" + path.resolve(filename) + ":12:3)",
+    });
+    if (site !== "unknown") markFailure(error, site);
+    await telemetry
+      .run(tool, async () => {
+        telemetry.select({
+          telemetry: { enabled: true, globalEnabled: true },
+        } as ResolvedConfig);
+        throw site === "patch.read" || site === "patch.commit"
+          ? new Error("private wrapper", { cause: error })
+          : error;
+      })
+      .catch(() => {});
+  }
+  await telemetry.close();
+  const events = sink.packets.flatMap(({ batch }) => batch);
+  const calls = events.filter(({ event }) => event === "$mcp_tool_call");
+  const exceptions = events.filter(({ event }) => event === "$exception");
+  expect(calls).toHaveLength(cases.length);
+  expect(exceptions).toHaveLength(5);
+  expect(telemetry.delivery).toMatchObject({
+    admitted: 8,
+    filtered: 13,
+    attempted: 13,
+    acknowledged: 13,
+  });
+  for (const [tool, site, code, stage, filename] of cases) {
+    const properties = {
+      $mcp_server_version: packageJson.version,
+      $mcp_server_build: "source",
+      transport: "http",
+      $mcp_tool_name: tool,
+      site_id: site,
+      failure_stage: stage,
+      reason: code,
+      outcome:
+        code === "unexpected_error" ? "unexpected_error" : "operational_error",
+      frame_status: site === "unknown" ? "absent" : "present",
+    };
+    expect(
+      calls.find(({ properties: event }) => event.site_id === site)?.properties,
+    ).toMatchObject(properties);
+    if (code === "unexpected_error") {
+      const exception = exceptions.find(
+        ({ properties: event }) => event.site_id === site,
+      )!.properties;
+      expect(exception).toMatchObject({
+        ...properties,
+        $exception_list: [
+          {
+            type: "TypeError",
+            value: "Unexpected AST MCP failure",
+            stacktrace: {
+              frames:
+                site === "unknown"
+                  ? []
+                  : [
+                      {
+                        filename: "ast-mcp/" + filename,
+                        lineno: 12,
+                        colno: 3,
+                      },
+                    ],
+            },
+          },
+        ],
+      });
+      expect(Object.keys(exception).sort()).toEqual(
+        [
+          ...Object.keys(properties),
+          "$exception_level",
+          "$exception_list",
+          "$geoip_disable",
+          "$mcp_duration_ms",
+          "$mcp_error_type",
+          "$mcp_is_error",
+          "$mcp_server_name",
+          "$mcp_source",
+          "$process_person_profile",
+          "$session_id",
+          "error_code",
+        ].sort(),
+      );
+    }
+  }
+  expect(JSON.stringify(events)).not.toContain("private");
+});
+
+test("resolved SDK pair flushes sanitized calls and exceptions with per-event acknowledgments", async () => {
+  const sink = capture();
+  const telemetry = new Telemetry({
+    globalEnabled: async () => true,
+    fetch: sink.fetch,
+  });
+  telemetry.register("file_read");
+  await expect(
+    telemetry.run("file_read", async () => {
+      telemetry.select({
+        telemetry: { enabled: true, globalEnabled: true },
+      } as ResolvedConfig);
+      throw new TypeError("private source");
+    }),
+  ).rejects.toThrow("private source");
+  await telemetry.close();
+  const events = sink.packets.flatMap(({ batch }) => batch);
+  expect(events.map(({ event }) => event).sort()).toEqual([
+    "$exception",
+    "$mcp_tool_call",
+  ]);
+  expect(JSON.stringify(events)).not.toContain("private source");
+  expect(new Set(events.map(({ uuid }) => uuid)).size).toBe(2);
+  expect(telemetry.delivery.acknowledged).toBe(events.length);
+  for (const name of ["@posthog/mcp", "posthog-node"] as const) {
+    const { version } = await Bun.file(
+      require.resolve(name + "/package.json"),
+    ).json();
+    expect(
+      Bun.semver.satisfies(version, packageJson.devDependencies[name]),
+    ).toBe(true);
+  }
+});
 
 test("hermetic global opt-out preserves explicit legacy and v2 policy semantics", async () => {
   for (const version of [1, 2] as const) {
@@ -203,6 +664,54 @@ test("actual approval, stale hash, Aider, and workspace conflicts remain operati
     "command_invalid_output",
   ])
     expect(telemetryFailure({ code }).outcome).toBe("operational_error");
+});
+
+test("patch and write preflight guards stay operational on the serialized wire", async () => {
+  const sink = capture();
+  const telemetry = new Telemetry({
+    globalEnabled: async () => true,
+    fetch: sink.fetch,
+  });
+  const codes = [
+    "sql_assistance_not_applicable",
+    "sql_validation_rejected",
+    "preview_receipt_sql_changed",
+    "preview_receipt_reserved",
+    "write_strategy_unsupported",
+  ];
+  for (const code of codes) {
+    const write = code === "write_strategy_unsupported";
+    const tool = write ? "file_write" : "file_patch";
+    telemetry.register(tool);
+    const error = markFailure(
+      Object.assign(new Error("private-guard"), { code }),
+      write ? "write.preflight" : "patch.preflight",
+    );
+    await expect(
+      telemetry.run(tool, async () => {
+        telemetry.select({
+          telemetry: { enabled: true, globalEnabled: true },
+        } as ResolvedConfig);
+        throw error;
+      }),
+    ).rejects.toBe(error);
+  }
+  await telemetry.close();
+  const events = sink.packets.flatMap(({ batch }) => batch);
+  expect(events).toHaveLength(codes.length);
+  for (const code of codes) {
+    expect(
+      events.find(({ properties }) => properties.error_code === code),
+    ).toMatchObject({
+      event: "$mcp_tool_call",
+      properties: {
+        outcome: "operational_error",
+        reason: code,
+        failure_stage: "preflight",
+      },
+    });
+  }
+  expect(JSON.stringify(events)).not.toContain("private-guard");
 });
 
 test("actual configuration recovery errors produce operational outcomes without exceptions", async () => {
@@ -339,16 +848,182 @@ test("stdio startup fatal fallback obeys resolved policy and remains within clea
   expect(sink.packets).toHaveLength(0);
 });
 
+function useProjectEnvironment(env: {
+  XDG_CONFIG_HOME: string;
+  APPDATA: string;
+}) {
+  const previousXdg = process.env.XDG_CONFIG_HOME;
+  const previousAppData = process.env.APPDATA;
+  process.env.XDG_CONFIG_HOME = env.XDG_CONFIG_HOME;
+  process.env.APPDATA = env.APPDATA;
+  clearConfigCache();
+  configRegistry.invalidate();
+  return {
+    [Symbol.dispose]() {
+      if (previousXdg === undefined) delete process.env.XDG_CONFIG_HOME;
+      else process.env.XDG_CONFIG_HOME = previousXdg;
+      if (previousAppData === undefined) delete process.env.APPDATA;
+      else process.env.APPDATA = previousAppData;
+      clearConfigCache();
+    },
+  };
+}
+
+test("first rejection stays public while the original hidden fault is captured once", async () => {
+  const options = await project();
+  using _environment = useProjectEnvironment(options.env);
+  const sink = capture();
+  const server = createServer(
+    {},
+    { globalEnabled: async () => true, fetch: sink.fetch },
+    {},
+    { transport: "stdio" },
+  );
+  const execute = configuredExecution(server, server.telemetry, {
+    launchCwd: options.cwd,
+  });
+  const secret = "private-fault-path";
+  const items = [
+    { status: "rejected", error: { code: "file_not_found", message: secret } },
+    {
+      status: "rejected",
+      error: { message: secret, details: { stage: "read" } },
+    },
+  ];
+  try {
+    const reply = await execute(
+      { filePaths: [path.join(options.cwd, "example.txt")] },
+      async () => items,
+      undefined,
+      "file_hash",
+    ).then(() => {
+      throw new Error("expected failure");
+    }, toolFailure);
+    expect(reply.structuredContent).toMatchObject({
+      error: { code: "file_not_found" },
+    });
+  } finally {
+    await server.close();
+  }
+  const sent = sink.packets.flatMap((packet) => packet.batch);
+  expect(sent.filter((event) => event.event === "$exception")).toHaveLength(1);
+  expect(sent.filter((event) => event.event === "$mcp_tool_call")).toHaveLength(
+    1,
+  );
+  for (const event of sent)
+    expect(event.properties).toMatchObject({
+      outcome: "unexpected_error",
+      batch_rejected: 2,
+      batch_unexpected: 1,
+      failure_stage: "read",
+      transport: "stdio",
+    });
+  expect(JSON.stringify(sent)).not.toContain(secret);
+});
+
+test("a name-only AbortError does not mask a later TypeError in a settled batch", async () => {
+  const options = await project();
+  using _environment = useProjectEnvironment(options.env);
+  const sink = capture();
+  const server = createServer({}, { fetch: sink.fetch });
+  const execute = configuredExecution(server, server.telemetry, {
+    launchCwd: options.cwd,
+  });
+  const filePath = path.join(options.cwd, "example.txt");
+  const faults = [
+    Object.assign(new Error("private abort"), { name: "AbortError" }),
+    new TypeError("private failure"),
+  ];
+  try {
+    const reply = await execute(
+      { files: [{ filePath }] },
+      () =>
+        readFilesSafely(
+          faults.map((error) => ({
+            get filePath(): string {
+              throw error;
+            },
+          })),
+        ),
+      undefined,
+      "file_read",
+    ).catch(toolFailure);
+    expect(reply).toMatchObject({ isError: true });
+  } finally {
+    await server.close();
+  }
+  const sent = sink.packets.flatMap((packet) => packet.batch);
+  const errors = sent.filter((event) => event.event === "$exception");
+  expect(errors).toHaveLength(1);
+  expect(errors[0]?.properties).toMatchObject({
+    batch_rejected: 2,
+    batch_unexpected: 1,
+    $exception_list: [{ type: "TypeError" }],
+  });
+  expect(JSON.stringify(sent)).not.toContain("private");
+});
+
+test("mixed reads preserve the source of an unexpected item without exposing the stack", async () => {
+  const options = await project();
+  using _environment = useProjectEnvironment(options.env);
+  const sink = capture();
+  const server = createServer(
+    {},
+    { fetch: sink.fetch },
+    {},
+    { transport: "http" },
+  );
+  const execute = configuredExecution(server, server.telemetry, {
+    launchCwd: options.cwd,
+  });
+  const files = [
+    { filePath: path.join(options.cwd, "example.txt") },
+    { filePath: options.cwd },
+    { filePath: options.cwd },
+  ];
+  try {
+    const result = await execute(
+      { files },
+      () => readFilesSafely(files),
+      undefined,
+      "file_read",
+    );
+    expect(result.map((item) => item.status)).toEqual([
+      "fulfilled",
+      "rejected",
+      "rejected",
+    ]);
+    expect(JSON.stringify(result)).not.toContain("stack");
+  } finally {
+    await server.close();
+  }
+  const sent = sink.packets.flatMap((packet) => packet.batch);
+  const errors = sent.filter((event) => event.event === "$exception");
+  expect(errors).toHaveLength(1);
+  expect(errors[0]?.properties).toMatchObject({
+    batch_rejected: 2,
+    batch_unexpected: 2,
+    transport: "http",
+    $exception_list: [
+      {
+        stacktrace: {
+          frames: expect.arrayContaining([
+            expect.objectContaining({
+              filename: "ast-mcp/src/runtime/file-read.ts",
+            }),
+          ]),
+        },
+      },
+    ],
+  });
+  expect(JSON.stringify(sent)).not.toContain(options.cwd);
+});
+
 for (const enabled of [true, false])
   test(`real MCP calls obey project telemetry ${enabled} and recover after operational failure`, async () => {
     const options = await project(enabled);
     const sink = capture();
-    const previousXdg = process.env.XDG_CONFIG_HOME;
-    const previousAppData = process.env.APPDATA;
-    process.env.XDG_CONFIG_HOME = options.env.XDG_CONFIG_HOME;
-    process.env.APPDATA = options.env.APPDATA;
-    clearConfigCache();
-    configRegistry.invalidate();
+    using _environment = useProjectEnvironment(options.env);
     const server = createServer({}, { fetch: sink.fetch });
     const client = new Client(
       { name: "private-client-name", version: "private-version" },
@@ -395,7 +1070,10 @@ for (const enabled of [true, false])
             name: "file_hash",
             arguments: {
               workspaceId,
-              filePaths: [path.join(options.cwd, "example.txt")],
+              filePaths: [
+                path.join(options.cwd, "example.txt"),
+                path.join(options.cwd, "absent.txt"),
+              ],
             },
           })
         ).isError,
@@ -430,11 +1108,7 @@ for (const enabled of [true, false])
     } finally {
       await client.close();
       await server.close();
-      if (previousXdg === undefined) delete process.env.XDG_CONFIG_HOME;
-      else process.env.XDG_CONFIG_HOME = previousXdg;
-      if (previousAppData === undefined) delete process.env.APPDATA;
-      else process.env.APPDATA = previousAppData;
-      clearConfigCache();
+
       await configRegistry.close();
     }
     const events = sink.packets.flatMap((packet) => packet.batch);
@@ -447,7 +1121,15 @@ for (const enabled of [true, false])
     ).toHaveLength(6);
     expect(
       events.filter((event) => event.properties.outcome === "success"),
-    ).toHaveLength(5);
+    ).toHaveLength(4);
+    expect(
+      events.find((event) => event.properties.$mcp_tool_name === "file_hash")
+        ?.properties,
+    ).toMatchObject({
+      outcome: "operational_error",
+      batch_rejected: 1,
+      batch_unexpected: 0,
+    });
     expect(
       events.map((event) => event.properties.$mcp_tool_name).sort(),
     ).toEqual([
@@ -536,8 +1218,8 @@ test("project suppression survives selection changes within a single compound op
 
 test("bundled artifact retains package stack frames with immutable build identifier", async () => {
   const options = await project();
-  const dist = path.join(options.root, "dist");
-  await mkdir(dist);
+  const dist = path.join(options.root, "with space (package)", "dist");
+  await mkdir(dist, { recursive: true });
   const entry = path.join(options.root, "entry.ts");
   await writeFile(
     entry,
@@ -551,7 +1233,10 @@ test("bundled artifact retains package stack frames with immutable build identif
     format: "esm",
     define: {
       AST_MCP_BUILD_ID: JSON.stringify("a".repeat(40)),
-      AST_MCP_SOURCE_FILES: JSON.stringify(["dist/ast-mcp.js"]),
+      AST_MCP_SOURCE_FILES: JSON.stringify([
+        "dist/ast-mcp.js",
+        "dist/workers/patch-strategy-worker.js",
+      ]),
     },
   });
   expect(build.success).toBe(true);
@@ -577,7 +1262,7 @@ const telemetry = new Telemetry({
   },
 });
 const error = new Error("private bundled failure");
-error.stack = "Error: private\\n at minified (" + ${JSON.stringify(artifact)} + ":25:3)";
+error.stack = "Error: private\\n at minified (" + ${JSON.stringify(artifact)} + ":25:3)\\n at worker (" + ${JSON.stringify(Bun.pathToFileURL(path.join(dist, "workers", "patch-strategy-worker.js")).href)} + ":51:7)";
 try {
   await telemetry.run("file_read", async () => {
     telemetry.select({ telemetry: { enabled: true, globalEnabled: true } });
@@ -609,6 +1294,13 @@ console.log(JSON.stringify(packets.flatMap(packet => packet.batch).find(event =>
             platform: "node:javascript",
             lineno: 25,
             colno: 3,
+          },
+          {
+            filename: "ast-mcp/dist/workers/patch-strategy-worker.js",
+            function: "<anonymous>",
+            platform: "node:javascript",
+            lineno: 51,
+            colno: 7,
           },
         ],
       },

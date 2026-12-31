@@ -1,6 +1,7 @@
 import {
+  processStopper,
   readSubprocessOutput,
-  terminateProcessTree,
+  waitForChildExit,
 } from "../runtime/subprocess";
 
 export type ServiceStateQuery = (command: string[]) => Promise<{
@@ -29,24 +30,21 @@ export async function queryServiceCommand(command: string[], timeoutMs = 5000) {
     () => controller.abort(new Error("Service state query timed out")),
     timeoutMs,
   );
-  const interrupted = Promise.withResolvers<never>();
-  const onAbort = () => interrupted.reject(controller.signal.reason);
-  controller.signal.addEventListener("abort", onAbort, { once: true });
+  const stop = processStopper(child);
   try {
-    const stop = () => terminateProcessTree(child, { force: true });
     const [exitCode, stdout, stderr] = await Promise.all([
-      Promise.race([child.exited, interrupted.promise]),
+      waitForChildExit(child, controller.signal),
       readSubprocessOutput(child.stdout, controller.signal, stop),
       readSubprocessOutput(child.stderr, controller.signal, stop),
     ]);
     if (child.signalCode) throw new Error("Service state query interrupted");
     return { exitCode, stdout, stderr };
   } catch (error) {
-    await terminateProcessTree(child, { force: true });
+    controller.abort(error);
+    await stop();
     throw error;
   } finally {
     clearTimeout(deadline);
-    controller.signal.removeEventListener("abort", onAbort);
   }
 }
 

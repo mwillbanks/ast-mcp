@@ -8,6 +8,7 @@ import {
   currentWorkspace,
   currentWorkspaceWorktreeFilter,
 } from "../intelligence/workspace/index.ts";
+import { privateDebugPath } from "./debug-path";
 import {
   assertPolicy,
   evaluatePolicy,
@@ -24,6 +25,11 @@ import {
 import { isTransactionLockArtifact } from "./transaction-lock";
 
 function assertPublicPath(filePath: string, roots: string[]): void {
+  if (privateDebugPath(filePath))
+    throw Object.assign(new Error("Private operator storage"), {
+      code: "path_denied",
+      retryable: false,
+    });
   const lexicalRoot = roots
     .filter((root) => pathWithin(root, filePath))
     .sort((left, right) => right.length - left.length)[0];

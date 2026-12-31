@@ -61,7 +61,9 @@ The returned SHA-256 binds the operation to the file state you inspected. If ano
 }
 ```
 
-When `file_capabilities` reports Aider support, the agent may instead choose `patchStrategy: "aider_block"` with a unique exact search and replacement block. Parseable source may support both strategies.
+When `file_capabilities` reports Aider support, the agent may instead choose `patchStrategy: "aider_block"` with a unique exact search and replacement block.
+
+Available since `NEXT_RELEASE`: check `tools/list` for `unifiedDiff` on older hosts and `file_capabilities` for effective strategies. Never assume support from a cached catalog. For an existing patch, select `patchStrategy: "unified_diff"` and send `unifiedDiff` instead of rule arrays. Bun can relocate a matching hunk to nearby lines even with zero fuzz. Preview repeated context and check the location. `diff: true` requests display only. Never reuse abbreviated output as patch input.
 
 ## 5. Verify behavior
 

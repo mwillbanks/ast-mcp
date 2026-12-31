@@ -7,7 +7,7 @@ export interface CliHandlers {
   hook(): Promise<number>;
   skills?(args: string[]): Promise<void>;
   installer(args: string[]): Promise<void>;
-  mcp(args: string[]): Promise<void>;
+  mcp(args: string[]): Promise<number | undefined> | Promise<void>;
   pm?(args: string[]): Promise<number | undefined>;
   stderr?(text: string): void;
   stdinIsTTY?: boolean;
@@ -26,7 +26,7 @@ const commandHelp: Record<string, string> = {
   config: `Usage:\n  ast-mcp config <validate|show|migrate> [options]\n\nValidate, display, or migrate layered ast-mcp.toml configuration. Migration previews by default and never rewrites automatically.\n\nOptions:\n  -r, --root <path>  Deprecated root or migration target directory\n      --file <path>  Migrate an explicit configuration file\n      --global       Migrate the user-global configuration\n      --to <version> Migration target version (currently 2)\n      --check        Exit 2 when migration is required\n      --write        Atomically write the migration\n      --no-backup    Do not create the default v1 backup\n      --output <format> Output: human, json, yaml, or toml\n  -h, --help         Display help\n`,
   hook: `Usage:\n  ast-mcp hook\n\nRun the pre-tool-use filesystem guard. Hook input is read from stdin.\n\nOptions:\n  -h, --help   Display help\n`,
   install: `Usage:\n  ast-mcp install [options]\n\nConfigure ast-mcp for supported hosts.\n\n${installerOptions}`,
-  mcp: `Usage:\n  ast-mcp mcp [options]\n\nStart the MCP server. Stdio is the default; HTTP listens on the layered configuration unless flags override it.\n\nOptions:\n      --transport <mode>  MCP transport: stdio or http (default: stdio)\n      --host <address>    HTTP bind host\n      --port <number>     HTTP bind port\n      --allow-language-pack-downloads  Allow first-use native pack installation\n      --allow-project-language-packs   Authorize the configured checkout pack store\n  -h, --help              Display help\n`,
+  mcp: `Usage:\n  ast-mcp mcp [options]\n\nStart the MCP server. Stdio is the default; HTTP listens on the layered configuration unless flags override it.\n\nOptions:\n      --transport <mode>  MCP transport: stdio or http (default: stdio)\n      --host <address>    HTTP bind host\n      --port <number>     HTTP bind port\n      --debug             Write private local diagnostics (off by default)\n      --supervise         Monitor one HTTP child and exit on stalled progress\n      --allow-language-pack-downloads  Allow first-use native pack installation\n      --allow-project-language-packs   Authorize the configured checkout pack store\n  -h, --help              Display help\n\nExamples:\n  ast-mcp mcp --debug\n  ast-mcp mcp --transport http --debug\n`,
   pm: `Usage:\n  ast-mcp pm list [--output <format>]\n  ast-mcp pm install <python|go|sql> [--offline] [--output <format>]\n  ast-mcp pm doctor [--output <format>]\n\nInstall verified native packs in AST-MCP storage with package scripts disabled. Use --allow-project-language-packs to authorize a configured project store.\n`,
   uninstall: `Usage:\n  ast-mcp uninstall [options]\n\nRemove ast-mcp-managed configuration while preserving shared host files.\n\n${installerOptions}`,
   update: `Usage:\n  ast-mcp update [options]\n\nRefresh managed configuration. Existing manual skills are preserved.\n\n${installerOptions}`,
@@ -71,8 +71,8 @@ function runHelpCommand(rest: string[], handlers: CliHandlers) {
 
 async function runMcpCommand(rest: string[], handlers: CliHandlers) {
   try {
-    await handlers.mcp(rest);
-    return undefined;
+    const status = await handlers.mcp(rest);
+    return typeof status === "number" ? status : undefined;
   } catch (error) {
     if (error instanceof Error && error.name === "McpUsageError")
       return usageError(handlers, error.message, "mcp");

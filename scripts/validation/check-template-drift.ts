@@ -35,6 +35,10 @@ mappings.push(
 );
 
 const shared = [
+  [
+    "src/runtime/bounded-bytes.ts",
+    "templates/skills/ast-mcp/scripts/bounded-bytes.ts",
+  ],
   ["src/runtime/release.ts", "templates/skills/ast-mcp/scripts/release.ts"],
   [
     "src/runtime/binary-resolution.ts",

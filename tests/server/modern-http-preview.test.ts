@@ -8,6 +8,7 @@ import { createMcpHandler } from "@modelcontextprotocol/server";
 
 import { clearConfigCache } from "../../src/config";
 import { configRegistry } from "../../src/config/registry";
+import { toolSuccess } from "../../src/helpers/mcp-schema";
 import { WorkspaceRegistry } from "../../src/intelligence/workspace/index.ts";
 import { clearSessionApprovals } from "../../src/runtime/approval";
 import { Telemetry } from "../../src/runtime/telemetry";
@@ -17,6 +18,85 @@ import { createIntelligenceToolService } from "../../src/tools/intelligence.ts";
 function sha256(value: string) {
   return createHash("sha256").update(value).digest("hex");
 }
+
+test.each(["json", "sse"] as const)(
+  "modern %s delivers one complete structured result without rendering text",
+  async (responseMode) => {
+    let renders = 0;
+    const handler = createMcpHandler(
+      () => {
+        const server = createServer({}, { globalEnabled: async () => false });
+        server.registerTool("projection", {}, async () =>
+          toolSuccess({ marker: "complete" }, () => {
+            renders++;
+            return "unused";
+          }),
+        );
+        return server;
+      },
+      { legacy: "reject", responseMode },
+    );
+    const request = (id: number) =>
+      handler.fetch(
+        new Request("http://localhost/mcp", {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            accept: "application/json, text/event-stream",
+            "MCP-Protocol-Version": "2026-07-28",
+            "Mcp-Method": "tools/call",
+            "Mcp-Name": "projection",
+          },
+          body: JSON.stringify({
+            jsonrpc: "2.0",
+            id,
+            method: "tools/call",
+            params: {
+              name: "projection",
+              arguments: {},
+              _meta: {
+                "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+                "io.modelcontextprotocol/clientInfo": {
+                  name: "reader",
+                  version: "1",
+                },
+                "io.modelcontextprotocol/clientCapabilities": {},
+              },
+            },
+          }),
+        }),
+      );
+    try {
+      const unread = await request(1);
+      const peer = await request(2);
+      for (const [id, response] of [
+        [2, peer],
+        [1, unread],
+      ] as const) {
+        expect(response.status).toBe(200);
+        const wire = await response.text();
+        const frames =
+          responseMode === "json"
+            ? [wire]
+            : wire
+                .split("\n")
+                .filter((line) => line.startsWith("data: {"))
+                .map((line) => line.slice(6));
+        expect(frames).toHaveLength(1);
+        expect(JSON.parse(frames[0]!)).toMatchObject({
+          id,
+          result: {
+            structuredContent: { ok: true, data: { marker: "complete" } },
+            content: [],
+          },
+        });
+      }
+      expect(renders).toBe(0);
+    } finally {
+      await handler.close();
+    }
+  },
+);
 
 test("modern HTTP preview receipt commits across per-request servers", async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), "ast-mcp-modern-preview-"));
