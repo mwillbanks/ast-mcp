@@ -62,9 +62,9 @@ local prePush = new Mapping<String, Step> {
   ["fallow"] = new Step {
     glob = List("**/*.ts", "**/*.tsx", "**/*.js", "**/*.jsx", "package.json", "fallow.toml")
     exclude = List("node_modules/**", "website/**", "dist/**")
-    // Audit vs the range base on PR/push; full run when unranged. --skip health
+    // Audit vs the range base on PR/push; full run when unranged. --skip-analyses health
     // mirrors the prior `bun run fallow` gate.
-    check = "sh -c 'if [ -n \"$HK_FROM_REF\" ]; then bunx fallow audit --skip health --changed-since=\"$HK_FROM_REF\"; else bun run fallow; fi'"
+    check = "sh -c 'if [ -n \"$HK_FROM_REF\" ]; then bunx fallow audit --skip-analyses health --changed-since=\"$HK_FROM_REF\"; else bun run fallow; fi'"
   }
   ["tools-check"] = new Step {
     glob = List("package.json", "bun.lock", "scripts/validation/**", "tsconfig.json", "bunfig.toml", ".oxfmtrc.json", "hk.pkl", "mise.toml", "src/tools/**")

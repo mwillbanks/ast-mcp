@@ -27,41 +27,36 @@ const themes = {
   },
 };
 
-let renderQueue: Promise<unknown> = Promise.resolve();
-
-function renderDiagram(id: string, source: string, dark: boolean) {
-  const render = renderQueue.then(async () => {
-    const { default: mermaid } = await import("mermaid");
-    const { series, ...palette } = dark ? themes.dark : themes.light;
-    mermaid.initialize({
-      startOnLoad: false,
-      securityLevel: "strict",
-      theme: "base",
-      themeVariables: {
-        ...palette,
-        darkMode: dark,
-        fontFamily: "Inter, system-ui, sans-serif",
-        xyChart: {
-          backgroundColor: palette.background,
-          titleColor: palette.textColor,
-          xAxisLabelColor: palette.textColor,
-          yAxisLabelColor: palette.textColor,
-          xAxisTitleColor: palette.textColor,
-          yAxisTitleColor: palette.textColor,
-          xAxisLineColor: palette.lineColor,
-          yAxisLineColor: palette.lineColor,
-          xAxisTickColor: palette.lineColor,
-          yAxisTickColor: palette.lineColor,
-          plotColorPalette: series,
-        },
+async function renderDiagram(id: string, source: string, dark: boolean) {
+  const { createMermaid } = await import("mermaid");
+  const mermaid = createMermaid();
+  const { series, ...palette } = dark ? themes.dark : themes.light;
+  mermaid.initialize({
+    startOnLoad: false,
+    securityLevel: "strict",
+    theme: "base",
+    themeVariables: {
+      ...palette,
+      darkMode: dark,
+      fontFamily: "Inter, system-ui, sans-serif",
+      xyChart: {
+        backgroundColor: palette.background,
+        titleColor: palette.textColor,
+        xAxisLabelColor: palette.textColor,
+        yAxisLabelColor: palette.textColor,
+        xAxisTitleColor: palette.textColor,
+        yAxisTitleColor: palette.textColor,
+        xAxisLineColor: palette.lineColor,
+        yAxisLineColor: palette.lineColor,
+        xAxisTickColor: palette.lineColor,
+        yAxisTickColor: palette.lineColor,
+        plotColorPalette: series,
       },
-      flowchart: { curve: "basis", htmlLabels: false, nodeSpacing: 36 },
-      xyChart: { width: 720, height: 380 },
-    });
-    return (await mermaid.render(id, source)).svg;
+    },
+    flowchart: { curve: "basis", nodeSpacing: 36 },
+    xyChart: { width: 720, height: 380 },
   });
-  renderQueue = render.catch(() => undefined);
-  return render;
+  return (await mermaid.render(id, source)).svg;
 }
 
 export function MermaidDiagram({ source }: { source: string }) {
